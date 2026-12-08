@@ -254,6 +254,10 @@ export const TRANSLATIONS: Dict = {
   "newsletter.success": { en: "Subscribed! Welcome aboard.", ar: "تم الاشتراك! أهلاً بك." },
 
   "footer.rights": { en: "All rights reserved.", ar: "جميع الحقوق محفوظة." },
+  "footer.mohLicense": {
+    en: "Licensed by the Ministry of Health under license number COS-2026-0010.",
+    ar: "مرخّصة من وزارة الصحة تحت رقم COS-2026-0010.",
+  },
 
   "loader.tagline": { en: "Trusted healthcare solutions", ar: "حلول الرعاية الصحية الموثوقة" },
 

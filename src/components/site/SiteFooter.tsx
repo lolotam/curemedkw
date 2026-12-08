@@ -114,6 +114,9 @@ export function SiteFooter({ brand = "curemed" }: { brand?: string }) {
         <div className="container text-center text-xs text-muted-foreground">
           © {new Date().getFullYear()} {brandName}. {t("footer.rights")}
         </div>
+        <div className="container mt-1 text-center text-xs text-muted-foreground">
+          {t("footer.mohLicense")}
+        </div>
       </div>
     </footer>
   );
