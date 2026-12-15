@@ -1,0 +1,11 @@
+[Unit]
+Description=Run CureMed Evolution WhatsApp read-only health check every 60s
+
+[Timer]
+OnBootSec=60s
+OnUnitActiveSec=60s
+AccuracySec=5s
+Unit=curemed-evolution-health.service
+
+[Install]
+WantedBy=timers.target

@@ -7,6 +7,7 @@ import { cn } from "@/lib/utils";
 import defaultLogo from "@/assets/curemed-logo.png";
 import { Loader2, ShieldAlert } from "lucide-react";
 import { useUnreadMessageCount, useBrandingLogo, useBrandingLogoRemoveBg } from "@/lib/db";
+import { EvolutionStatusBanner } from "@/components/admin/EvolutionStatusBanner";
 
 const NAV = [
   { to: "/admin", icon: LayoutDashboard, label: "Overview", end: true },
@@ -91,6 +92,7 @@ export function AdminLayout() {
           </Link>
           <p className="text-[11px] uppercase tracking-wider text-muted-foreground mt-2 font-semibold">Admin Dashboard</p>
         </div>
+        <EvolutionStatusBanner isAdmin={isAdmin} />
         <nav className="flex-1 p-3 space-y-1">
           {NAV.map((item) => (
             <NavLink

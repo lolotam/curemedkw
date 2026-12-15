@@ -1,0 +1,20 @@
+[Unit]
+Description=CureMed Evolution WhatsApp read-only health check
+After=docker.service
+Requires=docker.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/python3 /opt/curemed/evolution/health_check.py --state-file /var/lib/curemed/evolution/health-state.json --lock-file /run/curemed-evolution-health/health.lock --timeout 5
+RuntimeDirectory=curemed-evolution-health
+RuntimeDirectoryMode=0700
+StateDirectory=curemed/evolution
+StateDirectoryMode=0700
+UMask=0077
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ReadWritePaths=/var/lib/curemed/evolution /run/curemed-evolution-health
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=curemed-evolution-health
