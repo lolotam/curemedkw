@@ -67,6 +67,7 @@ export interface EvolutionConnection {
 export type EvolutionPairingErrorCode =
   | "invalid_config"
   | "unauthorized"
+  | "pairing_rejected"
   | "provider_unavailable"
   | "invalid_response"
   | "identity_mismatch"
@@ -81,6 +82,7 @@ export const EVOLUTION_PAIRING_ERROR_MESSAGES: Record<
 > = {
   invalid_config: "The WhatsApp pairing service is not configured.",
   unauthorized: "The WhatsApp pairing service rejected the request.",
+  pairing_rejected: "Evolution rejected the pairing request.",
   provider_unavailable: "The WhatsApp pairing service is unavailable.",
   invalid_response:
     "The WhatsApp pairing service returned an unexpected answer.",
@@ -409,6 +411,12 @@ export class EvolutionPairingClient {
       if (response.status < 200 || response.status >= 300) {
         // A redirect is refused like any other unexpected status.
         void response.body?.cancel().catch(() => {});
+        // A missing runtime instance can reject connect even when status
+        // succeeds. The status alone cannot establish why it was rejected.
+        if (path === `/instance/connect/${EVOLUTION_INSTANCE}` &&
+          (response.status === 400 || response.status === 404)) {
+          throw new EvolutionPairingError("pairing_rejected");
+        }
         throw new EvolutionPairingError("provider_unavailable");
       }
 

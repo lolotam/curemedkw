@@ -167,6 +167,18 @@ describe("the strict answer parser", () => {
 });
 
 describe("the closed failure surface", () => {
+  it("explains a rejected connect without repeating it or exposing upstream details", async () => {
+    invokeMock.mockResolvedValue({ data: null, error: { context: new Response(
+      JSON.stringify(errorEnvelope("pairing_rejected", "private upstream details")), { status: 409 },
+    ) } });
+    const result = await createEvolutionPairingClient(invokeMock as EvolutionInvoke).requestConnect();
+    expect(result).toEqual({
+      ok: false, code: "pairing_rejected", message: EVOLUTION_PAIRING_ERROR_MESSAGES.pairing_rejected,
+    });
+    expect(JSON.stringify(result)).not.toContain("private upstream details");
+    expect(invokeMock).toHaveBeenCalledTimes(1);
+  });
+
   it("uses only the local wording from a real HTTP error response", async () => {
     invokeMock.mockResolvedValue({
       data: null,

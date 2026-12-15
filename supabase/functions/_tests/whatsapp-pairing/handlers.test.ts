@@ -46,14 +46,15 @@ Deno.test("a stalled admin body expires before configuration or provider access"
   const clock: { expire?: () => void; milliseconds?: number } = {};
   // Drive the configured timer after reader acquisition. A 5ms startup race
   // previously let authorization expire before this body test had started.
-  globalThis.setTimeout = (callback, milliseconds, ...args) => {
+  globalThis.setTimeout = new Proxy(schedule, { apply(target, thisArg, args) {
+    const [callback, milliseconds, ...rest] = args;
     if (milliseconds === 15_000 && typeof callback === "function") {
       clock.milliseconds = milliseconds;
-      clock.expire = () => callback(...args);
+      clock.expire = () => callback(...rest);
       return 0;
     }
-    return schedule(callback, milliseconds, ...args);
-  };
+    return Reflect.apply(target, thisArg, args);
+  } });
   const guard = Promise.withResolvers<never>();
   const guardTimer = schedule(() => {
     guard.reject(new Error("The body reader did not start."));
@@ -676,6 +677,30 @@ Deno.test("another configured origin is refused", async () => {
 
   assertEquals(response.status, 503);
   assertEquals(harness.provider.calls.length, 0);
+});
+
+Deno.test("a refused connect is actionable without exposing the provider response or retrying", async () => {
+  for (const [action, status, expected, code] of [
+    ["connect", 400, 409, "pairing_rejected"],
+    ["connect", 404, 409, "pairing_rejected"],
+    ["connect", 401, 502, "provider_unauthorized"],
+    ["connect", 500, 502, "provider_unavailable"],
+    ["status", 400, 502, "provider_unavailable"],
+  ] as const) {
+    const harness = createHarness({
+      answer: () => jsonBody({ message: [`The curemed instance does not exist ${KEY_MARKER}`] }, status),
+    });
+    const response = await harness.handler(
+      request(PAIRING_ENDPOINT, JSON.stringify({ action }), { headers: adminHeaders() }),
+    );
+    assertEquals(response.status, expected);
+    assertEquals(response.headers.get("cache-control"), "no-store");
+    const body = await response.json();
+    assertEquals(body.error.code, code);
+    assertEquals(body.success, false);
+    assert(!JSON.stringify(body).includes(KEY_MARKER));
+    assertEquals(harness.provider.calls.length, 1);
+  }
 });
 
 Deno.test("a provider failure is a fixed safe error", async () => {
