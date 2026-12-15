@@ -56,6 +56,7 @@ export type PairingErrorCode =
   | "request_too_large"
   | "not_configured"
   | "provider_unauthorized"
+  | "pairing_rejected"
   | "provider_unavailable"
   | "invalid_response"
   | "identity_mismatch"
@@ -74,6 +75,7 @@ export const PAIRING_ERROR_MESSAGES: Record<PairingErrorCode, string> = {
   not_configured: "WhatsApp pairing is not configured on the server yet.",
   provider_unauthorized:
     "The WhatsApp pairing service rejected the server credential.",
+  pairing_rejected: "Evolution rejected the pairing request.",
   provider_unavailable: "The WhatsApp pairing service is unavailable.",
   invalid_response: "The WhatsApp pairing service answered unexpectedly.",
   identity_mismatch:
@@ -164,6 +166,8 @@ function providerFailure(
       return { status: 503, code: "not_configured" };
     case "unauthorized":
       return { status: 502, code: "provider_unauthorized" };
+    case "pairing_rejected":
+      return { status: 409, code: "pairing_rejected" };
     case "invalid_response":
       return { status: 502, code: "invalid_response" };
     case "identity_mismatch":

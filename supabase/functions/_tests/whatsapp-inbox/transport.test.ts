@@ -54,7 +54,7 @@ Deno.test("history sync hides stored bookkeeping bubbles without touching unread
 // Only HTTP is replaced. Authentication, SDK query construction, validation,
 // provider dispatch and response handling execute their production code.
 function fixture(options: { hook?: unknown; isAdmin?: boolean; providerFails?: boolean; failSyncSave?: boolean; ingestSkips?: boolean;
-  history?: unknown[] } = {}) {
+  history?: unknown[]; connectionState?: string } = {}) {
   const calls: { path: string; body: Record<string, unknown>; search?: URLSearchParams }[] = [];
   let reserved = false;
   let providerSends = 0;
@@ -86,7 +86,7 @@ function fixture(options: { hook?: unknown; isAdmin?: boolean; providerFails?: b
       calls.push({ path, body: init?.body ? JSON.parse(String(init.body)) : {} });
       if (path === "/webhook/find/curemed") return Promise.resolve(Response.json(options.hook ?? {}));
       if (path === "/webhook/set/curemed") return Promise.resolve(Response.json({}));
-      if (path === "/instance/connectionState/curemed") return Promise.resolve(Response.json({ instance: { state: "open" } }));
+      if (path === "/instance/connectionState/curemed") return Promise.resolve(Response.json({ instance: { state: options.connectionState ?? "open" } }));
       if (path === "/message/sendText/curemed") {
         providerSends++;
         return Promise.resolve(options.providerFails ? new Response("provider secret", { status: 500 }) : Response.json({
@@ -193,6 +193,16 @@ Deno.test("sync ingests real messages, hides bookkeeping and counts only invalid
   assertEquals(hide?.search?.get("provider_message_id"), "in.(protocol-1)");
   const saved = test.calls.at(-1)?.body;
   assertEquals([saved?.processed_count, saved?.unresolved_count], [102, 1]);
+});
+
+Deno.test("a stale connected screen cannot replace a webhook after the phone disconnects", async () => {
+  for (const force of [false, true]) {
+    const test = fixture({ connectionState: "close" });
+    const response = await test.request({ action: "webhook.ensure", force });
+    assertEquals(response.status, 409);
+    assertEquals((await response.json()).error.code, "session_disconnected");
+    assertEquals(test.calls.filter(call => call.path.startsWith("/webhook/")), []);
+  }
 });
 
 Deno.test("webhook merges events and preserves custom headers using the v2 DTO", async () => {

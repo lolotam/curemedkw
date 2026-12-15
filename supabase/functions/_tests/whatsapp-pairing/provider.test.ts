@@ -48,7 +48,7 @@ Deno.test("a foreign top-level identity cannot accompany a flat QR", async () =>
 async function observedWithin<T>(
   pending: Promise<T>,
 ): Promise<T | "still_waiting"> {
-  let timer: number | undefined;
+  let timer: ReturnType<typeof setTimeout> | undefined;
   try {
     return await Promise.race([
       pending,

@@ -68,6 +68,11 @@ export function createInboxHandler(options: { admin: SupabaseClient; readConfig:
         }
         case "webhook.ensure": {
           if (!config.webhookSecret.trim()) throw new InboxError("webhook_not_configured", 503);
+          // The last browser poll may predate a disconnect, even on a confirmed replacement.
+          const status = await provider("status");
+          if (!isPlainObject(status) || !isPlainObject(status.instance) || status.instance.state !== "open") {
+            throw new InboxError("session_disconnected", 409);
+          }
           const current = await provider("webhookStatus");
           const hook = isPlainObject(current) ? current : {};
           if (typeof hook.url === "string" && hook.url && hook.url !== WEBHOOK_URL && !action.force) {

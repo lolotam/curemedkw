@@ -26,6 +26,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { Loader2, QrCode, RefreshCw, Smartphone } from "lucide-react";
 
 import { Badge } from "@/components/ui/badge";
+import { useI18n } from "@/lib/i18n";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -49,6 +50,10 @@ export interface EvolutionPairingCardProps {
   readonly client?: EvolutionPairingClient;
   /** How long the QR is shown. The production default is one minute. */
   readonly qrLifetimeMs?: number;
+  /** Optional callback triggered only when the operator clicks Refresh status. */
+  readonly onRefreshStatus?: () => void | Promise<unknown>;
+  /** True while a coordinated status refresh is still in flight in a sibling panel. */
+  readonly refreshing?: boolean;
 }
 
 type LoadState = "loading" | "ready" | "error";
@@ -77,6 +82,8 @@ const STATE_HINTS: Record<EvolutionConnectionState, string> = {
 export function EvolutionPairingCard({
   client = evolutionPairingClient,
   qrLifetimeMs = EVOLUTION_QR_DISPLAY_MS,
+  onRefreshStatus,
+  refreshing = false,
 }: EvolutionPairingCardProps) {
   const [loadState, setLoadState] = useState<LoadState>("loading");
   const [connection, setConnection] = useState<EvolutionConnection | null>(
@@ -87,6 +94,7 @@ export function EvolutionPairingCard({
   const [qrExpired, setQrExpired] = useState(false);
   const [dialogOpen, setDialogOpen] = useState(false);
   const [busy, setBusy] = useState(false);
+  const { lang } = useI18n();
 
   // The generation fences a late answer of an older request.
   const generationRef = useRef(0);
@@ -189,7 +197,9 @@ export function EvolutionPairingCard({
       if (!mountedRef.current || generation !== generationRef.current) return;
       if (result.ok === false) {
         setConnection(null);
-        setErrorMessage(result.message);
+        setErrorMessage(result.code === "pairing_rejected" && lang === "ar"
+          ? "رفض Evolution طلب الربط. اطلب من مسؤول الخادم التأكد من تشغيل نسخة واتساب curemed قبل إعادة المحاولة."
+          : result.message);
         setLoadState("error");
         return;
       }
@@ -205,7 +215,7 @@ export function EvolutionPairingCard({
         if (mountedRef.current) setBusy(false);
       }
     }
-  }, [client, dropQr]);
+  }, [client, dropQr, lang]);
 
   // The QR is shown for a bounded time only. The expiry is local: nothing
   // is claimed about the provider side.
@@ -221,6 +231,7 @@ export function EvolutionPairingCard({
 
   const state: EvolutionConnectionState = connection?.state ?? "unknown";
   const isConnected = state === "connected";
+  const statusRefreshing = loadState === "loading" || refreshing;
 
   return (
     <div className="rounded-2xl border border-border bg-card p-5 space-y-4">
@@ -260,10 +271,13 @@ export function EvolutionPairingCard({
         <Button
           type="button"
           variant="outline"
-          onClick={() => void readStatus()}
-          disabled={busy}
+          onClick={() => {
+            void readStatus();
+            void onRefreshStatus?.();
+          }}
+          disabled={busy || statusRefreshing}
         >
-          <RefreshCw className="h-4 w-4" />
+          <RefreshCw className={`h-4 w-4 ${statusRefreshing ? "animate-spin" : ""}`} />
           <span className="ml-2">Refresh status</span>
         </Button>
         <Button

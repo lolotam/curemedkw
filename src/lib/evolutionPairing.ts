@@ -52,6 +52,8 @@ export const EVOLUTION_PAIRING_ERROR_MESSAGES: Record<string, string> = {
   not_configured: "WhatsApp pairing is not configured on the server yet.",
   provider_unauthorized:
     "The WhatsApp pairing service rejected the server credential.",
+  pairing_rejected:
+    "Evolution rejected pairing. Ask the server administrator to check that the curemed instance is loaded before trying again.",
   provider_unavailable: "The WhatsApp pairing service is unavailable.",
   invalid_response: "The WhatsApp pairing service answered unexpectedly.",
   identity_mismatch:
