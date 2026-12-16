@@ -128,6 +128,15 @@ describe("Products results", { timeout: 15000 }, () => {
     expect(screen.getByLabelText("Select Product 22")).toBeChecked();
   });
 
+  it("never includes hidden selections when deleting filtered products", () => {
+    renderProducts();
+    fireEvent.click(screen.getByLabelText("Select Product 01"));
+    fireEvent.change(screen.getByLabelText("Search products"), { target: { value: "SKU-22" } });
+    expect(screen.queryByRole("button", { name: "Delete 1" })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByLabelText("Select all filtered products"));
+    expect(screen.getByRole("button", { name: "Delete 1" })).toBeInTheDocument();
+  });
+
   it("edits prices, brand and categories for the displayed product", async () => {
     renderProducts();
     fireEvent.change(screen.getByLabelText("Search products"), { target: { value: "SKU-22" } });
@@ -178,6 +187,7 @@ it("keeps admin navigation available while Products and Users inherit RTL", asyn
   expect(await screen.findByLabelText("Product results")).toBeInTheDocument();
   expect(screen.getByLabelText("Product results").closest("[dir]")).toHaveAttribute("dir", "rtl");
   expect(menu).toHaveAttribute("aria-expanded", "false");
+  expect(screen.getByRole("main")).toHaveFocus();
 }, 15000);
 
 describe("Users results", () => {

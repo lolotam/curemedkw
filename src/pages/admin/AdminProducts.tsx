@@ -176,9 +176,11 @@ export default function AdminProducts() {
     });
   };
 
-  const paging = useAdminResultsPage(list, JSON.stringify([
-    q, brandFilter, [...catFilter].sort(), priceMin, priceMax, featuredFilter, stockFilter, sort,
-  ]));
+  const filterKey = JSON.stringify([q, brandFilter, [...catFilter].sort(), priceMin, priceMax, featuredFilter, stockFilter]);
+  const paging = useAdminResultsPage(list, JSON.stringify([filterKey, sort]));
+  // Selection spans pages of a single result set. A new filter starts a new selection.
+  useEffect(() => { setSelected(new Set()); }, [filterKey]);
+  const selectedIds = list.filter((p) => selected.has(p.id)).map((p) => p.id);
   const allChecked = list.length > 0 && list.every((p) => selected.has(p.id));
   const toggleAll = () => {
     setSelected((prev) => {
@@ -197,7 +199,7 @@ export default function AdminProducts() {
     });
   };
   const bulkRemove = () => {
-    const ids = Array.from(selected);
+    const ids = selectedIds;
     if (!ids.length) return;
     if (!confirm(`Delete ${ids.length} product${ids.length === 1 ? "" : "s"}?`)) return;
     bulkDel.mutate(ids, {
@@ -264,9 +266,9 @@ export default function AdminProducts() {
               );
             })}
           </div>
-          {selected.size > 0 && (
+          {selectedIds.length > 0 && (
             <Button variant="destructive" size="sm" onClick={bulkRemove} className="gap-1.5">
-              <Trash2 className="h-3.5 w-3.5" /> Delete {selected.size}
+              <Trash2 className="h-3.5 w-3.5" /> Delete {selectedIds.length}
             </Button>
           )}
         </div>
@@ -567,11 +569,11 @@ function CategoryFilterPopover({ categories, counts, selected, onChange }: { cat
           <ChevronDown className="h-3.5 w-3.5" />
         </button>
       </PopoverTrigger>
-      <PopoverContent className="w-72 max-w-[calc(100vw-1.5rem)] p-0" align="start">
+      <PopoverContent className="flex max-h-[var(--radix-popover-content-available-height)] w-72 max-w-[calc(100vw-1.5rem)] flex-col overflow-y-auto p-0" align="start">
         <div className="p-2 border-b">
           <Input value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Search categories…" className="h-8 text-sm" autoFocus />
         </div>
-        <div className="max-h-64 overflow-y-auto py-1">
+        <div className="min-h-0 max-h-64 overflow-y-auto py-1">
           {visible.length === 0 && <p className="px-3 py-4 text-sm text-muted-foreground text-center">No categories</p>}
           {visible.map((c) => {
             const checked = draft.has(c.id);
@@ -877,7 +879,7 @@ function InlineCategoriesCell({ product, categories }: { product: Product; categ
             <ChevronDown className="h-3.5 w-3.5 text-muted-foreground shrink-0" />
           </button>
         </PopoverTrigger>
-        <PopoverContent className="w-72 max-w-[calc(100vw-1.5rem)] p-0" align="start">
+        <PopoverContent className="flex max-h-[var(--radix-popover-content-available-height)] w-72 max-w-[calc(100vw-1.5rem)] flex-col overflow-y-auto p-0" align="start">
           <div className="p-2 border-b">
             <Input
               value={search}
@@ -887,7 +889,7 @@ function InlineCategoriesCell({ product, categories }: { product: Product; categ
               autoFocus
             />
           </div>
-          <div className="max-h-64 overflow-y-auto py-1">
+          <div className="min-h-0 max-h-64 overflow-y-auto py-1">
             {filtered.length === 0 && (
               <p className="px-3 py-4 text-sm text-muted-foreground text-center">No categories</p>
             )}

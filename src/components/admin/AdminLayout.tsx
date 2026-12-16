@@ -1,5 +1,5 @@
-import { useState } from "react";
-import { Link, NavLink, Navigate, Outlet, useNavigate } from "react-router-dom";
+import { useRef, useState } from "react";
+import { Link, NavLink, Navigate, Outlet, useLocation, useNavigate } from "react-router-dom";
 import { LayoutDashboard, Package, Mail, MailCheck, Users, LogOut, ExternalLink, Moon, Sun, Image as ImageIcon, Sparkles, Tags, Tag, Flag, Star, ShoppingBag, Ticket, UserCog, Bell, Palette, ScrollText, MessageCircle, Plug, Menu, X } from "lucide-react";
 import { adminLogout, useAdminSession } from "@/lib/admin";
 import { Button } from "@/components/ui/button";
@@ -36,6 +36,8 @@ const NAV = [
 export function AdminLayout() {
   const navigate = useNavigate();
   const [menuOpen, setMenuOpen] = useState(false);
+  const main = useRef<HTMLElement>(null);
+  const inbox = useLocation().pathname.replace(/\/$/, "") === "/admin/whatsapp/inbox";
   const { theme, toggle } = useTheme();
   const { user, isAdmin, loading } = useAdminSession();
   const { data: unreadCount = 0 } = useUnreadMessageCount();
@@ -81,7 +83,7 @@ export function AdminLayout() {
   };
 
   return (
-    <div data-brand="curemed" className="min-h-screen bg-muted/20 flex flex-col lg:flex-row" dir="ltr">
+    <div data-brand="curemed" className={cn("bg-muted/20 flex flex-col lg:flex-row", inbox ? "h-dvh" : "min-h-dvh")} dir="ltr">
       {/* Viewport tall and scrolled on its own, so a long menu never stretches the page below a full-height screen. */}
       <aside className="w-full shrink-0 bg-background border-b border-border flex flex-col lg:sticky lg:top-0 lg:h-screen lg:w-64 lg:overflow-y-auto lg:border-b-0 lg:border-e">
         <div className="flex items-center gap-3 px-3 py-2 lg:flex-col lg:gap-0 lg:border-b lg:p-5 lg:text-center">
@@ -114,7 +116,10 @@ export function AdminLayout() {
                 key={item.to}
                 to={item.to}
                 end={item.end}
-                onClick={() => setMenuOpen(false)}
+                onClick={() => {
+                  if (menuOpen) main.current?.focus({ preventScroll: true });
+                  setMenuOpen(false);
+                }}
                 className={({ isActive }) => cn(
                   "flex items-center gap-2.5 rounded-lg px-3 py-2.5 text-sm font-medium transition-colors",
                   isActive ? "bg-brand text-white" : "text-foreground hover:bg-muted",
@@ -145,7 +150,7 @@ export function AdminLayout() {
           </div>
         </div>
       </aside>
-      <main className="relative flex-1 min-w-0 overflow-x-hidden">
+      <main ref={main} tabIndex={-1} className="relative flex-1 min-h-0 min-w-0 overflow-x-hidden">
         {/* Animated gradient backdrop — shared across every /admin/* page */}
         <div aria-hidden className="pointer-events-none absolute inset-0 -z-10 overflow-hidden">
           <div className="absolute inset-0 bg-gradient-to-br from-sky-500/[0.06] via-violet-500/[0.05] to-pink-500/[0.06]" />
