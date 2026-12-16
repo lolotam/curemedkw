@@ -142,6 +142,8 @@ describe("ProductDetail SEO", () => {
     ["price hidden globally", () => { state.visibility = { data: { global: true, brands: { kapiva: false } } }; }],
     ["price hidden for brand", () => { state.visibility = { data: { global: false, brands: { kapiva: true } } }; }],
     ["ecommerce setting unknown", () => { state.ecommerce = { data: undefined, isSuccess: false }; }],
+    ["no ecommerce row", () => { state.ecommerce = ok(null); }],
+    ["empty ecommerce row", () => { state.ecommerce = ok({}); }],
     ["sales on hold", () => { state.ecommerce = ok({ shoppingEnabled: false }); }],
   ])("omits offers when %s", async (_label, arrange) => {
     arrange();

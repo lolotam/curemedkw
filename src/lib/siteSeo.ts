@@ -1,6 +1,19 @@
 // Pure helpers for storefront SEO metadata. No React, no Supabase, so the
 // rules (production origin, JSON-LD escaping, offer gating) are unit-testable.
 
+import { resolveEcommerceMode, type EcommerceMode } from "./ecommerceMode";
+
+/** The checkout UI has defaults for missing settings. A public Offer requires
+ * a confirmed open store, both in the first response and after React mounts. */
+export function canAdvertiseOffer(value: unknown): boolean {
+  if (!value || typeof value !== "object") return false;
+  const mode = value as Partial<EcommerceMode>;
+  if (mode.shoppingEnabled !== true) return false;
+  if (mode.addToCartEnabled !== undefined && typeof mode.addToCartEnabled !== "boolean") return false;
+  if (mode.checkoutEnabled !== undefined && typeof mode.checkoutEnabled !== "boolean") return false;
+  return !resolveEcommerceMode(mode).isOnHold;
+}
+
 /** Production origin. Never derive from `window.location`: preview and staging hosts must not leak into canonicals. */
 export const SITE_ORIGIN = "https://curemedkw.com";
 
@@ -96,7 +109,8 @@ export function buildProductJsonLd(input: ProductJsonLdInput): Record<string, un
   const images = input.images
     .map((i) => absoluteImageUrl(i))
     .filter((i): i is string => !!i);
-  const offerable = input.includeOffer && Number.isFinite(input.price) && input.price > 0;
+  const knownStock = ["in_stock", "low_stock", "out_of_stock"].includes(input.stockStatus);
+  const offerable = input.includeOffer && knownStock && Number.isFinite(input.price) && input.price > 0;
   return {
     "@context": "https://schema.org",
     "@type": "Product",

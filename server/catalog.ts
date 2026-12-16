@@ -1,7 +1,6 @@
 import { BRANDS } from "../src/lib/brands";
 import type { BrandKey, StockStatus } from "../src/lib/db";
-import { resolveEcommerceMode } from "../src/lib/ecommerceMode";
-import { productCanonicalPath } from "../src/lib/siteSeo";
+import { canAdvertiseOffer, productCanonicalPath } from "../src/lib/siteSeo";
 
 // Public storefront fields only. Never forward incoming cookies or authorization.
 export type Product = {
@@ -42,7 +41,7 @@ export function displayPolicy(settings: Setting[], brand: BrandKey) {
   const visibility = settings.find(s => s.key === "price_visibility")?.value as Visibility | undefined;
   const mode = settings.find(s => s.key === "ecommerce_mode");
   const publicPrice = visibility?.global === false && (visibility.brands?.[brand] ?? false) === false;
-  return { publicPrice, offer: publicPrice && !!mode?.value && !resolveEcommerceMode(mode.value).isOnHold };
+  return { publicPrice, offer: publicPrice && canAdvertiseOffer(mode?.value) };
 }
 
 export function publicStore(base: string, anonKey: string) {

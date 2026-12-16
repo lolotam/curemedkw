@@ -71,6 +71,9 @@ describe("buildProductJsonLd", () => {
     expect(buildProductJsonLd({ ...base, price: 0 })).not.toHaveProperty("offers");
     expect(buildProductJsonLd({ ...base, price: Number.NaN })).not.toHaveProperty("offers");
   });
+  it("does not advertise unknown stock as available", () => {
+    expect(buildProductJsonLd({ ...base, stockStatus: "unknown" })).not.toHaveProperty("offers");
+  });
   it("maps out_of_stock availability and filters bad images", () => {
     const ld = buildProductJsonLd({ ...base, stockStatus: "out_of_stock", images: ["", "data:x", "/a.png"] });
     expect((ld.offers as { availability: string }).availability).toBe("https://schema.org/OutOfStock");

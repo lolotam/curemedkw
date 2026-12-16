@@ -65,6 +65,15 @@ describe("Public HTML before JavaScript", () => {
       expect(body.includes('"offers"')).toBe(offer);
     },
   );
+  it.each([null, {}, { shoppingEnabled: "true" }])("omits offers with an unconfirmed sales mode %j", async mode => {
+    const store = fixture();
+    store.settings = async () => [
+      { key: "price_visibility", value: { global: false, brands: { abc: false } } },
+      { key: "ecommerce_mode", value: mode },
+    ];
+    const { body } = await render(shell, current, store);
+    expect(body).not.toContain('"offers"');
+  });
   it("distinguishes inactive, missing, and empty categories", async () => {
     const store = fixture();
     for (const path of ["/categories/private", "/categories/missing", current + "-absent"]) {

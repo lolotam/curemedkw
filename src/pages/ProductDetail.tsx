@@ -6,8 +6,8 @@ import { SiteLayout } from "@/components/site/SiteLayout";
 import { Seo } from "@/components/site/Seo";
 import { ProductCard } from "@/components/site/ProductCard";
 import { useProduct, useProductsByBrand, usePriceVisibility, useSiteSetting } from "@/lib/db";
-import { ECOMMERCE_MODE_KEY, resolveEcommerceMode } from "@/lib/ecommerceMode";
-import { absoluteUrl, buildProductJsonLd, productCanonicalPath, productTitle } from "@/lib/siteSeo";
+import { ECOMMERCE_MODE_KEY } from "@/lib/ecommerceMode";
+import { absoluteUrl, buildProductJsonLd, canAdvertiseOffer, productCanonicalPath, productTitle } from "@/lib/siteSeo";
 import { BRANDS, slugToBrand } from "@/lib/brands";
 import NotFound from "./NotFound";
 import { useI18n } from "@/lib/i18n";
@@ -67,7 +67,7 @@ export default function ProductDetail() {
   // Until then (or if they fail) the structured data omits `offers`.
   const priceKnownPublic = !!visibility && !visibility.global && !visibility.brands[product.brand];
   const priceHidden = !priceKnownPublic;
-  const salesOpen = ecommerceKnown && !resolveEcommerceMode(ecommerceRaw).isOnHold;
+  const salesOpen = ecommerceKnown && canAdvertiseOffer(ecommerceRaw);
   const canonicalPath = productCanonicalPath(meta.slug, product);
   const productJsonLd = (name: string, images: string[], desc: string) =>
     buildProductJsonLd({
