@@ -1,0 +1,10 @@
+[Unit]
+Description=Run CureMed Evolution daily read-only encrypted backup
+
+[Timer]
+OnCalendar=daily
+Persistent=true
+Unit=curemed-evolution-backup.service
+
+[Install]
+WantedBy=timers.target

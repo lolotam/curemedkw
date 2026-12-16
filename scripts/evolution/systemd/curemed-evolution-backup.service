@@ -1,0 +1,19 @@
+[Unit]
+Description=CureMed Evolution daily read-only AES-GCM PostgreSQL backup
+After=docker.service
+Requires=docker.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/python3 /opt/curemed/evolution/backup_evolution.py --key-file /etc/curemed/evolution/backup.key --output-dir /var/backups/curemed/evolution --lock-file /run/curemed-evolution-backup/backup.lock
+RuntimeDirectory=curemed-evolution-backup
+RuntimeDirectoryMode=0700
+UMask=0077
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ReadOnlyPaths=/etc/curemed/evolution
+ReadWritePaths=/var/backups/curemed/evolution /run/curemed-evolution-backup
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=curemed-evolution-backup
