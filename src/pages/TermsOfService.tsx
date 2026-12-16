@@ -1,4 +1,5 @@
 import { SiteLayout } from "@/components/site/SiteLayout";
+import { Seo } from "@/components/site/Seo";
 import { useI18n } from "@/lib/i18n";
 import {
   ColorfulHeroBg,
@@ -189,6 +190,11 @@ export default function TermsOfService() {
 
   return (
     <SiteLayout brand="curemed">
+      <Seo
+        title="Terms of Service — Curemed Kuwait"
+        description="The terms that apply when you browse, order from and use the Curemed website and services in Kuwait."
+        path="/terms-of-service"
+      />
       {/* HERO */}
       <section className="relative overflow-hidden py-20 md:py-28">
         <ColorfulHeroBg />

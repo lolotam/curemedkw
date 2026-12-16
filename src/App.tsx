@@ -67,7 +67,7 @@ const queryClient = new QueryClient();
 
 function LegacyCategoryRedirect() {
   const { slug } = useParams();
-  return <Navigate to={`/category/${slug ?? ""}`} replace />;
+  return <Navigate to={`/categories/${encodeURIComponent(slug ?? "")}`} replace />;
 }
 
 function RootRoute() {
@@ -133,7 +133,8 @@ const App = () => {
                   <Route path="integrations" element={<AdminIntegrations />} />
                 </Route>
                 <Route path="/categories/:slug" element={<CategoryPage />} />
-                <Route path="/category/:slug" element={<CategoryPage />} />
+                <Route path="/category/:slug" element={<LegacyCategoryRedirect />} />
+                <Route path="/terms-and-conditions" element={<Navigate to="/terms-of-service" replace />} />
                 <Route path="/:brand/product/:slug" element={<ProductDetail />} />
                 <Route path="/:brand" element={<BrandPage />} />
                 {/* Legacy WordPress URL redirects (preserve SEO signals) */}

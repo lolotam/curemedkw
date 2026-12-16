@@ -1,4 +1,5 @@
 import { Link } from "react-router-dom";
+import { productCanonicalPath } from "@/lib/siteSeo";
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { Product } from "@/lib/db";
 import { BRANDS } from "@/lib/brands";
@@ -13,7 +14,7 @@ export function ProductCard({ product, compact = false }: { product: Product; co
   const brand = BRANDS[product.brand];
   const { data: visibility } = usePriceVisibility();
   const { data: hoverCfg = DEFAULT_PRODUCT_CARD_HOVER } = useProductCardHover();
-  const priceHidden = !!visibility && (visibility.global || visibility.brands[product.brand]);
+  const priceHidden = !visibility || visibility.global || visibility.brands[product.brand];
   const hasDiscount = !!product.originalPrice && product.originalPrice > product.price && product.price > 0;
   const pct = hasDiscount ? Math.round((1 - product.price / (product.originalPrice as number)) * 100) : 0;
   const name = lang === "ar" && product.nameAr ? product.nameAr : product.name;
@@ -57,7 +58,7 @@ export function ProductCard({ product, compact = false }: { product: Product; co
 
   return (
     <Link
-      to={`/${brand.slug}/product/${product.slug}`}
+      to={productCanonicalPath(brand.slug, product)}
       data-brand={brand.themeAttr}
       onMouseEnter={() => setHovered(true)}
       onMouseLeave={() => setHovered(false)}

@@ -1,0 +1,21 @@
+# Public storefront indexing
+
+**Tier** Medium, no exception. Scope covers the storefront, a read-only public catalog check, Search Console evidence and local verification. Production operations, Search Console submissions and changes to the partnerships site are outside this task.
+
+## Serving model
+
+Run `npm run build` for both the Vite client and the server bundle. Use the repository Docker image for integration checks. Vite dev and preview serve the SPA alone. Publishing only `dist/` loses the public HTML and dynamic sitemap. The image runs nginx on port 80 and the public renderer on loopback port 4174. The health check reads the local `/curemed` response without following an external URL.
+
+The public renderer uses the same runtime Supabase URL and anonymous key as the storefront, with the Vite public values as fallback. It needs read access to the public products, active categories, product associations and storefront settings already consumed by the client. Never supply a service role. Public product rows are shared in memory for 30 seconds. Visibility and checkout settings are requested separately. Failed catalog reads produce HTTP 503 and no partial XML. A visibility failure suppresses prices and offers. Absent, hidden or closed sales settings must never be interpreted as proof of a purchasable offer.
+
+The homepage canonical is `/curemed`. The optional root loader is retained. Real product UUIDs continue to load at their existing paths. The canonical, links and sitemap consistently prefer the current slug. A UUID under an obsolete brand redirects directly to its current brand and slug. Filter parameters do not create additional canonicals. Empty active categories remain accessible with noindex. Missing products and unknown category slugs return 404. Validate each historical alias against a current product or category before adding it.
+
+## Local checks
+
+- Run `npm test`, `npx tsc -p tsconfig.app.json --noEmit` and `npm run build`. Run ESLint on changed TypeScript files.
+- Build the image locally and use an isolated mock of the public catalog. Confirm each URL in its sitemap responds directly with 200 and one matching canonical, title, H1 and description before JavaScript. Inspect the rendered page after the SPA mounts as well.
+- Check a legacy UUID, a slug, a filtered brand, an empty category, a missing product and private routes. Inspect price visibility and checkout holds, including fetch failure. Check redirect destinations with and without campaign parameters.
+
+## After an independently authorized release
+
+Inspect the live HTTPS sitemap, actual edge redirects for HTTP and www, and both initial HTML and rendered HTML for representative brands, UUIDs, slug pages, categories and policies. Check Search Console URL Inspection for declared and selected canonicals separately. Resubmit the sitemap and request validation only after the live checks pass and the owner authorizes those actions. Review the groups again after 7–14 days. Redirect aliases are expected exclusions. Indexing and Google's canonical selection cannot be guaranteed by the local checks.

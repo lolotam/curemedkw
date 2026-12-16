@@ -28,7 +28,21 @@ window.addEventListener("unhandledrejection", (e) =>
 // Clear the guard on successful load so the next stale-chunk event can recover.
 window.addEventListener("load", () => sessionStorage.removeItem(RELOAD_KEY));
 
-createRoot(document.getElementById("root")!).render(
+const root = document.getElementById("root")!;
+const preview = document.getElementById("store-preview");
+if (preview) {
+  // Keep the first response readable during the route chunk + catalog fetch.
+  root.hidden = true;
+  const observer = new MutationObserver(() => {
+    if (!root.querySelector("main, h1, [role=alert]")) return;
+    observer.disconnect();
+    preview.remove();
+    root.hidden = false;
+  });
+  observer.observe(root, { childList: true, subtree: true });
+}
+
+createRoot(root).render(
   <HelmetProvider>
     <App />
   </HelmetProvider>,

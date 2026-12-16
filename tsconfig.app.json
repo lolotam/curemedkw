@@ -27,5 +27,5 @@
       "npm:zod@3.25.76": ["./node_modules/zod"]
     }
   },
-  "include": ["src"]
+  "include": ["src", "server"]
 }

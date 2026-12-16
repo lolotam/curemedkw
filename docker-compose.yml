@@ -18,7 +18,7 @@ services:
       RUNTIME_SUPABASE_URL: ${RUNTIME_SUPABASE_URL}
       RUNTIME_SUPABASE_ANON_KEY: ${RUNTIME_SUPABASE_ANON_KEY}
     healthcheck:
-      test: ["CMD", "wget", "-qO-", "http://127.0.0.1/"]
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1/curemed | grep -q store-preview"]
       interval: 30s
       timeout: 5s
       retries: 3

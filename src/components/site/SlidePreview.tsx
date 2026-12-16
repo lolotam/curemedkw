@@ -1,5 +1,6 @@
 import * as React from "react";
 import { Link } from "react-router-dom";
+import { storefrontHref } from "@/lib/siteSeo";
 import { ArrowRight } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import type { HeroSlide } from "@/lib/heroSlides";
@@ -52,7 +53,7 @@ export function SlidePreview({
   const ctaSize = (s.cta_font_size ?? 16) * scale;
 
   // Render CTA when label is present; if href missing, treat as preview/no-nav.
-  const ctaHref = s.cta_href ?? "";
+  const ctaHref = storefrontHref(s.cta_href ?? "");
   const ctaIsInternal = ctaHref.startsWith("/");
   const ctaIsExternal = /^https?:\/\//.test(ctaHref);
 

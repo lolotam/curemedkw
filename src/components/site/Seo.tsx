@@ -1,11 +1,10 @@
 import { Helmet } from "react-helmet-async";
-
-const SITE_URL = "https://curemedkw.lovable.app";
+import { absoluteImageUrl, absoluteUrl, serializeJsonLd } from "@/lib/siteSeo";
 
 interface SeoProps {
   title: string;
   description: string;
-  /** Path starting with `/`. Used for canonical and og:url. */
+  /** Route path starting with `/`. Used for canonical and og:url on the production origin (never the current host). */
   path: string;
   /** Optional JSON-LD object(s) to append. */
   jsonLd?: Record<string, unknown> | Record<string, unknown>[];
@@ -18,11 +17,11 @@ interface SeoProps {
 
 /**
  * Per-route head: title, description, canonical, og:* and optional JSON-LD.
- * Note: <Helmet> mutates document.head client-side, so non-JS social
- * crawlers (Slack/LinkedIn/Facebook) still see the static index.html head.
+ * The server emits the initial Helmet tags. The SPA reconciles them on navigation.
  */
 export function Seo({ title, description, path, jsonLd, image, ogType = "website", noindex = false }: SeoProps) {
-  const url = `${SITE_URL}${path.startsWith("/") ? path : `/${path}`}`;
+  const url = absoluteUrl(path);
+  const imageUrl = absoluteImageUrl(image);
   const schemas = jsonLd ? (Array.isArray(jsonLd) ? jsonLd : [jsonLd]) : [];
   return (
     <Helmet>
@@ -37,13 +36,13 @@ export function Seo({ title, description, path, jsonLd, image, ogType = "website
       {!noindex && <meta property="og:url" content={url} />}
       <meta property="og:title" content={title} />
       <meta property="og:description" content={description} />
-      {image ? <meta property="og:image" content={image} /> : null}
+      {imageUrl ? <meta property="og:image" content={imageUrl} /> : null}
       <meta name="twitter:card" content="summary_large_image" />
       <meta name="twitter:title" content={title} />
       <meta name="twitter:description" content={description} />
-      {image ? <meta name="twitter:image" content={image} /> : null}
+      {imageUrl ? <meta name="twitter:image" content={imageUrl} /> : null}
       {schemas.map((s, i) => (
-        <script key={i} type="application/ld+json">{JSON.stringify(s)}</script>
+        <script key={i} type="application/ld+json">{serializeJsonLd(s)}</script>
       ))}
     </Helmet>
   );

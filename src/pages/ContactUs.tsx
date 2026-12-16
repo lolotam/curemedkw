@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { SiteLayout } from "@/components/site/SiteLayout";
 import { Seo } from "@/components/site/Seo";
+import { absoluteUrl } from "@/lib/siteSeo";
 import { ContactSection } from "@/components/site/ContactSection";
 import {
   MapPin,
@@ -120,7 +121,7 @@ export default function ContactUs() {
           "@context": "https://schema.org",
           "@type": "LocalBusiness",
           name: "Curemed",
-          url: "https://curemedkw.lovable.app/contact",
+          url: absoluteUrl("/contact"),
           areaServed: "KW",
           address: { "@type": "PostalAddress", addressCountry: "KW" },
         }}

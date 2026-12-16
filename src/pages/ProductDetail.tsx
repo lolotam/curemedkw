@@ -5,8 +5,11 @@ import { Button } from "@/components/ui/button";
 import { SiteLayout } from "@/components/site/SiteLayout";
 import { Seo } from "@/components/site/Seo";
 import { ProductCard } from "@/components/site/ProductCard";
-import { useProduct, useProductsByBrand, usePriceVisibility } from "@/lib/db";
+import { useProduct, useProductsByBrand, usePriceVisibility, useSiteSetting } from "@/lib/db";
+import { ECOMMERCE_MODE_KEY, resolveEcommerceMode } from "@/lib/ecommerceMode";
+import { absoluteUrl, buildProductJsonLd, productCanonicalPath, productTitle } from "@/lib/siteSeo";
 import { BRANDS, slugToBrand } from "@/lib/brands";
+import NotFound from "./NotFound";
 import { useI18n } from "@/lib/i18n";
 import { cn } from "@/lib/utils";
 import { ProductReviews } from "@/components/site/ProductReviews";
@@ -22,20 +25,61 @@ export default function ProductDetail() {
   const [activeImg, setActiveImg] = useState(0);
   const brandKey = brandSlug ? slugToBrand(brandSlug) : null;
   const queryBrandKey = brandKey ?? "kapiva";
-  const { data: product, isLoading } = useProduct(slug);
+  const { data: product, isLoading, isError, isSuccess } = useProduct(slug);
   const { data: brandList = [] } = useProductsByBrand(queryBrandKey);
   const { data: visibility } = usePriceVisibility();
+  const { data: ecommerceRaw, isSuccess: ecommerceKnown } = useSiteSetting<unknown>(ECOMMERCE_MODE_KEY, null);
   const { isAdmin } = useAdminSession();
   if (!brandKey) return <Navigate to="/curemed" replace />;
   if (isLoading) return null;
-  if (!product || product.brand !== brandKey) return <Navigate to={`/${brandSlug}`} replace />;
-  // Canonicalize legacy UUID URLs → slug URL
-  if (product.slug && slug !== product.slug) {
-    return <Navigate to={`/${brandSlug}/product/${product.slug}`} replace />;
+  if (!product) {
+    // A failed fetch is transient, not "product missing": show a neutral
+    // retry state instead of redirecting away from a valid URL.
+    if (isError) {
+      return (
+        <SiteLayout brand={BRANDS[brandKey].themeAttr}>
+          <Seo
+            title="Product unavailable | Curemed Kuwait"
+            description="This product could not be loaded right now. Please try again."
+            path={`/${BRANDS[brandKey].slug}/product/${encodeURIComponent(slug ?? "")}`}
+          />
+          <div role="alert" className="container py-24 text-center text-muted-foreground">
+            {lang === "ar"
+              ? "تعذّر تحميل المنتج الآن. يرجى إعادة المحاولة بعد قليل."
+              : "We couldn't load this product right now. Please try again shortly."}
+          </div>
+        </SiteLayout>
+      );
+    }
+    if (!isSuccess) return null;
+    return <NotFound />;
   }
+  if (product.brand !== brandKey) {
+    if (product.id === slug && BRANDS[product.brand]) {
+      return <Navigate to={productCanonicalPath(BRANDS[product.brand].slug, product)} replace />;
+    }
+    return <NotFound />;
+  }
+  // Legacy UUID URLs stay reachable without a redirect; their canonical is the slug URL.
 
   const meta = BRANDS[brandKey];
-  const priceHidden = !!visibility && (visibility.global || visibility.brands[product.brand]);
+  // Hidden-price and sales-hold states are known only once their settings have loaded.
+  // Until then (or if they fail) the structured data omits `offers`.
+  const priceKnownPublic = !!visibility && !visibility.global && !visibility.brands[product.brand];
+  const priceHidden = !priceKnownPublic;
+  const salesOpen = ecommerceKnown && !resolveEcommerceMode(ecommerceRaw).isOnHold;
+  const canonicalPath = productCanonicalPath(meta.slug, product);
+  const productJsonLd = (name: string, images: string[], desc: string) =>
+    buildProductJsonLd({
+      name,
+      images,
+      description: desc,
+      brandName: meta.name,
+      url: absoluteUrl(canonicalPath),
+      price: product.price,
+      stockStatus: product.stockStatus,
+      includeOffer: priceKnownPublic && salesOpen,
+    });
   const related = brandList.filter((p) => p.id !== product.id).slice(0, 4);
   const images = [product.mainImage, ...product.gallery.filter((g) => g !== product.mainImage)];
   const isAr = lang === "ar";
@@ -51,33 +95,12 @@ export default function ProductDetail() {
     return (
       <SiteLayout brand={meta.themeAttr}>
         <Seo
-          title={`${name} — ${meta.name} | Curemed Kuwait`}
+          title={productTitle(name, meta.name, product.size)}
           description={(shortDesc || longDesc || `${name} by ${meta.name}, available at Curemed Kuwait.`).toString().replace(/\s+/g, " ").slice(0, 160)}
-          path={`/${meta.slug}/product/${product.slug}`}
+          path={canonicalPath}
           image={product.mainImage}
           ogType="product"
-          jsonLd={{
-            "@context": "https://schema.org",
-            "@type": "Product",
-            name,
-            image: images,
-            description: (shortDesc || longDesc || "").toString().slice(0, 500),
-            brand: { "@type": "Brand", name: meta.name },
-            ...(priceHidden
-              ? {}
-              : {
-                  offers: {
-                    "@type": "Offer",
-                    price: product.price,
-                    priceCurrency: "KWD",
-                    availability:
-                      product.stockStatus === "out_of_stock"
-                        ? "https://schema.org/OutOfStock"
-                        : "https://schema.org/InStock",
-                    url: `https://curemedkw.lovable.app/${meta.slug}/product/${product.slug}`,
-                  },
-                }),
-          }}
+          jsonLd={productJsonLd(name, images, (shortDesc || longDesc || "").toString().slice(0, 500))}
         />
         <div className="pb-28 lg:pb-0">
           <ProductLanding
@@ -112,33 +135,12 @@ export default function ProductDetail() {
   return (
     <SiteLayout brand={meta.themeAttr}>
       <Seo
-        title={`${name} — ${meta.name} | Curemed Kuwait`}
+        title={productTitle(name, meta.name, product.size)}
         description={(shortDesc || longDesc || `${name} by ${meta.name}, available at Curemed Kuwait.`).toString().replace(/\s+/g, " ").slice(0, 160)}
-        path={`/${meta.slug}/product/${product.slug}`}
+        path={canonicalPath}
         image={product.mainImage}
         ogType="product"
-        jsonLd={{
-          "@context": "https://schema.org",
-          "@type": "Product",
-          name,
-          image: images,
-          description: (shortDesc || longDesc || "").toString().slice(0, 500),
-          brand: { "@type": "Brand", name: meta.name },
-          ...(priceHidden
-            ? {}
-            : {
-                offers: {
-                  "@type": "Offer",
-                  price: product.price,
-                  priceCurrency: "KWD",
-                  availability:
-                    product.stockStatus === "out_of_stock"
-                      ? "https://schema.org/OutOfStock"
-                      : "https://schema.org/InStock",
-                  url: `https://curemedkw.lovable.app/${meta.slug}/product/${product.slug}`,
-                },
-              }),
-        }}
+        jsonLd={productJsonLd(name, images, (shortDesc || longDesc || "").toString().slice(0, 500))}
       />
       <div className="bg-brand-soft border-b border-border/40">
         <div className="container py-3 text-xs sm:text-sm text-muted-foreground flex items-center gap-2">
@@ -146,7 +148,7 @@ export default function ProductDetail() {
           <span className="shrink-0">/</span><span className="text-foreground line-clamp-1 flex-1 min-w-0">{name}</span>
           {isAdmin && (
             <Link
-              to={`/admin/products/${product.slug ?? product.id}`}
+              to={`/admin/products/${product.slug || product.id}`}
               className="ml-auto inline-flex items-center gap-1.5 rounded-md bg-brand text-white px-2 sm:px-3 py-1.5 text-xs font-semibold hover:bg-brand/90 shrink-0"
               title="Edit product"
             >

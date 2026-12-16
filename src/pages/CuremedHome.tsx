@@ -13,6 +13,7 @@ import { AutoScrollMarquee } from "@/components/site/AutoScrollMarquee";
 import { useI18n } from "@/lib/i18n";
 import { BRAND_LIST, BRANDS } from "@/lib/brands";
 import { Seo } from "@/components/site/Seo";
+import { absoluteUrl, productCanonicalPath } from "@/lib/siteSeo";
 import { useFeaturedProducts, useBrandingBrandCardLogo, useFeaturedGlassOpacity, useSiteSetting, useProductCardHover, useEcommerceGates, DEFAULT_PRODUCT_CARD_HOVER, type Product } from "@/lib/db";
 import { useEffect, useMemo, useRef, useState } from "react";
 
@@ -37,25 +38,26 @@ export default function CuremedHome() {
     <SiteLayout brand="curemed">
       <Seo
         title="Curemed — Pharmaceuticals & Medical Supplies in Kuwait"
-        description="Shop trusted pharmaceutical and medical supplies in Kuwait. Featured brands include Flexitol, Kapiva, Nada, Australian Bodycare, La Fe's, Hartington and Phytophar."
+        description="Discover Curemed’s pharmaceutical, skin care, personal care and wellness brands in Kuwait."
         path="/curemed"
         jsonLd={[
           {
             "@context": "https://schema.org",
             "@type": "Organization",
             name: "Curemed",
-            url: "https://curemedkw.lovable.app/",
-            logo: "https://curemedkw.lovable.app/favicon.png",
+            url: absoluteUrl("/curemed"),
+            logo: absoluteUrl("/favicon.png"),
             areaServed: "KW",
           },
           {
             "@context": "https://schema.org",
             "@type": "WebSite",
             name: "Curemed",
-            url: "https://curemedkw.lovable.app/",
+            url: absoluteUrl("/curemed"),
           },
         ]}
       />
+      <h1 className="sr-only">Curemed — Pharmaceuticals &amp; Medical Supplies in Kuwait</h1>
       <div id="hero">
         <HeroSlider pageKey="curemed" />
       </div>
@@ -398,7 +400,7 @@ function FeaturedGlassCard({
 
   return (
     <Link
-      to={`/${brand.slug}/product/${product.slug}`}
+      to={productCanonicalPath(brand.slug, product)}
       data-brand={brand.themeAttr}
       aria-hidden={isClone ? "true" : undefined}
       tabIndex={isClone ? -1 : undefined}

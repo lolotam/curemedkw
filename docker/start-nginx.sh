@@ -11,4 +11,17 @@ window.__APP_CONFIG__ = {
 };
 EOF
 
-exec nginx -g "daemon off;"
+# Stop both processes if either exits. Never leave nginx serving empty pages.
+nginx -t
+node /opt/curemed/index.js &
+renderer=$!
+nginx -g "daemon off;" &
+web=$!
+shutdown() {
+  kill -TERM "$web" "$renderer" 2>/dev/null || true
+  wait || true
+}
+trap 'shutdown; exit 0' INT TERM
+wait -n || true
+shutdown
+exit 1
