@@ -21,7 +21,7 @@ shutdown() {
   kill -TERM "$web" "$renderer" 2>/dev/null || true
   wait || true
 }
-trap 'shutdown; exit 0' INT TERM
+trap 'shutdown; exit 0' INT TERM QUIT
 wait -n || true
 shutdown
 exit 1

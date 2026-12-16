@@ -31,7 +31,7 @@ export default function BrandPage() {
 function BrandContent({ brandKey }: { brandKey: keyof typeof BRANDS }) {
   const { t, lang } = useI18n();
   const meta = BRANDS[brandKey];
-  const { data: brandProducts = [] } = useProductsByBrand(brandKey);
+  const { data: brandProducts = [], isPending, isLoadingError } = useProductsByBrand(brandKey);
   const { data: categories = [] } = useCategories();
   const [selectedCats, setSelectedCats] = useState<Set<string>>(new Set());
   const [discountMin, setDiscountMin] = useState<number>(0); // 0 = any, otherwise min %
@@ -79,7 +79,7 @@ function BrandContent({ brandKey }: { brandKey: keyof typeof BRANDS }) {
   };
 
   return (
-    <SiteLayout brand={meta.themeAttr}>
+    <SiteLayout brand={meta.themeAttr} contentReady={!isPending}>
       <Seo
         title={`${meta.name} — Curemed Kuwait`}
         description={meta.seo.en}
@@ -135,7 +135,13 @@ function BrandContent({ brandKey }: { brandKey: keyof typeof BRANDS }) {
             </Sheet>
           )}
         </div>
-        {brandProducts.length > 0 && (
+        {isPending ? (
+          <p role="status" className="text-center py-12">{t("common.loading")}</p>
+        ) : isLoadingError ? (
+          <p role="alert" className="text-center py-12">{t("products.loadError")}</p>
+        ) : brandProducts.length === 0 ? (
+          <p className="text-center text-muted-foreground py-12">{t("brand.noProducts")}</p>
+        ) : (
           <div className="grid lg:grid-cols-[240px_1fr] gap-8">
             {brandCategories.length > 0 ? (
               <aside className="hidden lg:block space-y-4 lg:sticky lg:top-24 lg:self-start">

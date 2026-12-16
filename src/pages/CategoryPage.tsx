@@ -25,7 +25,7 @@ export default function CategoryPage() {
   const { slug } = useParams<{ slug: string }>();
   const { t, lang } = useI18n();
   const { data: category, isLoading, isError, isSuccess } = useCategoryBySlug(slug);
-  const { data: products = [], isSuccess: productsLoaded } = useProductsByCategory(category?.id);
+  const { data: products = [], isSuccess: productsLoaded, isPending, isLoadingError } = useProductsByCategory(category?.id);
   const { data: allCategories = [] } = useCategories();
 
   const [selectedBrands, setSelectedBrands] = useState<Set<string>>(new Set());
@@ -110,7 +110,7 @@ export default function CategoryPage() {
   const name = lang === "ar" && category.nameAr ? category.nameAr : category.nameEn;
 
   return (
-    <SiteLayout brand="curemed">
+    <SiteLayout brand="curemed" contentReady={!isPending}>
       <Seo
         title={`${name} — Curemed Kuwait`}
         description={(productsLoaded
@@ -242,7 +242,11 @@ export default function CategoryPage() {
             </div>
 
             {/* Product grid */}
-            {filteredProducts.length === 0 ? (
+            {isPending ? (
+              <p role="status" className="text-center py-16">{t("common.loading")}</p>
+            ) : isLoadingError ? (
+              <p role="alert" className="text-center py-16">{t("products.loadError")}</p>
+            ) : filteredProducts.length === 0 ? (
               <p className="text-center text-muted-foreground py-16">
                 {hasFilters ? t("category.noMatches") : t("category.noProducts")}
               </p>
