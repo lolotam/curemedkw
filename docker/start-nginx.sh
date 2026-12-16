@@ -11,17 +11,34 @@ window.__APP_CONFIG__ = {
 };
 EOF
 
-# Stop both processes if either exits. Never leave nginx serving empty pages.
-nginx -t
-node /opt/curemed/index.js &
-renderer=$!
-nginx -g "daemon off;" &
-web=$!
-shutdown() {
-  kill -TERM "$web" "$renderer" 2>/dev/null || true
+stop_children() {
+  trap '' INT TERM QUIT
+  for child in "$@"; do
+    kill -TERM "$child" 2>/dev/null || true
+  done
   wait || true
 }
-trap 'shutdown; exit 0' INT TERM QUIT
-wait -n || true
-shutdown
+
+# Wait on explicit PIDs: Alpine's shell can block on nginx after Node exits.
+supervise_renderer() {
+  trap 'stop_children ${worker:+"$worker"}; exit 0' INT TERM QUIT
+  while :; do
+    node /opt/curemed/index.js &
+    worker=$!
+    wait "$worker" || true
+    echo "Storefront renderer exited. Restarting in 3 seconds." >&2
+    sleep 3 &
+    worker=$!
+    wait "$worker" || true
+  done
+}
+
+nginx -t
+supervise_renderer &
+supervisor=$!
+nginx -g "daemon off;" &
+web=$!
+trap 'stop_children "$web" "$supervisor"; exit 0' INT TERM QUIT
+wait "$web" || true
+stop_children "$supervisor"
 exit 1

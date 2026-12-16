@@ -27,6 +27,7 @@ FROM nginx:1.27-alpine AS runner
 # The public route renderer is bundled by Vite. No npm install at runtime.
 RUN apk add --no-cache nodejs
 COPY --from=builder /app/dist-ssr/ /opt/curemed/
+COPY docker/check-storefront-ready.mjs /opt/curemed/
 ENV STORE_SHELL=/usr/share/nginx/html/index.html STORE_PORT=4174
 
 # nginx retains static assets and private client-side routing.

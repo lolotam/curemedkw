@@ -1,5 +1,6 @@
 import { BRANDS } from "../src/lib/brands";
 import type { BrandKey, StockStatus } from "../src/lib/db";
+import { resolvePriceVisibility } from "../src/lib/priceVisibility";
 import { canAdvertiseOffer, productCanonicalPath } from "../src/lib/siteSeo";
 
 // Public storefront fields only. Never forward incoming cookies or authorization.
@@ -11,7 +12,6 @@ export type Product = {
 type Category = { id: string; slug: string; name_en: string; is_active: boolean };
 type Membership = { product_id: string; category_id: string };
 type Setting = { key: string; value: unknown };
-type Visibility = { global?: boolean; brands?: Partial<Record<BrandKey, boolean>> };
 
 export function pathFor(p: Product) {
   return productCanonicalPath(BRANDS[p.brand].slug, p);
@@ -38,9 +38,9 @@ export function catalog(rows: Product[], groups: Category[], links: Membership[]
 export type Catalog = ReturnType<typeof catalog>;
 
 export function displayPolicy(settings: Setting[], brand: BrandKey) {
-  const visibility = settings.find(s => s.key === "price_visibility")?.value as Visibility | undefined;
+  const visibility = resolvePriceVisibility(settings.find(s => s.key === "price_visibility")?.value);
   const mode = settings.find(s => s.key === "ecommerce_mode");
-  const publicPrice = visibility?.global === false && (visibility.brands?.[brand] ?? false) === false;
+  const publicPrice = !visibility.global && !visibility.brands[brand];
   return { publicPrice, offer: publicPrice && canAdvertiseOffer(mode?.value) };
 }
 

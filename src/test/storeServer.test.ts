@@ -91,7 +91,16 @@ describe("Public HTML before JavaScript", () => {
     expect((await render(shell, "/", store)).location).toBe(site + "/curemed");
     expect((await render(shell, "/lafes/product/" + item.id, store)).location).toBe(site + current);
     store.loaderEnabled = async () => true;
-    expect((await render(shell, "/", store)).body).toBe(shell);
+    const loader = await render(shell, "/", store);
+    const home = await render(shell, "/curemed", store);
+    expect(loader.status).toBe(200);
+    expect(loader.location).toBeUndefined();
+    expect(loader.body.split("</head>")[0]).toBe(home.body.split("</head>")[0]);
+    expect(loader.body).toContain('rel="canonical" href="' + site + '/curemed"');
+    expect(loader.body).toContain('property="og:url" content="' + site + '/curemed"');
+    expect(loader.body).toContain('name="twitter:description"');
+    expect(loader.body.split("</head>")[1]).toBe(shell.split("</head>")[1]);
+    expect(loader.body).not.toContain("store-preview");
   });
   it("does not retain failed reads, paginates under API limits, shares successful reads", async () => {
     let attempts = 0;

@@ -43,10 +43,10 @@ function page(shell: string, seo: ComponentProps<typeof Seo>, content: ReactNode
   const html = renderToStaticMarkup(
     <HelmetProvider context={context}>
       <Seo {...seo} />
-      <main id="store-preview" className="container py-10 space-y-5">
+      {content !== null && <main id="store-preview" className="container py-10 space-y-5">
         <a className="font-bold" href="/curemed">Curemed Kuwait</a>
         {content}
-      </main>
+      </main>}
     </HelmetProvider>,
   );
   const { title, meta, link, script } = context.helmet;
@@ -110,21 +110,29 @@ const productAliases = new Map([
   ["nada-breath-belly-freshener-honey-lemon-flavour-30-capsules", "nada-breath-belly-freshener-sugar-free-30cap-honey-lemon"],
 ]);
 
+function staticMetadata(path: keyof typeof pages): ComponentProps<typeof Seo> {
+  const [title, description] = pages[path];
+  const jsonLd = path === "/curemed" ? [
+    { "@context": "https://schema.org", "@type": "Organization", name: "Curemed",
+      url: absoluteUrl(path), logo: absoluteUrl("/favicon.png"), areaServed: "KW" },
+    { "@context": "https://schema.org", "@type": "WebSite", name: "Curemed", url: absoluteUrl(path) },
+  ] : undefined;
+  return { path, title, description, jsonLd };
+}
+
 export async function render(shell: string, pathname: string, store: Store): Promise<Result> {
   const path = pathname.replace(/\/+$/, "") || "/";
-  if (path === "/") return await store.loaderEnabled() ? { status: 200, body: shell } : redirect("/curemed");
+  if (path === "/") {
+    if (!await store.loaderEnabled()) return redirect("/curemed");
+    // Preserve the loader body while sharing the canonical homepage head.
+    return page(shell, staticMetadata("/curemed"), null);
+  }
   if (aliases.has(path)) return redirect(aliases.get(path)!);
   if (Object.prototype.hasOwnProperty.call(pages, path)) {
     if (path !== pathname) return redirect(path);
-    const [title, description] = pages[path as keyof typeof pages];
-    const home = path === "/curemed";
-    const org = home ? [
-      { "@context": "https://schema.org", "@type": "Organization", name: "Curemed",
-        url: absoluteUrl(path), logo: absoluteUrl("/favicon.png"), areaServed: "KW" },
-      { "@context": "https://schema.org", "@type": "WebSite", name: "Curemed", url: absoluteUrl(path) },
-    ] : undefined;
-    return page(shell, { path, title, description, jsonLd: org }, <>
-      <h1 className="text-3xl font-bold">{title}</h1><p>{description}</p>
+    const seo = staticMetadata(path as keyof typeof pages);
+    return page(shell, seo, <>
+      <h1 className="text-3xl font-bold">{seo.title}</h1><p>{seo.description}</p>
       <nav className="flex flex-wrap gap-4">{BRAND_LIST.map(b =>
         <a key={b.key} href={"/" + b.slug}>{b.name}</a>)}</nav>
       <nav className="flex flex-wrap gap-4">{Object.entries(pages).map(([url, [label]]) =>
