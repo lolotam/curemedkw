@@ -1,5 +1,6 @@
 import { getAdminClient } from "../_shared/supabase-admin.ts";
-import { mailProvider, mailStorage, reconcileOrderMail, resumeOrderMail } from "../_shared/order-mail-delivery.ts";
+import { mailStorage, reconcileOrderMail, resumeOrderMail } from "../_shared/order-mail-delivery.ts";
+import { createResend } from "../_shared/order-mail-resend.ts";
 import { drainOrderConfirmations } from "../_shared/confirmed-order.ts";
 import { createEvolutionInboxClient } from "../_shared/evolution-inbox.ts";
 import { createOrderWhatsAppDispatchHandler } from "./handler.ts";
@@ -12,7 +13,9 @@ Deno.serve(createOrderWhatsAppDispatchHandler({
   drain: async (canStart) => {
     const [confirmations, references, deferred] = await Promise.allSettled([
       drainOrderConfirmations(admin, canStart),
-      reconcileOrderMail(mailStorage(admin), mailProvider()),
+      reconcileOrderMail(mailStorage(admin), createResend({
+        readKey: env("ORDER_RESEND_READ_KEY"), sendKey: "", webhookSecret: "",
+      })),
       resumeOrderMail(mailStorage(admin), async (order_id) => {
         if (!canStart()) return;
         const { error } = await admin.functions.invoke("send-order-email", {

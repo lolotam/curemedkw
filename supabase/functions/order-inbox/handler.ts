@@ -23,6 +23,25 @@ async function adminAction(request: Request, options: Options) {
 async function performAction(options: Options, input: MailAction, request: Request, actor: string) {
   const { rpc, provider } = options;
   switch (input.action) {
+    case "provider":
+    case "setProvider": {
+      const binding = provider.gmail.mailboxId();
+      if (input.action === "setProvider" && !(input.provider === "gmail" ? binding : provider.resendReady)) {
+        return jsonError(request, "provider_unavailable", "The selected sender is not ready.", 409);
+      }
+      const state = (input.action === "provider"
+        ? await rpc("omi_provider", { p_actor: actor })
+        : await rpc("omi_set_provider", {
+          p_actor: actor, p_provider: input.provider, p_revision: input.revision, p_mailbox_id: binding,
+        })) as { mode: string; provider: string; revision: number; mailbox_id: string } | null;
+      if (!state || typeof state !== "object") {
+        return jsonError(request, "provider_conflict", "Check the current mode and pending sends, then refresh.", 409);
+      }
+      return jsonResponse(request, {
+        mode: state.mode, provider: state.provider, revision: state.revision,
+        ready: { gmail: !!binding && binding === state.mailbox_id, resend: provider.resendReady },
+      });
+    }
     case "list":
       return jsonResponse(request, await rpc("omi_list", {
         p_filter: input.filter, p_search: input.search, p_offset: input.offset,
@@ -72,7 +91,7 @@ async function performAction(options: Options, input: MailAction, request: Reque
 }
 
 async function inbound(request: Request, options: Options) {
-  const mail = await options.provider.receive(request);
+  const mail = await options.provider.resend.receive(request);
   if (mail && await options.rpc("omi_receive", { p_mail: mail }) !== true) {
     throw new Error("storage_unavailable");
   }

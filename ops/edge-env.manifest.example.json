@@ -145,6 +145,12 @@
         "SUPABASE_SERVICE_ROLE_KEY",
         "ORDER_RESEND_SEND_KEY",
         "ORDER_RESEND_READ_KEY"
+      ],
+      "optionalSecrets": [
+        "ORDER_GMAIL_USER",
+        "ORDER_GMAIL_APP_PASSWORD",
+        "ORDER_GMAIL_CONFIG_REVISION",
+        "ORDER_GMAIL_IDENTITY_PROOF"
       ]
     },
     {
@@ -158,6 +164,12 @@
         "ORDER_RESEND_READ_KEY",
         "ORDER_RESEND_WEBHOOK_SECRET",
         "ORDER_MAIL_PREVIEW_SECRET"
+      ],
+      "optionalSecrets": [
+        "ORDER_GMAIL_USER",
+        "ORDER_GMAIL_APP_PASSWORD",
+        "ORDER_GMAIL_CONFIG_REVISION",
+        "ORDER_GMAIL_IDENTITY_PROOF"
       ]
     },
     {

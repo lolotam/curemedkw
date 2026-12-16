@@ -1,4 +1,5 @@
 import { supabase } from "@/integrations/supabase/clientRuntime";
+import { z } from "zod";
 
 export const MAIL_QUERY_KEY = ["order-inbox"];
 export const MAIL_POLL_INTERVAL = 5_000;
@@ -25,7 +26,8 @@ export interface InboxThread {
 
 export interface InboxMessage {
   id: string;
-  kind: "confirmation" | "reply" | "inbound" | "compose" | "forward";
+  kind: "confirmation" | "reply" | "inbound" | "compose" | "forward" | "test";
+  provider?: OutboundProvider;
   subject: string;
   body: string;
   status: MessageStatus;
@@ -87,7 +89,19 @@ export type SendRequest = {
   | { action: "compose" | "forward"; to: string; subject: string }
 );
 
+const outboundProvider = z.enum(["gmail", "resend"]);
+const outboundProviderState = z.object({
+  mode: z.enum(["legacy", "paused", "inbox"]),
+  provider: outboundProvider,
+  revision: z.number().int().nonnegative(),
+  ready: z.object({ gmail: z.boolean(), resend: z.boolean() }),
+});
+
+export type OutboundProvider = z.infer<typeof outboundProvider>;
+
 type InboxRequest =
+  | { action: "provider" }
+  | { action: "setProvider"; provider: OutboundProvider; revision: number }
   | { action: "list"; search: string; filter: InboxFilter; offset: number }
   | { action: "open"; id: string; trash?: boolean }
   | { action: "read"; id: string; last_id: string | null }
@@ -113,6 +127,12 @@ export async function requestOrderInbox<T>(body: InboxRequest): Promise<T> {
   return data;
 }
 
+export async function requestOutboundProvider(
+  body: Extract<InboxRequest, { action: "provider" | "setProvider" }>,
+) {
+  return outboundProviderState.parse(await requestOrderInbox<unknown>(body));
+}
+
 export function subscribeToMailChanges(onChange: () => void) {
   const channel = supabase.channel("admin-order-inbox-signal")
     .on("postgres_changes", { event: "*", schema: "public", table: "order_inbox_signal" }, onChange)
@@ -120,13 +140,13 @@ export function subscribeToMailChanges(onChange: () => void) {
   return () => { void supabase.removeChannel(channel); };
 }
 
-export function validMailRecipient(value: string) {
+export function validMailRecipient(value: string, maxLength = HEADER_LIMIT) {
   const email = value.trim().toLowerCase();
   const atom = "[a-z0-9!#$%&'*+/=?^_`{|}~-]+";
   const dns = "[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?";
   const address = new RegExp("^(" + atom + "(?:\\." + atom + ")*)@(" + dns + "(?:\\." + dns + ")+)$", "i");
   const match = address.exec(email);
-  if (!match || email.length > HEADER_LIMIT || match[1].length > 64) return false;
+  if (!match || email.length > maxLength || match[1].length > 64) return false;
   const mailbox = match[1].split("+", 1)[0].replace(/\./g, "") + "@" + match[2];
   return mailbox !== MAIL_SENDER && mailbox !== "info@curemedkw.com";
 }

@@ -286,9 +286,9 @@
       "ordinal": 28,
       "filename": "20261216000200_order_email_inbox.sql",
       "path": "supabase/migrations/20261216000200_order_email_inbox.sql",
-      "gitBlob": "10534a0545d2bef13f03566d6214263c9f395acd",
-      "sha256GitBytes": "ddbdc13f5705b92262f8640987a135f99971e89c496e7c2ff67f088fd558b60c",
-      "bytes": 27760,
+      "gitBlob": "a6c9b2d8665c3bf6481e4ba43379e287c24b2eb9",
+      "sha256GitBytes": "07d5186609a2adec4026fc3132b15b4d180f4b7b603c9667aee6476b16741499",
+      "bytes": 33447,
       "header": "BEGIN;",
       "activationFunctions": []
     }

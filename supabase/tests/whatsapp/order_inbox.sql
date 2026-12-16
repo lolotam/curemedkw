@@ -11,6 +11,26 @@ SELECT md5('mail-'||n)::uuid,'Test Buyer','buyer@example.test','50000001','Hawal
 INSERT INTO public.order_items(order_id,product_name_snapshot,quantity,unit_price,line_total)
 SELECT md5('mail-'||n)::uuid,'Product',2,5,10 FROM generate_series(1,5) n;
 
+-- Keep the initial confirmation and scheduler reads in distinct statements.
+SAVEPOINT initial_expiry;
+DO $expiry$
+DECLARE ord uuid:=md5('mail-1')::uuid; binding uuid; mail jsonb;
+BEGIN
+  UPDATE private.order_mail_control SET mode='inbox',provider='gmail' RETURNING mailbox_id INTO binding;
+  UPDATE public.orders SET order_status='confirmed' WHERE id=ord;
+  IF public.oc_claim(ord) IS NULL THEN RAISE EXCEPTION 'Missing event'; END IF;
+  mail:=public.omi_reserve(ord,null,null,'confirmation',null,'Order','Body','[]',null,null,binding);
+  IF NOT public.omi_finish((mail->>'id')::uuid,'deferred',null) THEN RAISE EXCEPTION 'Expired after reserve'; END IF;
+  IF NOT public.oc_finish(ord,'skipped','skipped') THEN RAISE EXCEPTION 'Event receipt'; END IF;
+  IF public.omi_due() IS DISTINCT FROM ord THEN RAISE EXCEPTION 'Never resumed'; END IF;
+  mail:=public.omi_reserve(ord,null,null,'confirmation',null,'Order','Body','[]',null,null,binding);
+  IF mail->>'id' IS NULL OR NOT public.omi_finish((mail->>'id')::uuid,'sent','<'||(mail->>'id')||'@notify.curemedkw.com>')
+    THEN RAISE EXCEPTION 'Unrecorded'; END IF;
+  IF (SELECT customer_email FROM private.order_confirmation_events WHERE order_id=ord)<>'sent' OR public.omi_due() IS NOT NULL
+    THEN RAISE EXCEPTION 'Receipt or repeat'; END IF;
+END $expiry$;
+ROLLBACK TO initial_expiry;
+
 DO $proof$
 DECLARE
   ord uuid:=md5('mail-1')::uuid; actor uuid:=md5('mail-admin')::uuid; req uuid:=gen_random_uuid();
@@ -155,6 +175,19 @@ BEGIN
   UPDATE private.order_mail_control SET mode='inbox';
   IF public.omi_due() IS DISTINCT FROM ord OR public.omi_due(ARRAY[ord]) IS NOT NULL
     THEN RAISE EXCEPTION 'Deferred email lost or repeated'; END IF;
+  UPDATE private.order_mail_control SET provider='gmail';
+  IF public.omi_reserve(ord,null,null,'confirmation',null,'Order','Body','[]') IS NOT NULL
+    OR public.omi_due() IS DISTINCT FROM ord THEN RAISE EXCEPTION 'Expired proof consumed confirmation'; END IF;
+  first_send:=public.omi_reserve(ord,null,null,'confirmation',null,'Order','Body','[]',null,null,
+    (SELECT mailbox_id FROM private.order_mail_control));
+  IF first_send->>'provider' IS DISTINCT FROM 'gmail' OR
+    NOT public.omi_finish((first_send->>'id')::uuid,'deferred',null)
+    THEN RAISE EXCEPTION 'Pre-SMTP proof expiry'; END IF;
+  IF public.omi_due() IS DISTINCT FROM ord OR public.omi_finish((first_send->>'id')::uuid,'deferred',null)
+    THEN RAISE EXCEPTION 'Unused reservation not released exactly once'; END IF;
+  UPDATE private.order_mail_control SET provider='resend';
+  IF public.omi_reserve(ord,null,null,'confirmation',null,'Order','Body','[]',null,null,null,false) IS NOT NULL
+    OR public.omi_due() IS DISTINCT FROM ord THEN RAISE EXCEPTION 'Unready Resend consumed confirmation'; END IF;
   first_send:=public.omi_reserve(ord,null,null,'confirmation',null,'Order','Body','[]');
   IF first_send->>'id' IS NULL OR public.omi_due() IS NOT NULL OR
     NOT public.omi_finish((first_send->>'id')::uuid,'sent','after-pause')

@@ -18,6 +18,9 @@ const payload = z.object({
 }).strict();
 
 const action = z.discriminatedUnion("action", [
+  z.object({ action: z.literal("provider") }).strict(),
+  z.object({ action: z.literal("setProvider"), provider: z.enum(["gmail", "resend"]),
+    revision: z.number().int().min(0).max(2147483647) }).strict(),
   z.object({ action: z.literal("list"), filter: z.enum(["all", "inbox", "unread", "failed", "sent", "held", "trash"]),
     search: z.string().trim().max(200), offset: z.number().int().min(0).max(1_000_000) }).strict(),
   z.object({ action: z.literal("open"), id, trash: z.boolean().optional() }).strict(),

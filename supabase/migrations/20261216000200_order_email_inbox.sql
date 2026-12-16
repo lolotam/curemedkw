@@ -8,6 +8,20 @@ CREATE TABLE IF NOT EXISTS private.order_mail_control (
   mode text NOT NULL DEFAULT 'legacy' CHECK (mode IN ('legacy','inbox','paused'))
 );
 INSERT INTO private.order_mail_control DEFAULT VALUES ON CONFLICT DO NOTHING;
+-- The release switch stays operator-only. A single outbound selection is
+-- shared by every sender, including samples. No credentials live here.
+ALTER TABLE private.order_mail_control
+  ADD COLUMN IF NOT EXISTS mailbox_id uuid NOT NULL DEFAULT gen_random_uuid(),
+  ADD COLUMN IF NOT EXISTS provider text NOT NULL DEFAULT 'resend' CHECK(provider IN ('resend','gmail')),
+  ADD COLUMN IF NOT EXISTS revision integer NOT NULL DEFAULT 0 CHECK(revision>=0);
+CREATE TABLE IF NOT EXISTS private.order_mail_provider_changes (
+  revision integer PRIMARY KEY,
+  actor uuid NOT NULL,
+  previous_provider text NOT NULL CHECK(previous_provider IN ('resend','gmail')),
+  provider text NOT NULL CHECK(provider IN ('resend','gmail') AND provider<>previous_provider),
+  changed_at timestamptz NOT NULL DEFAULT clock_timestamp()
+);
+REVOKE ALL ON private.order_mail_provider_changes FROM PUBLIC,anon,authenticated,service_role;
 
 CREATE TABLE IF NOT EXISTS private.order_mail_threads (
   id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -20,7 +34,7 @@ CREATE TABLE IF NOT EXISTS private.order_mail_threads (
 CREATE TABLE IF NOT EXISTS private.order_mail_messages (
   id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
   thread_id uuid REFERENCES private.order_mail_threads(id) ON DELETE CASCADE,
-  kind text NOT NULL CHECK (kind IN ('confirmation','reply','inbound','compose','forward')),
+  kind text NOT NULL,
   status text NOT NULL CHECK (status IN ('sending','sent','failed','uncertain','received','held')),
   created_at timestamptz NOT NULL DEFAULT clock_timestamp(),
   actor uuid,
@@ -43,6 +57,11 @@ CREATE TABLE IF NOT EXISTS private.order_mail_messages (
       OR (kind<>'inbound' AND status NOT IN ('held','received') AND thread_id IS NOT NULL)),
   UNIQUE(actor,request_id)
 );
+ALTER TABLE private.order_mail_messages
+  DROP CONSTRAINT IF EXISTS order_mail_messages_kind_check,
+  ADD CONSTRAINT order_mail_messages_kind_check CHECK(kind IN ('confirmation','reply','inbound','compose','forward','test')),
+  ADD COLUMN IF NOT EXISTS provider text NOT NULL DEFAULT 'resend' CHECK(provider IN ('gmail','resend')),
+  ADD COLUMN IF NOT EXISTS sample_hash text;
 REVOKE ALL ON private.order_mail_control,private.order_mail_threads,private.order_mail_messages
  FROM PUBLIC,anon,authenticated,service_role;
 CREATE UNIQUE INDEX IF NOT EXISTS omi_one_confirmation ON private.order_mail_messages(thread_id) WHERE kind='confirmation';
@@ -53,6 +72,33 @@ CREATE UNIQUE INDEX IF NOT EXISTS omi_outbound_mid ON private.order_mail_message
 CREATE INDEX IF NOT EXISTS omi_timeline ON private.order_mail_messages(thread_id,created_at DESC,id DESC);
 CREATE INDEX IF NOT EXISTS omi_link_candidates ON private.order_mail_messages USING gin(refs) WHERE verified;
 CREATE INDEX IF NOT EXISTS omi_lookup ON private.order_mail_messages(next_lookup) WHERE next_lookup IS NOT NULL;
+CREATE INDEX IF NOT EXISTS omi_in_flight ON private.order_mail_messages(id) WHERE status='sending';
+
+CREATE OR REPLACE FUNCTION public.omi_provider(p_actor uuid) RETURNS jsonb
+LANGUAGE sql STABLE SECURITY DEFINER SET search_path=pg_catalog,private,pg_temp AS $fn$
+  SELECT jsonb_build_object('mode',mode,'provider',provider,'revision',revision,'mailbox_id',mailbox_id)
+    FROM private.order_mail_control WHERE singleton AND public.has_role(p_actor,'admin')
+$fn$;
+
+-- The Edge handler verifies readiness before this service-only operation.
+-- A concurrent reservation either pins the new provider or blocks the change.
+CREATE OR REPLACE FUNCTION public.omi_set_provider(p_actor uuid,p_provider text,p_revision integer,p_mailbox_id uuid)
+RETURNS jsonb LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,private,pg_temp AS $fn$
+DECLARE c private.order_mail_control;
+BEGIN
+  IF public.has_role(p_actor,'admin') IS NOT TRUE OR p_provider IS NULL OR p_provider NOT IN ('resend','gmail')
+    THEN RETURN NULL; END IF;
+  SELECT * INTO c FROM private.order_mail_control WHERE singleton FOR UPDATE;
+  IF NOT FOUND OR c.mode<>'inbox' OR c.revision IS DISTINCT FROM p_revision OR
+    (p_provider='gmail' AND c.mailbox_id IS DISTINCT FROM p_mailbox_id) THEN RETURN NULL; END IF;
+  IF c.provider<>p_provider THEN
+    IF EXISTS(SELECT FROM private.order_mail_messages WHERE status='sending') THEN RETURN NULL; END IF;
+    UPDATE private.order_mail_control SET provider=p_provider,revision=c.revision+1 WHERE singleton;
+    INSERT INTO private.order_mail_provider_changes(revision,actor,previous_provider,provider)
+      VALUES(c.revision+1,p_actor,c.provider,p_provider);
+  END IF;
+  RETURN public.omi_provider(p_actor);
+END $fn$;
 
 CREATE OR REPLACE FUNCTION private.omi_capture() RETURNS trigger
 LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,private,pg_temp AS $fn$
@@ -116,10 +162,14 @@ BEGIN
   RETURN NULL;
 END $fn$;
 DROP TRIGGER IF EXISTS omi_signal ON private.order_mail_messages;
-CREATE TRIGGER omi_signal AFTER INSERT OR UPDATE OF status,trashed_at,thread_id OR DELETE ON private.order_mail_messages
+-- Acquire the shared refresh row last, after all thread and receipt locks.
+-- Otherwise an early reply and its SMTP receipt can wait on each other.
+CREATE CONSTRAINT TRIGGER omi_signal AFTER INSERT OR UPDATE OF status,trashed_at,thread_id OR DELETE ON private.order_mail_messages
+  DEFERRABLE INITIALLY DEFERRED
   FOR EACH ROW EXECUTE FUNCTION private.omi_signal();
 DROP TRIGGER IF EXISTS omi_thread_signal ON private.order_mail_threads;
-CREATE TRIGGER omi_thread_signal AFTER INSERT OR UPDATE OF read_at ON private.order_mail_threads
+CREATE CONSTRAINT TRIGGER omi_thread_signal AFTER INSERT OR UPDATE OF read_at ON private.order_mail_threads
+  DEFERRABLE INITIALLY DEFERRED
   FOR EACH ROW EXECUTE FUNCTION private.omi_signal();
 
 -- A reply needs the subject and RFC ID from the same latest delivered message.
@@ -130,17 +180,21 @@ RETURNS TABLE(subject text,message_id text) LANGUAGE sql STABLE SET search_path=
     ORDER BY m.created_at DESC,m.id DESC LIMIT 1
 $fn$;
 
--- Only the first reservation may POST. Serialize new sends before creating
+-- Only the first reservation may send. Serialize new sends before creating
 -- a thread so a double click cannot create an extra conversation.
+DROP FUNCTION IF EXISTS public.omi_reserve(uuid,uuid,uuid,text,text,text,text,jsonb,uuid);
 CREATE OR REPLACE FUNCTION public.omi_reserve(p_thread uuid,p_actor uuid,p_request_id uuid,p_kind text,
-  p_to text,p_subject text,p_body text,p_files jsonb,p_draft_id uuid DEFAULT NULL)
+  p_to text,p_subject text,p_body text,p_files jsonb,p_draft_id uuid DEFAULT NULL,p_sample_hash text DEFAULT NULL,
+  p_mailbox_id uuid DEFAULT NULL,p_resend_ready boolean DEFAULT true)
 RETURNS jsonb LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,private,pg_temp AS $fn$
 DECLARE
   t private.order_mail_threads; m private.order_mail_messages;
-  manual boolean:=p_kind<>'confirmation'; fresh boolean:=p_kind IN ('compose','forward');
-  title text:=p_subject; parent text; delivery_mode text;
+  manual boolean:=p_kind<>'confirmation'; fresh boolean:=p_kind IN ('compose','forward','test');
+  title text:=p_subject; parent text; delivery_mode text; selected_provider text; binding uuid; unavailable boolean;
 BEGIN
-  IF p_kind IS NULL OR p_kind NOT IN ('confirmation','reply','compose','forward')
+  IF p_kind IS NULL OR p_kind NOT IN ('confirmation','reply','compose','forward','test')
+    OR (p_kind='test')<>(p_sample_hash IS NOT NULL)
+    OR (p_kind='test' AND (p_draft_id IS NOT NULL OR p_files<>'[]'::jsonb OR p_sample_hash !~ '^[0-9a-f]{64}$'))
     OR (p_actor IS NOT NULL)<>manual OR (p_request_id IS NOT NULL)<>manual OR (NOT manual AND p_draft_id IS NOT NULL)
     OR (p_thread IS NULL)<>fresh OR (p_to IS NOT NULL)<>fresh
     OR p_body IS NULL OR (manual AND (NOT public.has_role(p_actor,'admin')
@@ -159,6 +213,7 @@ BEGIN
       ORDER BY (request_id=p_request_id) DESC LIMIT 1;
     IF FOUND THEN
       IF m.draft_id IS DISTINCT FROM p_draft_id OR m.kind<>p_kind OR m.body<>p_body OR m.files<>p_files OR
+        m.sample_hash IS DISTINCT FROM p_sample_hash OR
         (NOT fresh AND m.thread_id<>p_thread) OR (fresh AND (p_subject<>m.subject OR NOT EXISTS(
           SELECT FROM private.order_mail_threads WHERE id=m.thread_id AND recipient=p_to))) THEN
         RAISE EXCEPTION 'request_mismatch' USING ERRCODE='22023';
@@ -166,7 +221,10 @@ BEGIN
       RETURN jsonb_build_object('status',m.status);
     END IF;
   END IF;
-  SELECT mode INTO delivery_mode FROM private.order_mail_control FOR SHARE;
+  SELECT mode,provider,mailbox_id INTO delivery_mode,selected_provider,binding FROM private.order_mail_control FOR SHARE;
+  unavailable:=CASE WHEN selected_provider='gmail' THEN binding IS DISTINCT FROM p_mailbox_id
+    ELSE p_resend_ready IS NOT TRUE END;
+  IF manual AND unavailable THEN RETURN NULL; END IF;
   IF delivery_mode IS NULL OR delivery_mode='legacy' OR (manual AND delivery_mode<>'inbox')
     OR EXISTS(SELECT FROM public.site_settings WHERE key='order_email' AND value->'enabled'='false'::jsonb)
     THEN RETURN NULL; END IF;
@@ -192,15 +250,17 @@ BEGIN
       THEN RETURN NULL; END IF;
     SELECT * INTO m FROM private.order_mail_messages WHERE thread_id=t.id AND kind='confirmation';
     IF FOUND THEN RETURN jsonb_build_object('status',m.status); END IF;
-    IF delivery_mode='paused' THEN
+    -- No external attempt has begun. Reuse the bounded deferred queue when
+    -- the selected sender is unavailable, including expired Gmail proof.
+    IF delivery_mode='paused' OR unavailable THEN
       UPDATE private.order_mail_threads SET deferred_at=coalesce(deferred_at,clock_timestamp()) WHERE id=t.id;
       RETURN NULL;
     END IF;
   END IF;
-  INSERT INTO private.order_mail_messages(thread_id,kind,status,actor,request_id,draft_id,reply_parent,subject,body,files,attachments)
-    VALUES(t.id,p_kind,'sending',p_actor,p_request_id,p_draft_id,parent,regexp_replace(title,'[[:cntrl:]]',' ','g'),p_body,p_files,
+  INSERT INTO private.order_mail_messages(thread_id,kind,status,actor,request_id,draft_id,reply_parent,subject,body,files,provider,sample_hash,attachments)
+    VALUES(t.id,p_kind,'sending',p_actor,p_request_id,p_draft_id,parent,regexp_replace(title,'[[:cntrl:]]',' ','g'),p_body,p_files,selected_provider,p_sample_hash,
       ARRAY(SELECT a->>'filename' FROM jsonb_array_elements(p_files) a)) RETURNING * INTO m;
-  RETURN jsonb_build_object('id',m.id,'to',t.recipient,'subject',m.subject,'text',m.body,'parent',parent);
+  RETURN jsonb_build_object('id',m.id,'to',t.recipient,'subject',m.subject,'text',m.body,'parent',parent,'provider',m.provider);
 END $fn$;
 
 CREATE OR REPLACE FUNCTION public.omi_delivery(p_actor uuid,p_request_id uuid,p_draft_id uuid) RETURNS jsonb
@@ -265,13 +325,35 @@ END $fn$;
 
 CREATE OR REPLACE FUNCTION public.omi_finish(p_id uuid,p_status text,p_provider_id text) RETURNS boolean
 LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,private,pg_temp AS $fn$
+DECLARE transport text; deferred_thread uuid;
 BEGIN
+  -- Only an unused reservation may return to the queue. No SMTP error,
+  -- ambiguous result, completed receipt or user-authored mail qualifies.
+  IF p_status='deferred' AND p_provider_id IS NULL THEN
+    DELETE FROM private.order_mail_messages
+      WHERE id=p_id AND kind='confirmation' AND provider='gmail' AND status='sending' AND provider_id IS NULL
+      RETURNING thread_id INTO deferred_thread;
+    IF NOT FOUND THEN RETURN false; END IF;
+    UPDATE private.order_mail_threads SET deferred_at=coalesce(deferred_at,clock_timestamp())
+      WHERE id=deferred_thread AND order_id IS NOT NULL;
+    IF NOT FOUND THEN RAISE EXCEPTION 'invalid_confirmation'; END IF;
+    RETURN true;
+  END IF;
   IF p_status NOT IN ('sent','failed','uncertain') OR (p_status='sent')<>(p_provider_id IS NOT NULL)
     THEN RAISE EXCEPTION 'invalid_receipt'; END IF;
+  SELECT provider INTO transport FROM private.order_mail_messages WHERE id=p_id AND status='sending';
+  IF NOT FOUND THEN RETURN false; END IF;
+  IF transport='gmail' AND p_status='sent' THEN
+    IF p_provider_id IS DISTINCT FROM ('<'||p_id::text||'@notify.curemedkw.com>') THEN RAISE EXCEPTION 'invalid_receipt'; END IF;
+    -- Follow the inbound/link lock order before modifying realtime signals.
+    PERFORM pg_advisory_xact_lock(20261216,3);
+  END IF;
   UPDATE private.order_mail_messages SET status=p_status,provider_id=p_provider_id,
-    next_lookup=CASE WHEN p_status='sent' THEN clock_timestamp()+interval '30 seconds' END
+    next_lookup=CASE WHEN p_status='sent' AND transport='resend' THEN clock_timestamp()+interval '30 seconds' END
     WHERE id=p_id AND status='sending';
   IF NOT FOUND THEN RETURN false; END IF;
+  IF transport='gmail' AND p_status='sent' AND NOT public.omi_link(p_provider_id,p_provider_id)
+    THEN RAISE EXCEPTION 'missing_gmail_receipt'; END IF;
   UPDATE private.order_confirmation_events e SET customer_email=p_status,updated_at=clock_timestamp()
     FROM private.order_mail_threads t JOIN private.order_mail_messages m ON m.thread_id=t.id
     WHERE m.id=p_id AND m.kind='confirmation' AND e.order_id=t.order_id AND t.deferred_at IS NOT NULL
@@ -309,7 +391,7 @@ DECLARE candidate uuid;
 BEGIN
   UPDATE private.order_mail_messages SET status='uncertain'
     WHERE status='sending' AND created_at<clock_timestamp()-interval '10 minutes';
-  SELECT id INTO candidate FROM private.order_mail_messages WHERE next_lookup<=clock_timestamp()
+  SELECT id INTO candidate FROM private.order_mail_messages WHERE provider='resend' AND next_lookup<=clock_timestamp()
     ORDER BY next_lookup LIMIT 1 FOR UPDATE SKIP LOCKED;
   UPDATE private.order_mail_messages SET next_lookup=CASE WHEN created_at>clock_timestamp()-interval '7 days'
       THEN clock_timestamp()+interval '5 minutes' END WHERE id=candidate;
@@ -383,7 +465,7 @@ LANGUAGE sql STABLE SECURITY DEFINER SET search_path=pg_catalog,private,pg_temp 
       'currency',coalesce(o.payment_currency,'KWD'),'cod',o.payment_method='cod',
       'items',coalesce((SELECT jsonb_agg(jsonb_build_object('name',product_name_snapshot,'quantity',quantity)
         ORDER BY created_at,id) FROM public.order_items WHERE order_id=o.id),'[]'::jsonb)) END,
-    'messages',coalesce((SELECT jsonb_agg(jsonb_build_object('id',m.id,'kind',m.kind,'status',m.status,
+    'messages',coalesce((SELECT jsonb_agg(jsonb_build_object('id',m.id,'kind',m.kind,'status',m.status,'provider',m.provider,
       'subject',m.subject,'body',m.body,'attachments',m.attachments,'created_at',m.created_at,'request_id',m.request_id)
       ORDER BY m.created_at,m.id) FROM private.order_mail_messages m
       WHERE (m.thread_id=p_id OR (m.id=p_id AND m.status='held')) AND (m.trashed_at IS NOT NULL)=p_trash),'[]'::jsonb))
@@ -446,7 +528,8 @@ BEGIN
   FOREACH signature IN ARRAY ARRAY[
     'public.omi_route(uuid)'::regprocedure,'public.omi_list(text,text,integer)'::regprocedure,
     'public.omi_open(uuid,boolean)'::regprocedure,'public.omi_read(uuid,uuid)'::regprocedure,
-    'public.omi_receive(jsonb)'::regprocedure,'public.omi_reserve(uuid,uuid,uuid,text,text,text,text,jsonb,uuid)'::regprocedure,
+    'public.omi_receive(jsonb)'::regprocedure,'public.omi_reserve(uuid,uuid,uuid,text,text,text,text,jsonb,uuid,text,uuid,boolean)'::regprocedure,
+    'public.omi_provider(uuid)'::regprocedure,'public.omi_set_provider(uuid,text,integer,uuid)'::regprocedure,
     'public.omi_due(uuid[])'::regprocedure,'public.omi_delivery(uuid,uuid,uuid)'::regprocedure,
     'public.omi_finish(uuid,text,text)'::regprocedure,'public.omi_link(text,text)'::regprocedure,
     'public.omi_trash(uuid[],boolean)'::regprocedure,'public.omi_download(uuid,integer)'::regprocedure,

@@ -13,7 +13,7 @@ const STATUS_LABELS: Record<InboxThread["status"], string> = {
 
 const MESSAGE_LABELS: Record<InboxMessage["kind"], string> = {
   confirmation: "Order confirmation", inbound: "Incoming email", reply: "Reply",
-  compose: "Outgoing email", forward: "Forwarded email",
+  compose: "Outgoing email", forward: "Forwarded email", test: "Test email",
 };
 
 export function MailStatus({ status }: { status: InboxThread["status"] }) {
@@ -63,6 +63,7 @@ function ThreadMessage({ message, held, trash, checked, disabled, sendEnabled, s
       <input type="checkbox" className="size-4 accent-primary" aria-label={"Select message: " + (message.subject || MESSAGE_LABELS[message.kind])}
         checked={checked} disabled={disabled} onChange={selected} />
       <span className="font-semibold text-foreground">{MESSAGE_LABELS[message.kind]}</span>
+      {message.provider && <span>{message.provider === "gmail" ? "Gmail SMTP" : "Resend"}</span>}
       <MailStatus status={message.status} />
       <span className="ms-auto"><MailTime value={message.created_at} /></span>
     </div>

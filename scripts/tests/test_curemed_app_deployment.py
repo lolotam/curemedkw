@@ -44,6 +44,15 @@ class AppDeploymentContractTests(unittest.TestCase):
                     self.assertIn(key, functions[name]["requiredSecrets"])
                     self.assertIn(key, self.manifest["requiredSecrets"])
 
+    def test_gmail_is_optional_and_limited_to_the_two_senders(self):
+        keys = {"ORDER_GMAIL_USER", "ORDER_GMAIL_APP_PASSWORD",
+                "ORDER_GMAIL_CONFIG_REVISION", "ORDER_GMAIL_IDENTITY_PROOF"}
+        self.assertTrue(keys.isdisjoint(self.manifest["requiredSecrets"]))
+        for function in self.manifest["edgeFunctions"]:
+            self.assertTrue(keys.isdisjoint(function.get("requiredSecrets", [])))
+            expected = keys if function["name"] in {"send-order-email", "order-inbox"} else set()
+            self.assertEqual(keys.intersection(function.get("optionalSecrets", [])), expected)
+
     def test_model_sync_dependencies_and_their_runtime_secrets_are_deployed(self):
         functions = {item["name"]: item for item in self.manifest["edgeFunctions"]}
         self.assertIn("sync-provider-models", self.manifest["deployFunctions"])

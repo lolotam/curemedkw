@@ -13,9 +13,10 @@ const request = (body: unknown, path = "") =>
   new Request("https://local.test/order-inbox" + path, { method: "POST", body: JSON.stringify(body) });
 
 function fixture() {
-  const posts: Parameters<MailProvider["send"]>[0][] = [];
+  const posts: Parameters<MailProvider["resend"]["send"]>[0][] = [];
+  const smtp: typeof posts = [];
   const calls: [string, Record<string, unknown>][] = [];
-  const provider: MailProvider = {
+  const provider: MailProvider["resend"] = {
     send: (input) => {
       posts.push(input);
       return Promise.resolve({ status: "sent", provider_id: "resend-1" });
@@ -27,24 +28,31 @@ function fixture() {
     calls.push([name, args]);
     if (name === "omi_reserve") {
       return Promise.resolve({
-        id, to: args.p_to ?? recipient, subject: args.p_subject ?? "Re: Original",
+        id, provider: "resend", to: args.p_to ?? recipient, subject: args.p_subject ?? "Re: Original",
         text: args.p_body, parent: args.p_kind === "reply" ? "<original@example.test>" : null,
       });
     }
     return Promise.resolve(true);
   };
   const options: Parameters<typeof createOrderInboxHandler>[0] = {
-    provider, rpc, authorize: () => Promise.resolve({ ok: true, actor: { userId: actor } }),
+    provider: {
+      resend: provider, resendReady: true,
+      gmail: { ready: () => true, mailboxId: () => id, send: input => {
+        smtp.push(input);
+        return Promise.resolve({ status: "sent", provider_id: "<" + input.id + "@notify.curemedkw.com>" });
+      } },
+    },
+    rpc, authorize: () => Promise.resolve({ ok: true, actor: { userId: actor } }),
     ai: () => Promise.reject(new Error("ai_unavailable")),
   };
-  return { options, calls, posts, provider, handle: createOrderInboxHandler(options) };
+  return { options, calls, posts, smtp, provider, handle: createOrderInboxHandler(options) };
 }
 
 Deno.test("Every admin action requires a verified admin before accessing storage or providers", async () => {
   const { handle, options, calls, posts } = fixture();
   options.authorize = () => Promise.resolve({ ok: false, status: 403, code: "forbidden" });
   for (const action of ["list", "open", "read", "compose", "reply", "forward", "download", "trash",
-    "restore", "drafts", "saveDraft", "deleteDraft", "aiPreview", "aiApply", "delivery"]) {
+    "restore", "drafts", "saveDraft", "deleteDraft", "aiPreview", "aiApply", "delivery", "provider", "setProvider"]) {
     assertEquals((await handle(request({ action }))).status, 403);
   }
   assertEquals(calls, []);
@@ -55,7 +63,7 @@ Deno.test("Mailbox forbids a client-supplied sender, copies, admin identity or r
   const { handle, calls, posts } = fixture();
   for (const payload of [
     { ...compose, from: legacy }, { ...compose, cc: [legacy] }, { ...compose, bcc: [legacy] },
-    { ...compose, actor }, { ...compose, to: "info+orders@CureMedKW.com" }, { ...compose, to: MAILBOX },
+    { ...compose, actor }, { ...compose, provider: "gmail" }, { ...compose, to: "info+orders@CureMedKW.com" }, { ...compose, to: MAILBOX },
     { ...compose, to: legacy, action: "forward" }, { ...compose, subject: "Hello\r\nBcc: " + legacy },
     { action: "reply", request_id: id, id, body: "ok", to: recipient },
     { ...compose, files: [{ filename: "app.exe", content: "TVqQ" }] },
@@ -152,7 +160,7 @@ Deno.test("Captured order has one customer, fixed orders From and Reply-To, no l
       return Promise.resolve(Response.json({ id, message_id: "<one@example.test>" }));
     },
   });
-  const result = await inboxConfirmation(confirmation, options.rpc, adapter);
+  const result = await inboxConfirmation(confirmation, options.rpc, { ...options.provider, resend: adapter });
   assertEquals(result.results?.map((r) => [r.audience, r.status]), [["admin", "skipped"], ["customer", "sent"]]);
   assertEquals(payloads.length, 1);
   assertEquals(payloads[0].to, [recipient]);
@@ -162,13 +170,127 @@ Deno.test("Captured order has one customer, fixed orders From and Reply-To, no l
 });
 
 Deno.test("Sample needs an explicit external recipient and no real order. Admin and customer switches are honored", async () => {
-  const { options, posts, provider } = fixture();
-  const sample = { ...confirmation, mode: "test" as const, orderId: undefined };
+  const { options, posts } = fixture();
+  const { provider } = options;
+  const sample = { ...confirmation, mode: "test" as const, orderId: undefined, actor, requestId: id };
   for (const input of [sample, { ...sample, testTo: legacy }, { ...sample, testTo: recipient, orderId: id },
+    { ...sample, testTo: recipient, actor: undefined }, { ...sample, testTo: recipient, requestId: undefined },
     { ...confirmation, cfg: { notify_customer: false } }, { ...confirmation, audience: "admin" as const }]) {
     assertEquals((await inboxConfirmation(input, options.rpc, provider)).skipped, true);
   }
   assertEquals(posts, []);
   await inboxConfirmation({ ...sample, testTo: recipient }, options.rpc, provider);
   assertEquals(posts.map((p) => p.to), [recipient]);
+});
+
+Deno.test("Provider changes require readiness, current revision and the verified admin identity", async () => {
+  const { handle, options, calls, posts, smtp } = fixture();
+  const read = { action: "provider" };
+  const change = { action: "setProvider", provider: "gmail", revision: 0 };
+  const state = { provider: "resend", revision: 0, mode: "inbox" };
+  options.rpc = (name, args = {}) => {
+    calls.push([name, args]);
+    return Promise.resolve(name === "omi_provider" ? { ...state, mailbox_id: id } : args.p_revision === 0
+      ? { ...state, provider: args.p_provider, revision: 1, mailbox_id: id } : null);
+  };
+  options.provider.gmail.mailboxId = () => null;
+  assertEquals(await (await handle(request(read))).json(), { ...state, ready: { gmail: false, resend: true } });
+  assertEquals((await handle(request(change))).status, 409);
+  for (const payload of [{ ...change, actor }, { ...change, mode: "inbox" }, { ...change, provider: "smtp" },
+    { ...change, revision: -1 }, { ...change, verified: true }]) {
+    assertEquals((await handle(request(payload))).status, 400);
+  }
+  assertEquals(calls, [["omi_provider", { p_actor: actor }]]);
+  options.provider.gmail.mailboxId = () => actor;
+  assertEquals(await (await handle(request(read))).json(), { ...state, ready: { gmail: false, resend: true } });
+  options.provider.gmail.mailboxId = () => id;
+  assertEquals(await (await handle(request(change))).json(), {
+    ...state, provider: "gmail", revision: 1, ready: { gmail: true, resend: true },
+  });
+  assertEquals(calls.at(-1), ["omi_set_provider", { p_actor: actor, p_provider: "gmail", p_revision: 0, p_mailbox_id: id }]);
+  assertEquals((await handle(request({ ...change, revision: 2 }))).status, 409);
+  options.provider.resendReady = false;
+  assertEquals((await handle(request({ ...change, provider: "resend" }))).status, 409);
+  assertEquals([posts, smtp], [[], []]);
+});
+
+function gmailFixture() {
+  const fixtureData = fixture();
+  const { options } = fixtureData;
+  const rpc = options.rpc;
+  options.rpc = async (name, args) => {
+    const result = await rpc(name, args);
+    return name === "omi_reserve" ? { ...result as object, provider: "gmail" } : result;
+  };
+  return fixtureData;
+}
+
+Deno.test("All five outgoing paths share one reservation and use Gmail exclusively. Webhook still uses Resend", async () => {
+  const { handle, options, posts, smtp, calls, provider } = gmailFixture();
+  for (const payload of [compose, { ...compose, action: "forward" }, { action: "reply", body: "Answer", id, request_id: id }]) {
+    assertEquals(await (await handle(request(payload))).json(), { status: "sent" });
+  }
+  for (const input of [confirmation, { ...confirmation, mode: "test" as const, orderId: undefined, actor, requestId: id, testTo: recipient }]) {
+    assertEquals((await inboxConfirmation(input, options.rpc, options.provider)).success, true);
+  }
+  assertEquals(smtp.length, 5);
+  assert(smtp.every(item => item.to === recipient && item.id === id));
+  assertEquals(smtp[2].inReplyTo, "<original@example.test>");
+  assertEquals(smtp[4].html, "<b>Confirmed</b>");
+  assertEquals(calls.filter(([name]) => name === "omi_reserve").map(([,args]) => args.p_kind),
+    ["compose", "forward", "reply", "confirmation", "test"]);
+  assertEquals(calls.at(-2)?.[1].p_actor, actor);
+  assertEquals(calls.at(-2)?.[1].p_request_id, id);
+  assertEquals(String(calls.at(-2)?.[1].p_sample_hash).length, 64);
+  assertEquals(calls.at(-1)?.[1].p_provider_id, "<" + id + "@notify.curemedkw.com>");
+  assertEquals(calls.filter(([name]) => name === "omi_link"), []);
+  provider.receive = () => Promise.resolve(null);
+  assertEquals((await handle(request({}, "/webhook"))).status, 200);
+  assertEquals(posts, []);
+});
+
+Deno.test("No fallback for expired Gmail, lost SMTP acknowledgment, failed receipt, or a repeated sample", async () => {
+  const { options, posts, smtp } = gmailFixture();
+  const sample = { ...confirmation, mode: "test" as const, orderId: undefined, actor, requestId: id, testTo: recipient };
+  const send = () => inboxConfirmation(sample, options.rpc, options.provider);
+  options.provider.gmail.ready = () => false;
+  const failed = await send();
+  assertEquals(failed.success, false);
+  assertEquals(failed.results?.at(-1)?.status, "failed");
+  assertEquals(smtp.length, 0);
+  options.provider.gmail.ready = () => true;
+  const reserve = options.rpc;
+  options.rpc = (name, args) => name === "omi_finish" ? Promise.reject(new Error("lost")) : reserve(name, args);
+  assertEquals((await send()).results?.at(-1)?.status, "uncertain");
+  options.rpc = () => Promise.resolve({ status: "sending" });
+  assertEquals((await send()).success, false);
+  assertEquals(smtp.length, 1);
+  options.rpc = reserve;
+  options.provider.gmail.send = () => Promise.resolve({ status: "uncertain" });
+  assertEquals((await send()).success, false);
+  assertEquals(posts, []);
+});
+
+Deno.test("Only proof expiry before SMTP may defer a captured confirmation", async () => {
+  for (const status of ["expired", "failed", "uncertain"] as const) {
+    const { options, posts, calls } = gmailFixture();
+    options.provider.gmail.send = () => Promise.resolve(status === "expired"
+      ? { status: "failed" as const, beforeSmtp: "identity_unavailable" } : { status });
+    const result = await inboxConfirmation(confirmation, options.rpc, options.provider);
+    assertEquals(result.skipped, status === "expired");
+    assertEquals(calls.at(-1)?.[1].p_status, status === "expired" ? "deferred" : status);
+    assertEquals(posts, []);
+  }
+});
+
+Deno.test("Unknown reservation transport or unavailable Resend cannot use the other provider", async () => {
+  for (const provider of [undefined, "unexpected", "resend"]) {
+    const { handle, options, posts, smtp } = fixture();
+    const db = options.rpc;
+    options.provider.resendReady = provider !== "resend";
+    options.rpc = (name, args) => name === "omi_reserve"
+      ? Promise.resolve({ id, provider, to: recipient, subject: "S", text: "Hello" }) : db(name, args);
+    assertEquals(await (await handle(request(compose))).json(), { status: "failed" });
+    assertEquals([posts, smtp], [[], []]);
+  }
 });
