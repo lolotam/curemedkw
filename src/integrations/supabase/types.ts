@@ -16,6 +16,20 @@ export type Database = {
   }
   public: {
     Tables: {
+      order_staff_whatsapp_alerts: {
+        Row: {
+          id: string
+          order_id: string
+          recipient: string
+          status: string
+          reason: string | null
+          created_at: string
+          updated_at: string
+        }
+        Insert: never
+        Update: never
+        Relationships: []
+      }
       order_whatsapp_messages: { Row: OrderWhatsAppMessage; Insert: never; Update: never; Relationships: [] }
       whatsapp_chats: { Row: WhatsAppChat; Insert: never; Update: never; Relationships: [] }
       whatsapp_contacts: { Row: WhatsAppContact; Insert: never; Update: never; Relationships: [] }

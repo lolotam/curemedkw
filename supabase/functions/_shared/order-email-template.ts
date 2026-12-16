@@ -160,6 +160,16 @@ export interface OrderLike {
   notes?: string | null;
 }
 
+/** COD confirmations describe the amount due on delivery. */
+export function isCodOrder(order: OrderLike): boolean {
+  return String(order.payment_method ?? "").trim().toLowerCase() === "cod";
+}
+
+const COD_LABEL: Record<EmailLang, string> = {
+  en: "Cash on delivery",
+  ar: "الدفع عند الاستلام",
+};
+
 export interface BuildTokenOptions {
   lang: EmailLang;
   storefrontUrl?: string;
@@ -191,7 +201,9 @@ export function buildOrderTokens(
     customer_name: esc(order.customer_name),
     customer_email: esc(order.customer_email),
     customer_phone: esc(order.customer_phone),
-    payment_method: esc(order.payment_online_method || order.payment_method || "—"),
+    payment_method: esc(
+      isCodOrder(order) ? COD_LABEL[lang] : order.payment_online_method || order.payment_method || "—",
+    ),
     subtotal: esc(money(order.subtotal)),
     discount_amount: esc(money(order.discount_amount)),
     coupon_code: esc(order.coupon_code ?? ""),
@@ -214,7 +226,11 @@ export function buildOrderTokens(
  * denomailer's `content: "auto"` so the text/plain body is predictable, and so
  * spam filters see a real multipart alternative.
  */
-export function buildPlainText(tokens: TokenMap, lang: EmailLang): string {
+export function buildPlainText(
+  tokens: TokenMap,
+  lang: EmailLang,
+  opts: { cod?: boolean } = {},
+): string {
   const isAr = lang === "ar";
   // Tokens arrive HTML-escaped (see the escaping contract). text/plain must
   // carry the raw characters, so EVERY interpolated token is unescaped here —
@@ -225,6 +241,7 @@ export function buildPlainText(tokens: TokenMap, lang: EmailLang): string {
     "",
     isAr ? `العميل: ${t("customer_name")}` : `Customer: ${t("customer_name")}`,
     isAr ? `الهاتف: ${t("customer_phone")}` : `Phone: ${t("customer_phone")}`,
+    ...(opts.cod ? [isAr ? `الدفع: ${t("payment_method")}` : `Payment: ${t("payment_method")}`] : []),
     "",
     t("items_summary"),
     "",
@@ -407,3 +424,66 @@ export const DEFAULT_TEMPLATES: Record<TemplateKey, string> = {
     footer: "تم الإرسال تلقائياً عند تأكيد الدفع.",
   }),
 };
+
+// Cash-on-delivery wording. Nothing has been paid yet, so none of the paid
+// defaults above can be reused — and a saved admin override of those keys is
+// paid wording too, which is why `resolveEmailTemplates` never applies one to a
+// COD order.
+export const COD_SUBJECTS: Record<TemplateKey, string> = {
+  customer_en: "Your {{store_name}} order #{{order_number}} is confirmed — cash on delivery",
+  customer_ar: "تم تأكيد طلبك رقم #{{order_number}} من {{store_name}} — الدفع عند الاستلام",
+  admin_en: "New cash on delivery order #{{order_number}} — {{currency}} {{total}}",
+  admin_ar: "طلب جديد بالدفع عند الاستلام #{{order_number}} — {{currency}} {{total}}",
+};
+
+export const COD_TEMPLATES: Record<TemplateKey, string> = {
+  customer_en: shell({
+    lang: "en",
+    heading: "Thank you for your order",
+    intro:
+      "Hi {{customer_name}}, your order is confirmed. You will pay {{currency}} {{total}} in cash on delivery. Here is a summary of what you ordered.",
+    showCustomerBlock: false,
+    footer: "Questions? Just reply to this email.",
+  }),
+  customer_ar: shell({
+    lang: "ar",
+    heading: "شكراً لطلبك",
+    intro:
+      "مرحباً {{customer_name}}، تم تأكيد طلبك وطريقة الدفع هي الدفع عند الاستلام. المبلغ المطلوب {{currency}} {{total}} نقداً عند التسليم. فيما يلي ملخص لطلبك.",
+    showCustomerBlock: false,
+    footer: "لأي استفسار، يرجى الرد على هذا البريد.",
+  }),
+  admin_en: shell({
+    lang: "en",
+    heading: "New cash on delivery order",
+    intro: "A new cash on delivery order has been confirmed. Collect {{currency}} {{total}} on delivery.",
+    showCustomerBlock: true,
+    footer: "Sent automatically when a cash on delivery order is confirmed.",
+  }),
+  admin_ar: shell({
+    lang: "ar",
+    heading: "طلب جديد بالدفع عند الاستلام",
+    intro: "تم تأكيد طلب جديد بالدفع عند الاستلام. المطلوب تحصيل {{currency}} {{total}} عند التسليم.",
+    showCustomerBlock: true,
+    footer: "تم الإرسال تلقائياً عند تأكيد طلب الدفع عند الاستلام.",
+  }),
+};
+
+/**
+ * Which subject and HTML to render for one email. A COD order always gets the
+ * COD defaults; every other order keeps `saved override || default`.
+ */
+export function resolveEmailTemplates(
+  key: TemplateKey,
+  order: OrderLike,
+  overrides: {
+    subjects?: Partial<Record<TemplateKey, string>>;
+    templates?: Partial<Record<TemplateKey, string>>;
+  },
+): { subject: string; html: string } {
+  if (isCodOrder(order)) return { subject: COD_SUBJECTS[key], html: COD_TEMPLATES[key] };
+  return {
+    subject: overrides.subjects?.[key] || DEFAULT_SUBJECTS[key],
+    html: overrides.templates?.[key] || DEFAULT_TEMPLATES[key],
+  };
+}

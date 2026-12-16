@@ -1,5 +1,5 @@
 import type { SupabaseClient } from "npm:@supabase/supabase-js@2";
-import { dispatchOrderNotifications } from "./apply-payment.ts";
+import { dispatchOrderNotifications } from "./confirmed-order.ts";
 import { isPlainObject } from "./evolution-pairing.ts";
 import { isIntegrationUuid } from "./integration-credential-contract.ts";
 import { getMyFatoorahConfig, myfatoorahRequest } from "./myfatoorah.ts";
@@ -146,5 +146,5 @@ async function notifyPaidOrder(admin: SupabaseClient, orderId: unknown) {
     if (typeof orderId !== "string") return;
     const { data: order, error } = await admin.from("orders").select("payment_status").eq("id", orderId).maybeSingle();
     if (!error && order?.payment_status === "paid") await dispatchOrderNotifications(admin, orderId);
-  } catch { /* The atomic order_notified_at claim protects subsequent attempts. */ }
+  } catch { /* The scheduler also processes unclaimed confirmation events. */ }
 }
