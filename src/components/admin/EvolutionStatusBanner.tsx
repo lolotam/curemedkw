@@ -196,7 +196,7 @@ export function EvolutionStatusBanner({
         {ar ? "آخر فحص ناجح " : "Last checked "}
         <time dateTime={lastChecked.toISOString()}>{lastChecked.toLocaleTimeString(lang)}</time>
       </p>}
-      {!isHealthy && <Link className="block text-xs underline" to="/admin/whatsapp">
+      {!isHealthy && <Link className="block text-xs underline" to="/admin/integrations/whatsapp">
         {ar ? "فتح إعدادات واتساب" : "Open WhatsApp settings"}
       </Link>}
     </div>

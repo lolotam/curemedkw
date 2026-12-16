@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
+import { Link } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import {
   Eye,
@@ -292,11 +293,20 @@ export default function AdminOrderEmail() {
         {/* Tabs stay mounted so switching never discards unsaved changes. */}
         <TabsContent value="email" forceMount className="space-y-8 data-[state=inactive]:hidden">
 
-      <SectionCard title="Delivery" description="Master switch and who receives each email.">
+      <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border bg-card p-4 text-sm">
+        <p className="max-w-3xl text-muted-foreground">
+          When Order Inbox mode is active, automatic order confirmations go only to the customer through
+          Order Inbox, bypassing SMTP and team email copies. SMTP settings and team recipient lists apply
+          to legacy delivery. In Inbox mode, test sends require the sample order and an explicit test address.
+        </p>
+        <Button asChild variant="outline"><Link to="/admin/email">Open email inbox</Link></Button>
+      </div>
+
+      <SectionCard title="Delivery" description="Order email controls and legacy team recipients.">
         <div className="flex items-center justify-between gap-4">
           <div>
             <Label>Enabled</Label>
-            <p className="text-xs text-muted-foreground">Turn off to stop all order emails.</p>
+            <p className="text-xs text-muted-foreground">Turn off to stop order emails and Inbox replies.</p>
           </div>
           <Switch checked={draft.enabled} onCheckedChange={(v) => setDraft({ ...draft, enabled: v })} />
         </div>
@@ -488,7 +498,7 @@ export default function AdminOrderEmail() {
 
         <div className="lg:sticky lg:top-6 space-y-4">
           <EmailLivePreview html={previewHtml} />
-          <SectionCard title="Send a test" description="Uses the sample order above unless you name a real order id.">
+          <SectionCard title="Send a test" description="Use the sample order and enter a test address in Inbox mode. Legacy tests can use a real order ID.">
             <div className="grid gap-3">
               <Field label="Send to">
                 <Input value={testTo} onChange={(e) => setTestTo(e.target.value)} placeholder="you@example.com" type="email" />

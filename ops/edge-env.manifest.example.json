@@ -137,6 +137,30 @@
       ]
     },
     {
+      "name": "send-order-email",
+      "verifyJwt": false,
+      "methods": ["POST", "OPTIONS"],
+      "requiredSecrets": [
+        "SUPABASE_URL",
+        "SUPABASE_SERVICE_ROLE_KEY",
+        "ORDER_RESEND_SEND_KEY",
+        "ORDER_RESEND_READ_KEY"
+      ]
+    },
+    {
+      "name": "order-inbox",
+      "verifyJwt": false,
+      "methods": ["POST", "OPTIONS"],
+      "requiredSecrets": [
+        "SUPABASE_URL",
+        "SUPABASE_SERVICE_ROLE_KEY",
+        "ORDER_RESEND_SEND_KEY",
+        "ORDER_RESEND_READ_KEY",
+        "ORDER_RESEND_WEBHOOK_SECRET",
+        "ORDER_MAIL_PREVIEW_SECRET"
+      ]
+    },
+    {
       "name": "order-whatsapp-dispatch",
       "verifyJwt": false,
       "methods": [
@@ -147,7 +171,8 @@
         "SUPABASE_SERVICE_ROLE_KEY",
         "CUREMED_EVOLUTION_URL",
         "CUREMED_EVOLUTION_API_KEY",
-        "ORDER_WHATSAPP_DISPATCH_TOKEN"
+        "ORDER_WHATSAPP_DISPATCH_TOKEN",
+        "ORDER_RESEND_READ_KEY"
       ]
     },
     {
@@ -245,6 +270,10 @@
     "CUREMED_EVOLUTION_WEBHOOK_SECRET",
     "SHIPA_DISPATCH_TOKEN",
     "ORDER_WHATSAPP_DISPATCH_TOKEN",
+    "ORDER_RESEND_SEND_KEY",
+    "ORDER_RESEND_READ_KEY",
+    "ORDER_RESEND_WEBHOOK_SECRET",
+    "ORDER_MAIL_PREVIEW_SECRET",
     "OPENROUTER_API_KEY",
     "OPENAI_API_KEY",
     "GOOGLE_API_KEY",
@@ -266,6 +295,7 @@
     "shipa-dispatch",
     "whatsapp-inbox",
     "order-whatsapp-dispatch",
+    "order-inbox",
     "sync-provider-models",
     "openrouter-models",
     "openai-models",
@@ -274,7 +304,7 @@
     "atlascloud-models"
   ],
   "schemaPrerequisites": {
-    "inventory": "docs/releases/curemed-schema-20261216.json"
+    "inventory": "docs/releases/curemed-schema-20261216b.json"
   },
   "defaults": {
     "MYFATOORAH_BASE_URL": "https://api.myfatoorah.com",

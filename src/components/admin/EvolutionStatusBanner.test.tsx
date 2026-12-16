@@ -106,7 +106,7 @@ describe("EvolutionStatusBanner", () => {
       expect(await screen.findByText(expectedTitle)).toBeInTheDocument();
       expect(screen.getByRole("link", { name: /Open WhatsApp settings/i })).toHaveAttribute(
         "href",
-        "/admin/whatsapp",
+        "/admin/integrations/whatsapp",
       );
       unmount();
     }
@@ -146,33 +146,40 @@ describe("EvolutionStatusBanner", () => {
   });
 
   it("supports manual refresh and fences stale responses", async () => {
-    let resolveFirst!: (value: EvolutionPairingResult) => void;
-    const firstPromise = new Promise<EvolutionPairingResult>((resolve) => {
-      resolveFirst = resolve;
-    });
-    const readStatus = vi
-      .fn<() => Promise<EvolutionPairingResult>>()
-      .mockImplementationOnce(() => firstPromise)
-      .mockResolvedValueOnce({ ok: true, connection: { state: "connected", qrDataUrl: null } });
+    vi.useFakeTimers();
+    try {
+      let resolveFirst!: (value: EvolutionPairingResult) => void;
+      const firstPromise = new Promise<EvolutionPairingResult>((resolve) => {
+        resolveFirst = resolve;
+      });
+      const readStatus = vi
+        .fn<() => Promise<EvolutionPairingResult>>()
+        .mockImplementationOnce(() => firstPromise)
+        .mockResolvedValueOnce({ ok: true, connection: { state: "connected", qrDataUrl: null } });
 
-    render(
-      <MemoryRouter>
-        <EvolutionStatusBanner
-          isAdmin={true}
-          client={{ readStatus }}
-          pollIntervalMs={20}
-        />
-      </MemoryRouter>,
-    );
+      render(
+        <MemoryRouter>
+          <EvolutionStatusBanner
+            isAdmin={true}
+            client={{ readStatus }}
+            pollIntervalMs={20}
+          />
+        </MemoryRouter>,
+      );
 
-    // Poll fires after 20ms while initial readStatus is still pending, then resolves as connected.
-    expect(await screen.findByText("WhatsApp connected")).toBeInTheDocument();
+      // Poll fires after 20ms while initial readStatus is still pending, then resolves as connected.
+      await act(() => vi.advanceTimersByTimeAsync(20));
+      expect(readStatus).toHaveBeenCalledTimes(2);
+      expect(screen.getByText("WhatsApp connected")).toBeInTheDocument();
 
-    // Late resolution of the older request must not overwrite the newer connected state.
-    await act(async () => {
-      resolveFirst({ ok: true, connection: { state: "unknown", qrDataUrl: null } });
-    });
-    expect(screen.getByText("WhatsApp connected")).toBeInTheDocument();
+      // Late resolution of the older request must not overwrite the newer connected state.
+      await act(async () => {
+        resolveFirst({ ok: true, connection: { state: "unknown", qrDataUrl: null } });
+      });
+      expect(screen.getByText("WhatsApp connected")).toBeInTheDocument();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("refreshes manually and prevents concurrent duplicate clicks while refreshing", async () => {

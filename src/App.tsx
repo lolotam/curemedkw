@@ -11,6 +11,7 @@ import { BrandingHead } from "@/components/site/BrandingHead";
 import { CartProvider } from "@/lib/cart";
 import { AuthProvider } from "@/lib/auth";
 import { useLoaderPageEnabled } from "@/lib/db";
+import { AdminChannels, ChannelRedirect } from "@/components/admin/AdminChannels";
 
 /* ---- Lazy-loaded pages ---- */
 const CuremedHome = lazy(() => import("./pages/CuremedHome"));
@@ -55,6 +56,7 @@ const AdminLogs = lazy(() => import("./pages/admin/AdminLogs"));
 const AdminWhatsAppInbox = lazy(() => import("./pages/admin/AdminWhatsAppInbox"));
 const AdminWhatsApp = lazy(() => import("./pages/admin/AdminWhatsApp"));
 const AdminOrderEmail = lazy(() => import("./pages/admin/AdminOrderEmail"));
+const AdminOrderInbox = lazy(() => import("./pages/admin/AdminOrderInbox"));
 const AdminIntegrations = lazy(() => import("./pages/admin/AdminIntegrations"));
 
 const PageFallback = () => (
@@ -117,7 +119,11 @@ const App = () => {
                   <Route path="landing/all" element={<AdminLandingPages />} />
                   <Route path="landing/:pageKey" element={<AdminLandingPageEditor />} />
                   <Route path="models" element={<AdminModels />} />
-                  <Route path="messages" element={<AdminMessages />} />
+                  <Route element={<AdminChannels section="Messages" />}>
+                    <Route path="messages" element={<AdminMessages />} />
+                    <Route path="whatsapp/inbox" element={<AdminWhatsAppInbox />} />
+                    <Route path="email" element={<AdminOrderInbox />} />
+                  </Route>
                   <Route path="subscribers" element={<AdminSubscribers />} />
                   <Route path="flags" element={<AdminFlags />} />
                   <Route path="reviews" element={<AdminReviews />} />
@@ -127,10 +133,15 @@ const App = () => {
                   <Route path="notifications" element={<AdminNotificationTemplates />} />
                   <Route path="branding" element={<AdminBranding />} />
                   <Route path="logs" element={<AdminLogs />} />
-                  <Route path="whatsapp" element={<AdminWhatsApp />} />
-                  <Route path="whatsapp/inbox" element={<AdminWhatsAppInbox />} />
                   <Route path="order-email" element={<AdminOrderEmail />} />
-                  <Route path="integrations" element={<AdminIntegrations />} />
+                  <Route path="order-inbox" element={<ChannelRedirect to="/admin/email" />} />
+                  <Route path="integrations" element={<ChannelRedirect to="/admin/integrations/shipa" />} />
+                  <Route path="shipa" element={<ChannelRedirect to="/admin/integrations/shipa" />} />
+                  <Route path="whatsapp" element={<ChannelRedirect to="/admin/integrations/whatsapp" />} />
+                  <Route element={<AdminChannels section="Integrations" />}>
+                    <Route path="integrations/shipa" element={<AdminIntegrations />} />
+                    <Route path="integrations/whatsapp" element={<AdminWhatsApp />} />
+                  </Route>
                 </Route>
                 <Route path="/categories/:slug" element={<CategoryPage />} />
                 <Route path="/category/:slug" element={<LegacyCategoryRedirect />} />
