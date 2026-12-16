@@ -1,5 +1,6 @@
+import { useState } from "react";
 import { Link, NavLink, Navigate, Outlet, useNavigate } from "react-router-dom";
-import { LayoutDashboard, Package, Mail, MailCheck, Users, LogOut, ExternalLink, Moon, Sun, Image as ImageIcon, Sparkles, Tags, Tag, Flag, Star, ShoppingBag, Ticket, UserCog, Bell, Palette, ScrollText, MessageCircle, Plug } from "lucide-react";
+import { LayoutDashboard, Package, Mail, MailCheck, Users, LogOut, ExternalLink, Moon, Sun, Image as ImageIcon, Sparkles, Tags, Tag, Flag, Star, ShoppingBag, Ticket, UserCog, Bell, Palette, ScrollText, MessageCircle, Plug, Menu, X } from "lucide-react";
 import { adminLogout, useAdminSession } from "@/lib/admin";
 import { Button } from "@/components/ui/button";
 import { useTheme } from "@/lib/theme";
@@ -34,6 +35,7 @@ const NAV = [
 
 export function AdminLayout() {
   const navigate = useNavigate();
+  const [menuOpen, setMenuOpen] = useState(false);
   const { theme, toggle } = useTheme();
   const { user, isAdmin, loading } = useAdminSession();
   const { data: unreadCount = 0 } = useUnreadMessageCount();
@@ -79,53 +81,68 @@ export function AdminLayout() {
   };
 
   return (
-    <div data-brand="curemed" className="min-h-screen bg-muted/20 flex" dir="ltr">
+    <div data-brand="curemed" className="min-h-screen bg-muted/20 flex flex-col lg:flex-row" dir="ltr">
       {/* Viewport tall and scrolled on its own, so a long menu never stretches the page below a full-height screen. */}
-      <aside className="w-64 shrink-0 bg-background border-r border-border h-screen sticky top-0 overflow-y-auto flex flex-col">
-        <div className="p-5 border-b border-border flex flex-col items-center text-center">
-          <Link to="/curemed" aria-label="Go to main page">
+      <aside className="w-full shrink-0 bg-background border-b border-border flex flex-col lg:sticky lg:top-0 lg:h-screen lg:w-64 lg:overflow-y-auto lg:border-b-0 lg:border-e">
+        <div className="flex items-center gap-3 px-3 py-2 lg:flex-col lg:gap-0 lg:border-b lg:p-5 lg:text-center">
+          <Link to="/curemed" aria-label="Go to main page" className="min-w-0">
             <img
               src={logoSrc}
               alt="Curemed"
-              className={cn("h-16 w-auto object-contain brand-logo-img", removeBg && "brand-logo-img--remove-white")}
+              className={cn("h-8 w-auto object-contain brand-logo-img lg:h-16", removeBg && "brand-logo-img--remove-white")}
             />
           </Link>
-          <p className="text-[11px] uppercase tracking-wider text-muted-foreground mt-2 font-semibold">Admin Dashboard</p>
+          <p className="flex-1 text-[11px] uppercase tracking-wider text-muted-foreground font-semibold lg:mt-2">Admin Dashboard</p>
+          <Button
+            type="button"
+            variant="ghost"
+            size="icon"
+            className="shrink-0 lg:hidden"
+            aria-label={menuOpen ? "Close admin menu" : "Open admin menu"}
+            aria-expanded={menuOpen}
+            aria-controls="admin-navigation"
+            onClick={() => setMenuOpen(!menuOpen)}
+          >
+            {menuOpen ? <X className="h-5 w-5" /> : <Menu className="h-5 w-5" />}
+          </Button>
         </div>
-        <EvolutionStatusBanner isAdmin={isAdmin} />
-        <nav className="flex-1 p-3 space-y-1">
-          {NAV.map((item) => (
-            <NavLink
-              key={item.to}
-              to={item.to}
-              end={item.end}
-              className={({ isActive }) => cn(
-                "flex items-center gap-2.5 rounded-lg px-3 py-2.5 text-sm font-medium transition-colors",
-                isActive ? "bg-brand text-white" : "text-foreground hover:bg-muted",
-              )}
-            >
-              <item.icon className="h-4 w-4" />
-              <span className="flex-1">{item.label}</span>
-              {item.to === "/admin/messages" && unreadCount > 0 && (
-                <span className="ml-auto inline-flex items-center justify-center min-w-5 h-5 px-1.5 rounded-full bg-destructive text-destructive-foreground text-[10px] font-bold">
-                  {unreadCount > 99 ? "99+" : unreadCount}
-                </span>
-              )}
-            </NavLink>
-          ))}
-        </nav>
-        <div className="p-3 border-t border-border space-y-1">
-          <Button asChild variant="ghost" size="sm" className="w-full justify-start gap-2">
-            <Link to="/curemed" target="_blank">
-              <ExternalLink className="h-4 w-4" /> View site
-            </Link>
-          </Button>
-          <Button variant="ghost" size="sm" onClick={toggle} className="w-full justify-start gap-2">
-            {theme === "dark" ? <Sun className="h-4 w-4" /> : <Moon className="h-4 w-4" />} Theme
-          </Button>
-          <Button variant="ghost" size="sm" onClick={logout} className="w-full justify-start gap-2 text-destructive hover:text-destructive">
-            <LogOut className="h-4 w-4" /> Logout
-          </Button>
+        <div id="admin-navigation" className={cn("max-h-[65dvh] overflow-y-auto lg:flex lg:max-h-none lg:flex-1 lg:flex-col lg:overflow-visible", !menuOpen && "hidden")}>
+          <EvolutionStatusBanner isAdmin={isAdmin} />
+          <nav aria-label="Admin navigation" className="flex-1 p-3 space-y-1">
+            {NAV.map((item) => (
+              <NavLink
+                key={item.to}
+                to={item.to}
+                end={item.end}
+                onClick={() => setMenuOpen(false)}
+                className={({ isActive }) => cn(
+                  "flex items-center gap-2.5 rounded-lg px-3 py-2.5 text-sm font-medium transition-colors",
+                  isActive ? "bg-brand text-white" : "text-foreground hover:bg-muted",
+                )}
+              >
+                <item.icon className="h-4 w-4" />
+                <span className="flex-1">{item.label}</span>
+                {item.to === "/admin/messages" && unreadCount > 0 && (
+                  <span className="ml-auto inline-flex items-center justify-center min-w-5 h-5 px-1.5 rounded-full bg-destructive text-destructive-foreground text-[10px] font-bold">
+                    {unreadCount > 99 ? "99+" : unreadCount}
+                  </span>
+                )}
+              </NavLink>
+            ))}
+          </nav>
+          <div className="p-3 border-t border-border space-y-1">
+            <Button asChild variant="ghost" size="sm" className="w-full justify-start gap-2">
+              <Link to="/curemed" target="_blank">
+                <ExternalLink className="h-4 w-4" /> View site
+              </Link>
+            </Button>
+            <Button variant="ghost" size="sm" onClick={toggle} className="w-full justify-start gap-2">
+              {theme === "dark" ? <Sun className="h-4 w-4" /> : <Moon className="h-4 w-4" />} Theme
+            </Button>
+            <Button variant="ghost" size="sm" onClick={logout} className="w-full justify-start gap-2 text-destructive hover:text-destructive">
+              <LogOut className="h-4 w-4" /> Logout
+            </Button>
+          </div>
         </div>
       </aside>
       <main className="relative flex-1 min-w-0 overflow-x-hidden">
