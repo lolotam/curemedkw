@@ -23,7 +23,7 @@ import {
 } from "@/lib/orderWhatsAppTemplate";
 
 const KIND_LABELS: Record<OrderWhatsAppKind, { title: string; hint: string }> = {
-  confirmation: { title: "Order confirmation", hint: "Thanks the customer as soon as the order is paid." },
+  confirmation: { title: "Order confirmation", hint: "Sent after verified online payment or cash on delivery confirmation." },
   delivery: { title: "Delivery confirmation", hint: "Sent when the order is first marked delivered." },
   follow_up: { title: "Follow-up", hint: "Checks in with the customer some days after delivery." },
 };
@@ -107,7 +107,8 @@ export function OrderWhatsAppTab() {
           <div>
             <Label htmlFor="order-whatsapp-enabled">Enabled</Label>
             <p className="text-xs text-muted-foreground">
-              While on, this replaces the Postora order confirmation to the customer. The Postora alert to your team is unchanged.
+              Turn on both this switch and Order confirmation to send customer confirmations through Evolution.
+              Cash on delivery uses a built-in message. Manage staff recipients in Team alerts.
             </p>
           </div>
           <Switch id="order-whatsapp-enabled" checked={draft.enabled} onCheckedChange={(v) => setDraft({ ...draft, enabled: v })} />

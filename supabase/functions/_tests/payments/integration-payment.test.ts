@@ -63,12 +63,16 @@ for (const kind of ["malformed", "amount", "identity", "network", "timeout", "re
 Deno.test("paid bind dispatches once through atomic notification claim", async () => {
   let claimed = false;
   let sends = 0;
-  const admin = fixture((path, _body, method) => {
+  const admin = fixture((path) => {
     if (path.endsWith("wa_list_unbound_payment_statuses")) return [{ pending_id: id }];
     if (path.endsWith("wa_bind_unbound_payment_status")) return { payment_result: { owner_snapshot: { facts: { order_id: id } }, payment_status: "paid" } };
     if (path.endsWith("wa_claim_pending_payment_verification")) return null;
-    if (path.endsWith("wa_read_payment_owner")) return { owner: "integration" };
-    if (path.endsWith("/orders") && method === "PATCH") { const first = !claimed; claimed = true; return first ? { id } : null; }
+    if (path.endsWith("oc_claim")) {
+      const first = !claimed;
+      claimed = true;
+      return first ? { order_id: id, legacy_customer: false, legacy_admins: [] } : null;
+    }
+    if (path.endsWith("oc_finish")) return true;
     if (path.endsWith("/orders")) return { id, payment_status: "paid", total: 1 };
     if (path.endsWith("/order_items")) return [];
     if (path.endsWith("/site_settings")) return null;

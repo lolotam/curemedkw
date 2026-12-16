@@ -10,10 +10,9 @@
 //               internal admin addresses to the customer)
 //   admin    -> settings.admin_emails, first as To and the rest as Cc
 //
-// The dispatcher (_shared/apply-payment.ts) invokes this fire-and-forget under
-// Promise.allSettled, so an HTTP status it never reads carries no information.
-// Per-leg outcomes are therefore returned in `results` and persisted to
-// order_email_logs, and a partial failure still responds 200.
+// The confirmed-order dispatcher invokes this once for both audiences and
+// records per-leg outcomes from `results`. A partial failure still responds
+// 200 so the dispatcher can record each outcome.
 import { createClient, type SupabaseClient } from "npm:@supabase/supabase-js@2";
 import { z } from "npm:zod@3";
 import { SMTPClient } from "https://deno.land/x/denomailer@1.6.0/mod.ts";
@@ -22,17 +21,21 @@ import { isTrustedSender } from "../_shared/caller-auth.ts";
 import {
   buildOrderTokens,
   buildPlainText,
-  DEFAULT_SUBJECTS,
-  DEFAULT_TEMPLATES,
+  isCodOrder,
   renderTemplate,
+  resolveEmailTemplates,
   SAMPLE_ITEMS,
   SAMPLE_ORDER,
-  type EmailAudience,
-  type EmailLang,
   type OrderItemLike,
   type OrderLike,
   type TemplateKey,
 } from "../_shared/order-email-template.ts";
+import {
+  planLegs,
+  type Leg,
+  type LegResult,
+  type OrderEmailSettings,
+} from "../_shared/order-email-plan.ts";
 
 const BodySchema = z.object({
   mode: z.enum(["order", "test"]).default("order"),
@@ -41,48 +44,6 @@ const BodySchema = z.object({
   lang: z.enum(["ar", "en"]).optional(),
   test_to: z.string().email().optional(),
 });
-
-interface OrderEmailSettings {
-  enabled?: boolean;
-  smtp_host?: string;
-  smtp_port?: number | string;
-  smtp_secure?: boolean;
-  smtp_user?: string;
-  smtp_pass?: string;
-  from_email?: string;
-  from_name?: string;
-  reply_to?: string;
-  storefront_url?: string;
-  /** Legacy single recipient — still honoured when admin_emails is empty. */
-  to?: string;
-  /** Legacy carbon copies — still honoured when admin_emails is empty. */
-  cc?: string[];
-  admin_emails?: string[];
-  notify_customer?: boolean;
-  notify_admins?: boolean;
-  customer_language?: EmailLang;
-  admin_language?: EmailLang;
-  subjects?: Partial<Record<TemplateKey, string>>;
-  templates?: Partial<Record<TemplateKey, string>>;
-}
-
-interface LegResult {
-  audience: EmailAudience;
-  lang: EmailLang;
-  to: string;
-  cc: string[];
-  status: "sent" | "failed" | "skipped";
-  error: string | null;
-  reason?: string;
-}
-
-/** One email to actually send: an audience, a language and an envelope. */
-interface Leg {
-  audience: EmailAudience;
-  lang: EmailLang;
-  to: string[];
-  cc: string[];
-}
 
 interface SmtpConfig {
   host: string;
@@ -106,32 +67,6 @@ interface RenderedEmail {
   subject: string;
   html: string;
   text: string;
-}
-
-interface PlanLegsInput {
-  cfg: OrderEmailSettings;
-  mode: "order" | "test";
-  audience: "customer" | "admin" | "both";
-  langOverride?: EmailLang;
-  testTo?: string;
-  customerEmail: string;
-}
-
-function cleanEmails(values: unknown[]): string[] {
-  const seen = new Set<string>();
-  for (const raw of values) {
-    const value = String(raw ?? "").trim().toLowerCase();
-    if (value.includes("@")) seen.add(value);
-  }
-  return [...seen];
-}
-
-/** admin_emails is canonical; fall back to the legacy to/cc pair. */
-function resolveAdminEmails(cfg: OrderEmailSettings): string[] {
-  if (Array.isArray(cfg.admin_emails) && cfg.admin_emails.length > 0) {
-    return cleanEmails(cfg.admin_emails);
-  }
-  return cleanEmails([cfg.to ?? "", ...(Array.isArray(cfg.cc) ? cfg.cc : [])]);
 }
 
 Deno.serve(async (req) => {
@@ -165,11 +100,15 @@ Deno.serve(async (req) => {
       return jsonError(req, "unauthorized", "Unauthorized.", 401);
     }
 
-    const { data: settingRow } = await admin
+    const { data: settingRow, error: settingsError } = await admin
       .from("site_settings")
       .select("value")
       .eq("key", "order_email")
       .maybeSingle();
+    if (settingsError) {
+      console.error("send-order-email: settings_unavailable");
+      return jsonError(req, "settings_unavailable", "Order email settings are unavailable.", 500);
+    }
     const cfg = (settingRow?.value as OrderEmailSettings) ?? {};
 
     if (cfg.enabled === false) {
@@ -276,8 +215,7 @@ function resolveSmtp(cfg: OrderEmailSettings): SmtpConfig | null {
  * Returns null when the order is required but unavailable.
  */
 async function loadOrderContext(
-  // deno-lint-ignore no-explicit-any
-  admin: SupabaseClient<any, any, any>,
+  admin: SupabaseClient,
   orderId: string | undefined,
   mode: "order" | "test",
 ): Promise<OrderContext | null> {
@@ -293,39 +231,6 @@ async function loadOrderContext(
   return { order: orderRow as OrderLike, items: (itemRows ?? []) as OrderItemLike[] };
 }
 
-/**
- * Decide which emails to actually send. Everything not sent is returned as a
- * `skipped` result with a reason, so the caller can always explain itself.
- */
-function planLegs(input: PlanLegsInput): { legs: Leg[]; skipped: LegResult[] } {
-  const { cfg, mode, audience, langOverride, testTo, customerEmail } = input;
-  const legs: Leg[] = [];
-  const skipped: LegResult[] = [];
-  const skip = (a: EmailAudience, lang: EmailLang, reason: string) =>
-    skipped.push({ audience: a, lang, to: "", cc: [], status: "skipped", error: null, reason });
-
-  if (audience === "customer" || audience === "both") {
-    const lang = langOverride ?? cfg.customer_language ?? "ar";
-    // In test mode the customer leg is redirected to testTo and skipped
-    // entirely without one — a test must never reach a real customer.
-    const recipient = mode === "test" ? String(testTo ?? "").trim() : customerEmail;
-    if (cfg.notify_customer === false) skip("customer", lang, "notify_customer_disabled");
-    else if (!recipient.includes("@")) {
-      skip("customer", lang, mode === "test" ? "test_to_required" : "no_customer_email");
-    } else legs.push({ audience: "customer", lang, to: [recipient], cc: [] });
-  }
-
-  if (audience === "admin" || audience === "both") {
-    const lang = langOverride ?? cfg.admin_language ?? "en";
-    const recipients = mode === "test" && testTo ? cleanEmails([testTo]) : resolveAdminEmails(cfg);
-    if (cfg.notify_admins === false) skip("admin", lang, "notify_admins_disabled");
-    else if (recipients.length === 0) skip("admin", lang, "no_admin_recipient");
-    else legs.push({ audience: "admin", lang, to: [recipients[0]], cc: recipients.slice(1) });
-  }
-
-  return { legs, skipped };
-}
-
 function renderLeg(
   leg: Leg,
   context: OrderContext,
@@ -338,10 +243,12 @@ function renderLeg(
     storefrontUrl: String(cfg.storefront_url ?? "").trim(),
     storeName,
   });
+  // Cash-on-delivery orders get their own wording; see resolveEmailTemplates.
+  const chosen = resolveEmailTemplates(key, context.order, cfg);
   return {
-    subject: renderTemplate(cfg.subjects?.[key] || DEFAULT_SUBJECTS[key], tokens),
-    html: renderTemplate(cfg.templates?.[key] || DEFAULT_TEMPLATES[key], tokens),
-    text: buildPlainText(tokens, leg.lang),
+    subject: renderTemplate(chosen.subject, tokens),
+    html: renderTemplate(chosen.html, tokens),
+    text: buildPlainText(tokens, leg.lang, { cod: isCodOrder(context.order) }),
   };
 }
 
@@ -373,8 +280,7 @@ async function sendLeg(
 
 /** Best-effort audit row. Never let logging break a successful send. */
 async function logSend(
-  // deno-lint-ignore no-explicit-any
-  admin: SupabaseClient<any, any, any>,
+  admin: SupabaseClient,
   entry: { orderId: string | null; leg: Leg; subject: string; result: LegResult },
 ): Promise<void> {
   const { orderId, leg, subject, result } = entry;

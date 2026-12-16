@@ -11,7 +11,10 @@ const claimed = (id: string, recipient: string, language = "en") =>
   ({ id, kind: "confirmation", language, recipient, tokens });
 
 // The database is faked at the RPC boundary and Evolution at HTTP; the Evolution client is production code.
-function fixture(options: { state?: string; messages?: unknown[]; templates?: unknown; failRecipient?: string; claimError?: boolean } = {}) {
+function fixture(options: { state?: string; messages?: unknown[]; templates?: unknown; failRecipient?: string; claimError?: boolean;
+  staff?: unknown[]; drain?: () => Promise<void>; now?: () => number } = {}) {
+  const staff = [...options.staff ?? []];
+  const messages = [...options.messages ?? []];
   const rpcCalls: Call[] = [];
   const sent: Record<string, unknown>[] = [];
   const fetchImpl = async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -28,14 +31,16 @@ function fixture(options: { state?: string; messages?: unknown[]; templates?: un
   const handler = createOrderWhatsAppDispatchHandler({
     rpc: (name, args) => {
       rpcCalls.push({ name, args });
-      if (name === "owa_claim_due") {
+      if (name === "osa_claim") return Promise.resolve({ data: staff.shift() ?? null, error: null });
+      if (name === "osa_finish") return Promise.resolve({ data: true, error: null });
+      if (name === "oc_claim_customers") {
         return Promise.resolve(options.claimError ? { data: null, error: { message: "boom 96550000001" } }
-          : { data: { messages: options.messages ?? [], templates: options.templates ?? {} }, error: null });
+          : { data: { messages: messages.splice(0, Number(args.p_limit)), templates: options.templates ?? {} }, error: null });
       }
       return Promise.resolve({ data: name === "owa_finish" ? true : { inserted: 1, skipped: 0 }, error: null });
     },
     provider: () => createEvolutionInboxClient({ origin: EVOLUTION_ALLOWED_ORIGIN, apiKey: "fixture-key", fetchImpl: fetchImpl as typeof fetch }),
-    schedulerToken: fixtureKey,
+    schedulerToken: fixtureKey, drain: options.drain ?? (() => Promise.resolve()), now: options.now,
   });
   const run = (token: string | null = fixtureKey) => handler(new Request("https://example.test", { method: "POST",
     headers: token === null ? {} : { "x-order-whatsapp-token": token } }));
@@ -91,8 +96,50 @@ Deno.test("a storage failure answers 503 without echoing database text", async (
   assertEquals([response.status, await response.text()], [503, JSON.stringify({ code: "dispatch_unavailable" })]);
 });
 
+Deno.test("no customer batch is reserved beyond the scheduler send budget", async () => {
+  let calls = 0;
+  const test = fixture({ messages: [claimed("m1", "96550000001"), claimed("m2", "96550000002")],
+    now: () => ++calls <= 3 ? 0 : 60000 });
+  await test.run();
+  assertEquals(test.rpcCalls.filter(c => c.name === "oc_claim_customers").map(c => c.args), [{ p_limit: 1 }]);
+  assertEquals(test.sent.length, 1);
+});
+
 Deno.test("templates fall back to the default and never leak a placeholder", () => {
   assertEquals(resolveWhatsAppTemplate({ delivery_en: "Custom" }, "delivery_en"), "Custom");
   assertEquals(resolveWhatsAppTemplate({ delivery_en: " " }, "delivery_ar"), resolveWhatsAppTemplate(null, "delivery_ar"));
   assertEquals(renderWhatsAppTemplate("Hi {{ customer_name }} {{unknown}}\n\n\n\nBye {{order_url}}  ", tokens), "Hi Sara\n\nBye");
+});
+
+Deno.test("email recovery requires scheduler authentication and runs even without a connected session", async () => {
+  let drained = 0;
+  const test = fixture({ state: "close", drain: () => { drained++; return Promise.resolve(); } });
+  await test.run("wrong");
+  assertEquals(drained, 0);
+  await test.run();
+  assertEquals(drained, 1);
+  assertEquals(test.sent, []);
+});
+
+Deno.test("COD skips saved paid wording, while only staff see the order details", async () => {
+  const staff = { id: "a1", recipient: "96550000002", customer_name: "Sara", customer_phone: "50000001",
+    order_number: "CM-1", country: "Kuwait", governorate: "Hawally", street: "Example Road", building: "4",
+    address_line: "Apt 3", items: [{ name: "Test item", quantity: 2, total: 12.5 }], cod: true, total: "12.500", currency: "KWD" };
+  const test = fixture({ messages: [{ ...claimed("m1", "96550000001"), cod: true }],
+    templates: { confirmation_en: "We have received your payment" }, failRecipient: staff.recipient,
+    staff: [staff, { ...staff, id: "a2", recipient: "96550000003" }] });
+  const response = await test.run();
+  assertEquals(response.status, 200);
+  assertEquals(test.sent.length, 3);
+  const customer = String(test.sent.find((m) => m.number === "96550000001@s.whatsapp.net")?.text);
+  assertEquals(customer.includes("cash on delivery"), true);
+  assertEquals(/received your payment|Example Road|Apt 3|50000001/.test(customer), false);
+  const internal = String(test.sent.find((m) => m.number === "96550000003@s.whatsapp.net")?.text);
+  for (const field of ["Sara", "50000001", "CM-1", "Hawally", "Example Road", "Apt 3", "Test item", "×2", "12.500 KWD"]) {
+    assertEquals(internal.includes(field), true, field);
+  }
+  assertEquals(test.rpcCalls.filter(c => c.name === "osa_finish").map(c => c.args), [
+    { p_id: "a1", p_status: "uncertain" }, { p_id: "a2", p_status: "sent" },
+  ]);
+  assertEquals(JSON.stringify(await response.json()).includes("50000001"), false);
 });

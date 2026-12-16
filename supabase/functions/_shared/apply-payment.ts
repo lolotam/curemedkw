@@ -2,6 +2,7 @@
 // Used by both verify (callback) and webhook functions so downgrade-protection
 // rules stay identical. Success is final and never overwritten.
 import type { SupabaseClient } from "npm:@supabase/supabase-js@2";
+import { dispatchOrderNotifications } from "./confirmed-order.ts";
 import { paymentAttestation, recordIntegrationPayment } from "./integration-payment.ts";
 import { mapMyFatoorahStatus, type MappedStatus } from "./payment-status.ts";
 
@@ -69,134 +70,7 @@ export async function applyPaymentToOrder(
   return { mapped, orderId: orderRow.id, alreadyPaid, changed: receipt.changed === true };
 }
 
-/**
- * Best-effort order notifications, dispatched exactly once per order.
- * Idempotency is guaranteed by claiming `order_notified_at` with a conditional
- * update — only the winning caller proceeds to send messages.
- */
-export async function dispatchOrderNotifications(
-  admin: SupabaseClient,
-  orderId: string,
-): Promise<void> {
-  try {
-    const { data: owner, error: ownerError } = await admin.rpc("wa_read_payment_owner", { p_order_id: orderId });
-    if (ownerError) throw new Error("payment_owner_unavailable");
-    // Atomically claim the notification slot (NULL -> now()).
-    const claimedAt = new Date().toISOString();
-    const { data: claimed } = await admin
-      .from("orders")
-      .update({ order_notified_at: claimedAt })
-      .eq("id", orderId)
-      .is("order_notified_at", null)
-      .select("id")
-      .maybeSingle();
-    if (!claimed) return; // already notified or column missing
-    const whatsAppTabEnabled = await queueOrderWhatsAppConfirmation(admin, orderId);
-
-    const { data: order } = await admin.from("orders").select("*").eq("id", orderId).maybeSingle();
-    if (!order) return;
-    const { data: items } = await admin.from("order_items").select("*").eq("order_id", orderId);
-
-    const itemsSummary = (items ?? [])
-      .map((i: any) => `• ${i.product_name_snapshot} ×${i.quantity}`)
-      .join("\n");
-    const total = Number(order.total ?? 0).toFixed(3);
-
-    // WhatsApp settings (admin numbers + storefront url).
-    const { data: waRow } = await admin
-      .from("site_settings")
-      .select("value")
-      .eq("key", "whatsapp_integration")
-      .maybeSingle();
-    const wa = (waRow?.value as any) ?? {};
-    const adminNumbers: string[] = Array.isArray(wa.admin_numbers) ? wa.admin_numbers : [];
-
-    const { data: emailRow } = await admin
-      .from("site_settings")
-      .select("value")
-      .eq("key", "order_email")
-      .maybeSingle();
-    const emailCfg = (emailRow?.value as any) ?? {};
-    const storefront = (emailCfg.storefront_url ?? "").replace(/\/$/, "");
-    const invoiceUrl = storefront ? `${storefront}/order/${order.order_number}` : "";
-
-    // send-order-email and send-whatsapp authorize their callers, and this is
-    // the caller. Present the service-role credential explicitly rather than
-    // relying on supabase-js defaulting the Authorization header to the client
-    // key — that default is an implementation detail, and these notifications
-    // are dispatched fire-and-forget, so a 401 here would be invisible.
-    const invokeHeaders = {
-      Authorization: `Bearer ${Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") ?? ""}`,
-    };
-
-    const tasks: Promise<unknown>[] = [];
-
-    // 1) Order confirmation email to admin recipients (To + CC).
-    tasks.push(
-      admin.functions.invoke("send-order-email", {
-        headers: invokeHeaders,
-        body: { mode: "order", order_id: orderId },
-      }),
-    );
-
-    // 2) Customer order confirmation (order.paid). The order-WhatsApp tab sends its own when enabled.
-    if (!whatsAppTabEnabled && owner?.owner === "legacy" && owner?.owner_snapshot?.whatsapp?.manual_only !== true &&
-      order.customer_phone) {
-      tasks.push(
-        admin.functions.invoke("send-whatsapp", {
-          headers: invokeHeaders,
-          body: {
-            event: "order.paid",
-            to: [order.customer_phone],
-            order_id: orderId,
-            data: {
-              customer_name: order.customer_name,
-              order_number: order.order_number,
-              total,
-              invoice_url: invoiceUrl,
-            },
-          },
-        }),
-      );
-    }
-
-    // 3) Admin new-order alert to company numbers.
-    if (owner?.owner === "legacy" && owner?.owner_snapshot?.whatsapp?.manual_only !== true && adminNumbers.length > 0) {
-      tasks.push(
-        admin.functions.invoke("send-whatsapp", {
-          headers: invokeHeaders,
-          body: {
-            event: "admin.new_order",
-            to: adminNumbers,
-            order_id: orderId,
-            data: {
-              order_number: order.order_number,
-              customer_name: order.customer_name,
-              customer_phone: order.customer_phone,
-              total,
-              items_summary: itemsSummary,
-            },
-          },
-        }),
-      );
-    }
-
-    await Promise.allSettled(tasks);
-  } catch (err) {
-    console.error("dispatchOrderNotifications error:", (err as Error).message);
-  }
-}
-
-
-/**
- * Queues the order-WhatsApp confirmation and answers whether that tab is enabled. When the RPC is
- * unavailable (for instance before its migration is applied) the answer is false, so the legacy
- * customer message still goes out.
- */
-async function queueOrderWhatsAppConfirmation(admin: SupabaseClient, orderId: string): Promise<boolean> {
-  const { data, error } = await admin.rpc("owa_enqueue_confirmation", { p_order_id: orderId });
-  return !error && (data as { enabled?: unknown } | null)?.enabled === true;
-}
+export { dispatchOrderNotifications };
 
 /** Find an order by any of the known MyFatoorah references. */
 export async function findOrder(

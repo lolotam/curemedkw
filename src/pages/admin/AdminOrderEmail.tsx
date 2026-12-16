@@ -15,6 +15,7 @@ import { toast } from "sonner";
 import { supabase } from "@/integrations/supabase/clientRuntime";
 import { useSiteSetting, useUpdateSiteSetting } from "@/lib/db";
 import { AdminPageHeader } from "@/components/admin/AdminPageHeader";
+import { OrderStaffAlertsTab } from "@/components/admin/OrderStaffAlertsTab";
 import { OrderWhatsAppTab } from "@/components/admin/OrderWhatsAppTab";
 import { SectionCard } from "@/components/admin/SectionCard";
 import { EmailLivePreview } from "@/components/admin/EmailLivePreview";
@@ -46,6 +47,7 @@ import {
 } from "@/lib/orderEmailTemplate";
 
 const SETTINGS_KEY = "order_email";
+type OrderMessageChannel = "email" | "whatsapp" | "team";
 
 interface OrderEmailSettings {
   enabled: boolean;
@@ -135,7 +137,7 @@ export default function AdminOrderEmail() {
   const [audienceTab, setAudienceTab] = useState<EmailAudience>("customer");
   const [previewLang, setPreviewLang] = useState<EmailLang>("en");
 
-  const [channel, setChannel] = useState<"email" | "whatsapp">("email");
+  const [channel, setChannel] = useState<OrderMessageChannel>("email");
   const [testTo, setTestTo] = useState("");
   const [testOrderId, setTestOrderId] = useState("");
   const [sendingTest, setSendingTest] = useState(false);
@@ -281,12 +283,13 @@ export default function AdminOrderEmail() {
         )}
       />
 
-      <Tabs value={channel} onValueChange={(v) => setChannel(v as "email" | "whatsapp")} className="space-y-8">
+      <Tabs value={channel} onValueChange={(v) => setChannel(v as OrderMessageChannel)} className="space-y-8">
         <TabsList>
           <TabsTrigger value="email">Email</TabsTrigger>
           <TabsTrigger value="whatsapp">WhatsApp</TabsTrigger>
+          <TabsTrigger value="team">Team alerts</TabsTrigger>
         </TabsList>
-        {/* Both tabs stay mounted so switching never discards unsaved changes. */}
+        {/* Tabs stay mounted so switching never discards unsaved changes. */}
         <TabsContent value="email" forceMount className="space-y-8 data-[state=inactive]:hidden">
 
       <SectionCard title="Delivery" description="Master switch and who receives each email.">
@@ -434,7 +437,7 @@ export default function AdminOrderEmail() {
       <div className="grid gap-6 lg:grid-cols-2 items-start">
         <SectionCard
           title="Templates"
-          description="Four forms: customer and admin, each in English and Arabic. Leave a field empty to use the built-in default."
+          description="Customize paid-order emails for customers and admins in English and Arabic. Leave a field empty to use the default. Cash on delivery uses built-in confirmation templates."
         >
           <div className="flex flex-wrap items-center gap-3">
             <Tabs value={audienceTab} onValueChange={(v) => setAudienceTab(v as EmailAudience)}>
@@ -550,6 +553,9 @@ export default function AdminOrderEmail() {
         </TabsContent>
         <TabsContent value="whatsapp" forceMount className="data-[state=inactive]:hidden">
           <OrderWhatsAppTab />
+        </TabsContent>
+        <TabsContent value="team" forceMount className="data-[state=inactive]:hidden">
+          <OrderStaffAlertsTab active={channel === "team"} />
         </TabsContent>
       </Tabs>
     </div>

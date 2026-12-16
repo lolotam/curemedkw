@@ -7,8 +7,8 @@ from pathlib import Path
 import re
 import subprocess
 
-INVENTORY = "docs/releases/curemed-schema-20261112.json"
-INVENTORY_SHA256 = "f9bfd3959ace083656be78435a2d51e8b48a4f4b5e15d75d3496f7cd9989c2b5"
+INVENTORY = "docs/releases/curemed-schema-20261216.json"
+INVENTORY_SHA256 = "48807ca1848f63fac5f8855fc27469507cadc31805eaa32606c1f71a9fa49bcf"
 FILENAME = re.compile(r"[0-9]{14}_[a-z0-9_]+\.sql\Z")
 CONTAINER = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,199}\Z")
 
@@ -18,17 +18,17 @@ class SchemaReadinessError(RuntimeError):
 
 
 def read_live_ledger(container, filenames):
-    if (not CONTAINER.fullmatch(container) or not 1 <= len(filenames) <= 26
+    if (not CONTAINER.fullmatch(container) or not 1 <= len(filenames) <= 27
             or any(len(x) > 200 or not FILENAME.fullmatch(x) for x in filenames)):
         raise SchemaReadinessError("schema_target_invalid")
     quoted = ",".join("'" + name + "'" for name in filenames)
     # Bound data before psql serializes it, even if an unexpected ledger lacks
-    # uniqueness or contains huge text. 27 bounded rows stay below 32KiB;
-    # a duplicate/extra row still fails the exact twenty-six-row comparison.
+    # uniqueness or contains huge text. 28 bounded rows stay below 32KiB.
+    # A duplicate/extra row still fails the exact 27-row comparison.
     query = ("SELECT COALESCE(json_agg(json_build_object('filename',filename,'checksum',checksum)),"
              "'[]'::json)::text FROM (SELECT CASE WHEN octet_length(filename)<=200 THEN filename END AS filename,"
              "CASE WHEN octet_length(checksum)=64 THEN substring(checksum from '^[0-9a-f]{64}$') END AS checksum "
-             "FROM public.self_hosted_migrations WHERE filename IN (" + quoted + ") LIMIT 27) bounded;")
+             "FROM public.self_hosted_migrations WHERE filename IN (" + quoted + ") LIMIT 28) bounded;")
     try:
         # Match the subsequent migration runner's supported target overrides.
         database_user = os.environ.get("SUPABASE_DB_USER") or "postgres"
@@ -74,7 +74,7 @@ def verify_prerequisites(repo, manifest, container, read_ledger=read_live_ledger
             raise SchemaReadinessError("schema_inventory_mismatch")
         migrations = json.loads(raw)["migrations"]
         expected = {item["filename"]: item["sha256GitBytes"] for item in migrations}
-        if len(migrations) != 26 or len(expected) != 26:
+        if len(migrations) != 27 or len(expected) != 27:
             raise SchemaReadinessError("schema_inventory_mismatch")
         for item in migrations:
             if not FILENAME.fullmatch(item["filename"]) or item["path"] != "supabase/migrations/" + item["filename"]:
