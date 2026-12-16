@@ -18,15 +18,20 @@ import { BRANDS, slugToBrand } from "@/lib/brands";
 import { Seo } from "@/components/site/Seo";
 import { useI18n } from "@/lib/i18n";
 import { useProductsByBrand, useCategories } from "@/lib/db";
+import { absoluteImageUrl, absoluteUrl } from "@/lib/siteSeo";
 import type { HeroPageKey } from "@/lib/heroSlides";
 
 export default function BrandPage() {
   const { brand: brandSlug } = useParams<{ brand: string }>();
-  const { t, lang } = useI18n();
   const brandKey = brandSlug ? slugToBrand(brandSlug) : null;
   if (!brandKey) return <Navigate to="/curemed" replace />;
+  return <BrandContent key={brandKey} brandKey={brandKey} />;
+}
+
+function BrandContent({ brandKey }: { brandKey: keyof typeof BRANDS }) {
+  const { t, lang } = useI18n();
   const meta = BRANDS[brandKey];
-  const { data: brandProducts = [] } = useProductsByBrand(brandKey);
+  const { data: brandProducts = [], isPending, isLoadingError } = useProductsByBrand(brandKey);
   const { data: categories = [] } = useCategories();
   const [selectedCats, setSelectedCats] = useState<Set<string>>(new Set());
   const [discountMin, setDiscountMin] = useState<number>(0); // 0 = any, otherwise min %
@@ -49,12 +54,11 @@ export default function BrandPage() {
       .map((c) => ({ ...c, count: counts.get(c.id) || 0 }));
   }, [categories, brandProducts]);
 
-  const discountPct = (p: typeof brandProducts[number]) =>
-    p.originalPrice && p.originalPrice > p.price && p.price > 0
-      ? (1 - p.price / p.originalPrice) * 100
-      : 0;
-
   const filteredProducts = useMemo(() => {
+    const discountPct = (p: typeof brandProducts[number]) =>
+      p.originalPrice && p.originalPrice > p.price && p.price > 0
+        ? (1 - p.price / p.originalPrice) * 100
+        : 0;
     return brandProducts.filter((p) => {
       if (selectedCats.size > 0) {
         const ids = p.categoryIds.length ? p.categoryIds : (p.categoryId ? [p.categoryId] : []);
@@ -68,23 +72,24 @@ export default function BrandPage() {
   const toggleCat = (id: string) => {
     setSelectedCats((prev) => {
       const next = new Set(prev);
-      next.has(id) ? next.delete(id) : next.add(id);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
       return next;
     });
   };
 
   return (
-    <SiteLayout brand={meta.themeAttr}>
+    <SiteLayout brand={meta.themeAttr} contentReady={!isPending}>
       <Seo
         title={`${meta.name} — Curemed Kuwait`}
-        description={`${meta.name} products available at Curemed in Kuwait. ${meta.tagline?.en ?? "Shop the full range online."}`.slice(0, 160)}
+        description={meta.seo.en}
         path={`/${meta.slug}`}
         jsonLd={{
           "@context": "https://schema.org",
           "@type": "Brand",
           name: meta.name,
-          url: `https://curemedkw.lovable.app/${meta.slug}`,
-          logo: meta.logo,
+          url: absoluteUrl(`/${meta.slug}`),
+          ...(absoluteImageUrl(meta.logo) ? { logo: absoluteImageUrl(meta.logo) } : {}),
         }}
       />
       <HeroSlider pageKey={brandKey as HeroPageKey} />
@@ -94,7 +99,7 @@ export default function BrandPage() {
       <section id="products" className="container py-10 md:py-20">
         <div className="mb-6 md:mb-10 flex items-start justify-between gap-3 flex-wrap">
           <div>
-            <h2 className="text-2xl sm:text-3xl md:text-4xl font-bold">{meta.name}</h2>
+            <h1 className="text-2xl sm:text-3xl md:text-4xl font-bold">{meta.name}</h1>
             <p className="mt-2 text-sm md:text-base text-muted-foreground">{t("brands.subtitle")}</p>
           </div>
           {brandCategories.length > 0 && (
@@ -130,7 +135,13 @@ export default function BrandPage() {
             </Sheet>
           )}
         </div>
-        {brandProducts.length > 0 && (
+        {isPending ? (
+          <p role="status" className="text-center py-12">{t("common.loading")}</p>
+        ) : isLoadingError ? (
+          <p role="alert" className="text-center py-12">{t("products.loadError")}</p>
+        ) : brandProducts.length === 0 ? (
+          <p className="text-center text-muted-foreground py-12">{t("brand.noProducts")}</p>
+        ) : (
           <div className="grid lg:grid-cols-[240px_1fr] gap-8">
             {brandCategories.length > 0 ? (
               <aside className="hidden lg:block space-y-4 lg:sticky lg:top-24 lg:self-start">

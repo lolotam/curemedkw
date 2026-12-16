@@ -8,6 +8,8 @@ import {
   type EcommerceGates,
 } from "@/lib/ecommerceMode";
 import type { LandingAssets } from "@/lib/landingThemes";
+import { resolvePriceVisibility, type PriceVisibility } from "./priceVisibility";
+export type { PriceVisibility } from "./priceVisibility";
 
 export type BrandKey =
   | "flexitol"
@@ -368,35 +370,41 @@ export function useCreateProduct() {
   });
 }
 
+async function syncProductCategories(productId: string, desired: Set<string>) {
+  const table = () => supabase.from("product_categories");
+  const { data: links, error } = await table().select("category_id").eq("product_id", productId);
+  if (error) throw error;
+  const previous = new Set(links.map(link => link.category_id));
+  const additions = [...desired].filter(id => !previous.has(id));
+  const removals = [...previous].filter(id => !desired.has(id));
+  // A concurrent sitemap refresh must never see retained categories disappear.
+  if (additions.length) {
+    const rows = additions.map(category_id => ({ product_id: productId, category_id }));
+    const { error: insertError } = await table().insert(rows);
+    if (insertError) throw insertError;
+  }
+  if (removals.length) {
+    const { error: deleteError } = await table().delete().eq("product_id", productId).in("category_id", removals);
+    if (deleteError) throw deleteError;
+  }
+}
+
 export function useUpdateProduct() {
   const qc = useQueryClient();
   return useMutation({
     mutationFn: async ({ id, patch }: { id: string; patch: Partial<ProductInput> }) => {
-      const ids = patch.categoryIds;
+      const ids = patch.categoryIds === undefined ? undefined : new Set(patch.categoryIds);
       const patchToWrite =
         ids !== undefined
-          ? { ...patch, categoryId: ids[0] ?? null }
+          ? { ...patch, categoryId: patch.categoryIds[0] ?? null }
           : patch;
       const { data, error } = await supabase
         .from("products").update(productToRow(patchToWrite) as any).eq("id", id).select("*").single();
       if (error) throw error;
       const product = rowToProduct(data as ProductRow);
-      if (ids !== undefined) {
-        // Replace the full set
-        const { error: delErr } = await supabase
-          .from("product_categories").delete().eq("product_id", id);
-        if (delErr) throw delErr;
-        if (ids.length) {
-          const rows = ids.map((cid) => ({ product_id: id, category_id: cid }));
-          const { error: insErr } = await supabase.from("product_categories").insert(rows);
-          if (insErr) throw insErr;
-        }
-        // Sync tags too if they were part of the patch
-        if (patch.tags !== undefined) await syncProductTags(patch.tags);
-        return { ...product, categoryIds: ids };
-      }
+      if (ids !== undefined) await syncProductCategories(id, ids);
       if (patch.tags !== undefined) await syncProductTags(patch.tags);
-      return product;
+      return ids === undefined ? product : { ...product, categoryIds: [...ids] };
     },
     onSuccess: (_, vars) => {
       qc.invalidateQueries({ queryKey: qk.products });
@@ -1031,25 +1039,6 @@ export function useTestimonials() {
  * Site settings (key/value)
  * ============================================================ */
 
-export interface PriceVisibility {
-  global: boolean;
-  brands: Record<BrandKey, boolean>;
-}
-
-const DEFAULT_PRICE_VISIBILITY: PriceVisibility = {
-  global: false,
-  brands: {
-    flexitol: false,
-    kapiva: false,
-    nada: false,
-    abc: false,
-    lafes: false,
-    hartington: false,
-    phytophar: false,
-    hualunhongli: false,
-  },
-};
-
 export function usePriceVisibility() {
   return useQuery({
     queryKey: qk.siteSetting("price_visibility"),
@@ -1060,11 +1049,7 @@ export function usePriceVisibility() {
         .eq("key", "price_visibility")
         .maybeSingle();
       if (error) throw error;
-      const raw = (data?.value ?? null) as Partial<PriceVisibility> | null;
-      return {
-        global: raw?.global ?? DEFAULT_PRICE_VISIBILITY.global,
-        brands: { ...DEFAULT_PRICE_VISIBILITY.brands, ...(raw?.brands ?? {}) },
-      };
+      return resolvePriceVisibility(data?.value);
     },
     staleTime: 30_000,
   });

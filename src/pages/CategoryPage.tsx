@@ -1,5 +1,6 @@
 import { useMemo, useState } from "react";
-import { useParams, Navigate, Link } from "react-router-dom";
+import { useParams, Link } from "react-router-dom";
+import NotFound from "./NotFound";
 import { ArrowLeft, Search, X, SlidersHorizontal } from "lucide-react";
 import { SiteLayout } from "@/components/site/SiteLayout";
 import { Seo } from "@/components/site/Seo";
@@ -23,8 +24,8 @@ import {
 export default function CategoryPage() {
   const { slug } = useParams<{ slug: string }>();
   const { t, lang } = useI18n();
-  const { data: category, isLoading } = useCategoryBySlug(slug);
-  const { data: products = [] } = useProductsByCategory(category?.id);
+  const { data: category, isLoading, isError, isSuccess } = useCategoryBySlug(slug);
+  const { data: products = [], isSuccess: productsLoaded, isPending, isLoadingError } = useProductsByCategory(category?.id);
   const { data: allCategories = [] } = useCategories();
 
   const [selectedBrands, setSelectedBrands] = useState<Set<string>>(new Set());
@@ -53,7 +54,8 @@ export default function CategoryPage() {
   const toggleBrand = (key: string) => {
     setSelectedBrands((prev) => {
       const next = new Set(prev);
-      next.has(key) ? next.delete(key) : next.add(key);
+      if (next.has(key)) next.delete(key);
+      else next.add(key);
       return next;
     });
   };
@@ -82,16 +84,41 @@ export default function CategoryPage() {
   const showSidebar = categoryBrands.length > 1;
 
   if (isLoading) return null;
-  if (!category) return <Navigate to="/curemed" replace />;
+  if (!category) {
+    // A failed fetch is transient: keep the URL and show a retry state.
+    if (isError) {
+      return (
+        <SiteLayout brand="curemed">
+          <Seo
+            title="Category unavailable — Curemed Kuwait"
+            description="This category could not be loaded right now. Please try again."
+            path={`/categories/${encodeURIComponent(slug ?? "")}`}
+          />
+          <div role="alert" className="container py-24 text-center text-muted-foreground">
+            {lang === "ar"
+              ? "تعذّر تحميل القسم الآن. يرجى إعادة المحاولة بعد قليل."
+              : "We couldn't load this category right now. Please try again shortly."}
+          </div>
+        </SiteLayout>
+      );
+    }
+    if (!isSuccess) return null;
+    return <NotFound />;
+  }
+  if (!category.isActive) return <NotFound />;
 
   const name = lang === "ar" && category.nameAr ? category.nameAr : category.nameEn;
 
   return (
-    <SiteLayout brand="curemed">
+    <SiteLayout brand="curemed" contentReady={!isPending}>
       <Seo
         title={`${name} — Curemed Kuwait`}
-        description={`Browse ${products.length} ${name} products at Curemed Kuwait. Trusted pharmaceutical and medical supplies delivered across Kuwait.`.slice(0, 160)}
-        path={`/categories/${category.slug}`}
+        description={(productsLoaded
+          ? `Browse ${products.length} ${name} products at Curemed Kuwait.`
+          : `Browse ${name} products at Curemed Kuwait.`
+        ).slice(0, 160)}
+        path={`/categories/${encodeURIComponent(category.slug)}`}
+        noindex={productsLoaded && products.length === 0}
       />
       {category.bannerUrl ? (
         <div className="relative w-full overflow-hidden hidden md:block">
@@ -108,7 +135,7 @@ export default function CategoryPage() {
           <div className="absolute inset-0 bg-gradient-to-t from-black/60 via-black/10 to-transparent" />
           <div className="absolute inset-x-0 bottom-0">
             <div className="container py-4 md:py-6">
-              <h1 className="text-white text-2xl md:text-4xl font-bold drop-shadow-lg">{name}</h1>
+              <p className="text-white text-2xl md:text-4xl font-bold drop-shadow-lg">{name}</p>
             </div>
           </div>
         </div>
@@ -120,7 +147,7 @@ export default function CategoryPage() {
             <ArrowLeft className="h-4 w-4 rtl:rotate-180" /> {t("nav.home")}
           </Link>
           <span className="mx-2">/</span>
-          <span className="text-foreground">{name}</span>
+          <h1 className="inline text-foreground">{name}</h1>
           <span className="ml-2 inline-flex items-center justify-center rounded-full bg-emerald-500 px-2 py-0.5 text-xs font-semibold text-white">
             {filteredProducts.length}
             {hasFilters && products.length !== filteredProducts.length && (
@@ -215,7 +242,11 @@ export default function CategoryPage() {
             </div>
 
             {/* Product grid */}
-            {filteredProducts.length === 0 ? (
+            {isPending ? (
+              <p role="status" className="text-center py-16">{t("common.loading")}</p>
+            ) : isLoadingError ? (
+              <p role="alert" className="text-center py-16">{t("products.loadError")}</p>
+            ) : filteredProducts.length === 0 ? (
               <p className="text-center text-muted-foreground py-16">
                 {hasFilters ? t("category.noMatches") : t("category.noProducts")}
               </p>

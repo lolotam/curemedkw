@@ -28,7 +28,11 @@ window.addEventListener("unhandledrejection", (e) =>
 // Clear the guard on successful load so the next stale-chunk event can recover.
 window.addEventListener("load", () => sessionStorage.removeItem(RELOAD_KEY));
 
-createRoot(document.getElementById("root")!).render(
+const root = document.getElementById("root")!;
+// The route reveals the interactive view once its initial content is ready.
+if (document.getElementById("store-preview")) root.hidden = true;
+
+createRoot(root).render(
   <HelmetProvider>
     <App />
   </HelmetProvider>,

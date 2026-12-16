@@ -1,4 +1,5 @@
 import { SiteLayout } from "@/components/site/SiteLayout";
+import { Seo } from "@/components/site/Seo";
 import { useI18n } from "@/lib/i18n";
 import {
   ColorfulHeroBg,
@@ -173,6 +174,11 @@ export default function PrivacyPolicy() {
 
   return (
     <SiteLayout brand="curemed">
+      <Seo
+        title="Privacy Policy — Curemed Kuwait"
+        description="How Curemed collects, uses and protects your personal information when you use our website and services in Kuwait."
+        path="/privacy-policy"
+      />
       {/* HERO */}
       <section className="relative overflow-hidden py-20 md:py-28">
         <ColorfulHeroBg />

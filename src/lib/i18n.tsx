@@ -290,6 +290,8 @@ export const TRANSLATIONS: Dict = {
   "categories.product": { en: "product", ar: "منتج" },
   "categories.products": { en: "products", ar: "منتجات" },
   "category.allProducts": { en: "All products", ar: "جميع المنتجات" },
+  "products.loadError": { en: "We couldn't load the products. Please try again shortly.", ar: "تعذّر تحميل المنتجات. يرجى إعادة المحاولة بعد قليل." },
+  "brand.noProducts": { en: "No products for this brand yet.", ar: "لا توجد منتجات لهذه العلامة التجارية بعد." },
   "category.noProducts": { en: "No products in this category yet.", ar: "لا توجد منتجات في هذه الفئة بعد." },
   "category.noMatches": { en: "No products match your filters.", ar: "لا توجد منتجات تطابق التصفية." },
   "category.searchPh": { en: "Search products…", ar: "ابحث عن المنتجات…" },

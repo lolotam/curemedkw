@@ -19,4 +19,4 @@ Disallow: /cart
 Disallow: /checkout
 Disallow: /order-confirmation/
 
-Sitemap: https://curemedkw.lovable.app/sitemap.xml
+Sitemap: https://curemedkw.com/sitemap.xml
