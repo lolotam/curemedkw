@@ -1,6 +1,6 @@
 import { useRef, useState } from "react";
 import { Link, NavLink, Navigate, Outlet, useLocation, useNavigate } from "react-router-dom";
-import { LayoutDashboard, Package, Mail, MailCheck, Users, LogOut, ExternalLink, Moon, Sun, Image as ImageIcon, Sparkles, Tags, Tag, Flag, Star, ShoppingBag, Ticket, UserCog, Bell, Palette, ScrollText, MessageCircle, Plug, Menu, X } from "lucide-react";
+import { LayoutDashboard, Package, Mail, MailCheck, Users, LogOut, ExternalLink, Moon, Sun, Image as ImageIcon, Sparkles, Tags, Tag, Flag, Star, ShoppingBag, Ticket, UserCog, Bell, Palette, ScrollText, Plug, Menu, X } from "lucide-react";
 import { adminLogout, useAdminSession } from "@/lib/admin";
 import { Button } from "@/components/ui/button";
 import { useTheme } from "@/lib/theme";
@@ -25,8 +25,6 @@ const NAV = [
   { to: "/admin/branding", icon: Palette, label: "Branding" },
   { to: "/admin/flags", icon: Flag, label: "Site Flags" },
   { to: "/admin/messages", icon: Mail, label: "Messages" },
-  { to: "/admin/whatsapp/inbox", icon: MessageCircle, label: "WhatsApp Inbox" },
-  { to: "/admin/whatsapp", icon: MessageCircle, label: "WhatsApp", end: true },
   { to: "/admin/order-email", icon: MailCheck, label: "Order Email" },
   { to: "/admin/integrations", icon: Plug, label: "Integrations" },
   { to: "/admin/subscribers", icon: Users, label: "Subscribers" },
@@ -37,7 +35,10 @@ export function AdminLayout() {
   const navigate = useNavigate();
   const [menuOpen, setMenuOpen] = useState(false);
   const main = useRef<HTMLElement>(null);
-  const inbox = useLocation().pathname.replace(/\/$/, "") === "/admin/whatsapp/inbox";
+  const { pathname } = useLocation();
+  const currentPage = pathname.replace(/\/$/, "");
+  const inbox = currentPage === "/admin/whatsapp/inbox";
+  const messageChannel = inbox || currentPage === "/admin/email";
   const { theme, toggle } = useTheme();
   const { user, isAdmin, loading } = useAdminSession();
   const { data: unreadCount = 0 } = useUnreadMessageCount();
@@ -122,7 +123,7 @@ export function AdminLayout() {
                 }}
                 className={({ isActive }) => cn(
                   "flex items-center gap-2.5 rounded-lg px-3 py-2.5 text-sm font-medium transition-colors",
-                  isActive ? "bg-brand text-white" : "text-foreground hover:bg-muted",
+                  isActive || (messageChannel && item.to === "/admin/messages") ? "bg-brand text-white" : "text-foreground hover:bg-muted",
                 )}
               >
                 <item.icon className="h-4 w-4" />

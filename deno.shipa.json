@@ -20,6 +20,7 @@
       "supabase/functions/_tests/whatsapp-inbox/",
       "supabase/functions/_tests/payments/",
       "supabase/functions/_tests/order-whatsapp/",
+      "supabase/functions/_tests/order-inbox/",
       "supabase/functions/sync-provider-models/handler.test.ts"
     ]
   },

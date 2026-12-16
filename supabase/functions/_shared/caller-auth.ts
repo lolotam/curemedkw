@@ -21,17 +21,22 @@ export function secretsMatch(a: string, b: string): boolean {
 
 /** True when the bearer token belongs to a signed-in user holding the admin role. */
 export async function isAdminCaller(req: Request, admin: SupabaseClient): Promise<boolean> {
+  return (await adminCallerId(req, admin)) !== null;
+}
+
+/** A test-send reservation must use the authenticated actor, never an ID from the request body. */
+export async function adminCallerId(req: Request, admin: SupabaseClient): Promise<string | null> {
   const token = bearerToken(req);
-  if (!token) return false;
+  if (!token) return null;
   const { data: userRes, error } = await admin.auth.getUser(token);
-  if (error || !userRes?.user) return false;
+  if (error || !userRes?.user?.id) return null;
   const { data: role } = await admin
     .from("user_roles")
     .select("role")
     .eq("user_id", userRes.user.id)
     .eq("role", "admin")
     .maybeSingle();
-  return !!role;
+  return role ? userRes.user.id : null;
 }
 
 /**

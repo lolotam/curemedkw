@@ -27,7 +27,31 @@ class AppDeploymentContractTests(unittest.TestCase):
                          "persist_kong_cors", "deploy_functions", "apply_migrations"]:
             self.assertLess(gate, lines.index(mutation))
         self.assertEqual(self.manifest.get("schemaPrerequisites", {}).get("inventory"),
-                         "docs/releases/curemed-schema-20261216.json")
+                         "docs/releases/curemed-schema-20261216b.json")
+
+    def test_mailbox_consumers_and_server_configuration(self):
+        functions = {item["name"]: item for item in self.manifest["edgeFunctions"]}
+        send = "ORDER_RESEND_SEND_KEY"
+        read = "ORDER_RESEND_READ_KEY"
+        for name, keys in {
+            "send-order-email": [send, read],
+            "order-whatsapp-dispatch": [read],
+            "order-inbox": [send, read, "ORDER_RESEND_WEBHOOK_SECRET", "ORDER_MAIL_PREVIEW_SECRET"],
+        }.items():
+            with self.subTest(function=name):
+                self.assertIn(name, self.manifest["deployFunctions"])
+                for key in keys:
+                    self.assertIn(key, functions[name]["requiredSecrets"])
+                    self.assertIn(key, self.manifest["requiredSecrets"])
+
+    def test_gmail_is_optional_and_limited_to_the_two_senders(self):
+        keys = {"ORDER_GMAIL_USER", "ORDER_GMAIL_APP_PASSWORD",
+                "ORDER_GMAIL_CONFIG_REVISION", "ORDER_GMAIL_IDENTITY_PROOF"}
+        self.assertTrue(keys.isdisjoint(self.manifest["requiredSecrets"]))
+        for function in self.manifest["edgeFunctions"]:
+            self.assertTrue(keys.isdisjoint(function.get("requiredSecrets", [])))
+            expected = keys if function["name"] in {"send-order-email", "order-inbox"} else set()
+            self.assertEqual(keys.intersection(function.get("optionalSecrets", [])), expected)
 
     def test_model_sync_dependencies_and_their_runtime_secrets_are_deployed(self):
         functions = {item["name"]: item for item in self.manifest["edgeFunctions"]}

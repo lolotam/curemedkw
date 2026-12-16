@@ -38,7 +38,7 @@ export default function AdminWhatsAppInbox() {
   // Exactly one viewport tall and never scrolled itself: only the chat list and the thread scroll.
   return <div className="flex h-full flex-col gap-3 overflow-hidden">
     <header className="flex shrink-0 items-center justify-between"><h1 className="text-2xl font-semibold">{t("admin.whatsapp.inbox")}</h1>
-      <Button asChild variant="outline" size="sm"><Link to="/admin/whatsapp"><Settings className="me-2 h-4 w-4" />{t("admin.whatsapp.settings")}</Link></Button></header>
+      <Button asChild variant="outline" size="sm"><Link to="/admin/integrations/whatsapp"><Settings className="me-2 h-4 w-4" />{t("admin.whatsapp.settings")}</Link></Button></header>
     <p className={`shrink-0 text-sm ${connection.data?.connected ? "text-emerald-700" : "text-muted-foreground"}`} role="status">
       {t(connection.data?.connected ? "admin.whatsapp.connected" : "admin.whatsapp.disconnected")}
       {connection.data?.connected && !connection.data.webhookReady && ` · ${t("admin.whatsapp.webhookMissing")}`}

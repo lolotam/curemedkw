@@ -1,11 +1,12 @@
-// Send order-confirmation email via admin-configured SMTP (denomailer).
+// Select the captured inbox route before consulting legacy SMTP (denomailer).
 //
 // Public endpoint (verify_jwt = false) — gated server-side via site_settings
 // ("order_email"), which is admin-RLS protected and editable from
 // /admin/order-email. SMTP credentials live in the database so they can be
 // rotated without a deploy; ORDER_EMAIL_SMTP_* env vars act as a fallback.
 //
-// Two independent legs are sent per order:
+// Legacy SMTP has two independent legs per order. In inbox mode only the
+// customer is emailed, with the order itself visible to admins in the app.
 //   customer -> the address on the order, never cc'd (that would disclose
 //               internal admin addresses to the customer)
 //   admin    -> settings.admin_emails, first as To and the rest as Cc
@@ -17,7 +18,10 @@ import { createClient, type SupabaseClient } from "npm:@supabase/supabase-js@2";
 import { z } from "npm:zod@3";
 import { SMTPClient } from "https://deno.land/x/denomailer@1.6.0/mod.ts";
 import { handleOptions, jsonError, jsonResponse } from "../_shared/cors.ts";
-import { isTrustedSender } from "../_shared/caller-auth.ts";
+import { adminCallerId, secretsMatch } from "../_shared/caller-auth.ts";
+import { mailStorage } from "../_shared/order-mail-delivery.ts";
+import { mailProvider } from "../_shared/order-mail-providers.ts";
+import { inboxConfirmation } from "./inbox.ts";
 import {
   buildOrderTokens,
   buildPlainText,
@@ -39,6 +43,7 @@ import {
 
 const BodySchema = z.object({
   mode: z.enum(["order", "test"]).default("order"),
+  request_id: z.string().uuid().optional(),
   order_id: z.string().uuid().optional(),
   audience: z.enum(["customer", "admin", "both"]).default("both"),
   lang: z.enum(["ar", "en"]).optional(),
@@ -95,7 +100,10 @@ Deno.serve(async (req) => {
     // verify_jwt = false so the payment path can invoke this. Without a caller
     // check, anyone could render a real order — customer name, address, phone —
     // to an address of their choosing via mode:"test" + test_to.
-    if (!(await isTrustedSender(req, admin))) {
+    const dispatcher = secretsMatch(req.headers.get("Authorization")?.replace(/^Bearer\s+/i, "").trim() ?? "",
+      Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") ?? "");
+    const actor = dispatcher ? null : await adminCallerId(req, admin);
+    if (!dispatcher && !actor) {
       console.error("send-order-email: untrusted_caller_rejected");
       return jsonError(req, "unauthorized", "Unauthorized.", 401);
     }
@@ -115,8 +123,22 @@ Deno.serve(async (req) => {
       return jsonResponse(req, { success: true, skipped: true, reason: "disabled" });
     }
 
-    const smtp = resolveSmtp(cfg);
-    if (!smtp) {
+    const rpc = mailStorage(admin);
+    const route = await rpc("omi_route", { p_order_id: order_id ?? null });
+    if (route === "paused") return jsonResponse(req, { success: true, skipped: true, reason: "inbox_paused" });
+    if (route !== "legacy" && route !== "inbox") throw new Error("unknown_order_email_route");
+    if (route === "legacy" && parsed.data.request_id) {
+      // A stale inbox sample must never cross back to legacy SMTP after rollback.
+      return jsonError(req, "mailbox_mode_changed", "Refresh the current mail settings.", 409);
+    }
+    if (route === "inbox" && mode === "order" && !dispatcher) {
+      return jsonError(req, "unauthorized", "Only the order dispatcher can send confirmations.", 403);
+    }
+    if (route === "inbox" && mode === "test" && (!actor || !parsed.data.request_id || order_id)) {
+      return jsonError(req, "sample_required", "Use an admin sample with a test request ID.", 400);
+    }
+    const smtp = route === "legacy" ? resolveSmtp(cfg) : null;
+    if (route === "legacy" && !smtp) {
       return jsonResponse(req, { success: true, skipped: true, reason: "smtp_not_configured" });
     }
 
@@ -127,6 +149,16 @@ Deno.serve(async (req) => {
       return jsonError(req, code, order_id ? "Order not found." : "order_id is required.", order_id ? 404 : 400);
     }
 
+    if (route === "inbox") {
+      const receipt = await inboxConfirmation({
+        mode, orderId: order_id, cfg, audience, langOverride, testTo: test_to,
+        actor: actor ?? undefined, requestId: parsed.data.request_id,
+        customerEmail: String(context.order.customer_email ?? "").trim(),
+        render: (leg) => renderLeg(leg, context, cfg, "CureMed Kuwait"),
+      }, rpc, mailProvider());
+      return jsonResponse(req, receipt);
+    }
+    if (!smtp) throw new Error("smtp_unavailable");
     const { legs, skipped } = planLegs({
       cfg,
       mode,
