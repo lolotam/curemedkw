@@ -1,25 +1,30 @@
-import { useState } from "react";
+import { useId, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { Badge } from "@/components/ui/badge";
 import {
-  Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger, DialogFooter,
+  Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle, DialogFooter,
 } from "@/components/ui/dialog";
 import {
-  Table, TableBody, TableCell, TableHead, TableHeader, TableRow,
+  TableBody, TableCell, TableHead, TableHeader, TableRow,
 } from "@/components/ui/table";
 import { Loader2, Search, Send, Shield, ShieldOff, Ban, CheckCircle2, UserCog } from "lucide-react";
 import { AdminPageHeader } from "@/components/admin/AdminPageHeader";
+import { AdminResultsPagination } from "@/components/admin/AdminResultsPagination";
+import { useAdminResultsPage } from "@/hooks/useAdminResultsPage";
+import { useI18n } from "@/lib/i18n";
 import { toast } from "sonner";
 import {
   useAdminUsers, useToggleAdminRole, useToggleUserBlock,
   useCreateNotification,
 } from "@/lib/db";
 import { cn } from "@/lib/utils";
+import "./admin-results.css";
 
 export default function AdminUsers() {
+  const { dir } = useI18n();
   const { data: users = [], isLoading, isError, error } = useAdminUsers();
   const toggleAdmin = useToggleAdminRole();
   const toggleBlock = useToggleUserBlock();
@@ -27,13 +32,12 @@ export default function AdminUsers() {
   const [notifyUserId, setNotifyUserId] = useState<string | null>(null);
   const [notifyName, setNotifyName] = useState("");
 
-  const filtered = users.filter((u) => {
-    const q = search.toLowerCase();
-    return !q || u.profile.fullName.toLowerCase().includes(q) || u.profile.phone.includes(q);
-  });
+  const query = search.toLowerCase();
+  const filtered = users.filter((u) => !query || u.profile.fullName.toLowerCase().includes(query) || u.profile.phone.includes(query));
+  const paging = useAdminResultsPage(filtered, query);
 
   return (
-    <div className="p-6 md:p-10 w-full max-w-none space-y-6">
+    <div dir={dir} className="w-full min-w-0 space-y-5 px-3 py-5 sm:p-6 xl:p-8">
       <AdminPageHeader
         eyebrow="Users"
         eyebrowIcon={UserCog}
@@ -41,11 +45,9 @@ export default function AdminUsers() {
         subtitle={`${users.length} registered · Manage roles, block, and send notifications.`}
         gradient="indigo-violet-purple"
       />
-
-
-      <div className="relative max-w-sm">
-        <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
-        <Input placeholder="Search by name or phone…" value={search} onChange={(e) => setSearch(e.target.value)} className="pl-9" />
+      <div className="relative w-full max-w-sm">
+        <Search className="pointer-events-none absolute start-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
+        <Input type="search" aria-label="Search users" placeholder="Search by name or phone…" value={search} onChange={(e) => setSearch(e.target.value)} className="ps-9" />
       </div>
 
       {isError && (
@@ -54,53 +56,62 @@ export default function AdminUsers() {
         </div>
       )}
 
-      <div className="rounded-lg border border-border bg-card overflow-x-auto">
-        <Table>
-          <TableHeader>
-            <TableRow>
-              <TableHead>User</TableHead>
-              <TableHead>Phone</TableHead>
-              <TableHead>Orders</TableHead>
-              <TableHead>Role</TableHead>
-              <TableHead>Status</TableHead>
-              <TableHead className="text-right">Actions</TableHead>
+      <div className="admin-results rounded-lg border border-border bg-card" ref={paging.resultsRef} role="region" aria-label="User results" tabIndex={-1}>
+        <table role="table" aria-label="Users" className="admin-users-table w-full table-fixed text-sm [&_td]:px-2 [&_th]:px-2">
+          <TableHeader role="rowgroup">
+            <TableRow role="row">
+              <TableHead scope="col" className="text-start">User</TableHead>
+              <TableHead scope="col" className="w-[7.5rem] text-start">Phone</TableHead>
+              <TableHead scope="col" className="w-16 text-start">Orders</TableHead>
+              <TableHead scope="col" className="w-24 text-start">Role</TableHead>
+              <TableHead scope="col" className="w-24 text-start">Status</TableHead>
+              <TableHead scope="col" className="w-[8.5rem] text-end">Actions</TableHead>
             </TableRow>
           </TableHeader>
-          <TableBody>
+          <TableBody role="rowgroup">
             {isLoading ? (
-              <TableRow><TableCell colSpan={6} className="text-center py-8"><Loader2 className="h-5 w-5 animate-spin inline" /></TableCell></TableRow>
+              <TableRow role="row"><TableCell role="cell" colSpan={6} className="admin-result-message text-center py-8"><Loader2 className="h-5 w-5 animate-spin inline" /><span className="sr-only">Loading users</span></TableCell></TableRow>
             ) : filtered.length === 0 ? (
-              <TableRow><TableCell colSpan={6} className="text-center py-8 text-muted-foreground">No users.</TableCell></TableRow>
+              <TableRow role="row"><TableCell role="cell" colSpan={6} className="admin-result-message text-center py-8 text-muted-foreground">No users.</TableCell></TableRow>
             ) : (
-              filtered.map((u) => (
-                <TableRow key={u.profile.id}>
-                  <TableCell>
-                    <div className="flex items-center gap-3">
+              paging.rows.map((u) => (
+                <TableRow role="row" key={u.profile.id}>
+                  <TableCell role="cell" className="admin-result-user">
+                    <div className="flex min-w-0 items-center gap-2">
                       {u.profile.avatarUrl ? (
-                        <img src={u.profile.avatarUrl} alt="" className="h-8 w-8 rounded-full object-cover bg-muted" />
+                        <img src={u.profile.avatarUrl} alt="" className="h-8 w-8 shrink-0 rounded-full object-cover bg-muted" />
                       ) : (
-                        <div className="h-8 w-8 rounded-full bg-brand/10 text-brand inline-flex items-center justify-center text-xs font-bold">
+                        <div aria-hidden className="h-8 w-8 shrink-0 rounded-full bg-brand/10 text-brand inline-flex items-center justify-center text-xs font-bold">
                           {(u.profile.fullName || "?").charAt(0).toUpperCase()}
                         </div>
                       )}
-                      <span className="font-medium">{u.profile.fullName || "—"}</span>
+                      <span dir="auto" className="min-w-0 font-medium [overflow-wrap:anywhere]">{u.profile.fullName || "—"}</span>
                     </div>
                   </TableCell>
-                  <TableCell className="text-sm">{u.profile.phone || "—"}</TableCell>
-                  <TableCell className="text-sm">{u.orderCount}</TableCell>
-                  <TableCell>
+                  <TableCell role="cell">
+                    <span className="admin-results-label mb-1 text-xs text-muted-foreground">Phone</span>
+                    <bdi dir="ltr" className="[overflow-wrap:anywhere]">{u.profile.phone || "—"}</bdi>
+                  </TableCell>
+                  <TableCell role="cell">
+                    <span className="admin-results-label mb-1 text-xs text-muted-foreground">Orders</span>
+                    {u.orderCount}
+                  </TableCell>
+                  <TableCell role="cell">
+                    <span className="admin-results-label mb-1 text-xs text-muted-foreground">Role</span>
                     {u.isAdmin ? <Badge className="bg-brand/15 text-brand">Admin</Badge> : <Badge variant="secondary">Customer</Badge>}
                   </TableCell>
-                  <TableCell>
+                  <TableCell role="cell">
+                    <span className="admin-results-label mb-1 text-xs text-muted-foreground">Status</span>
                     {u.profile.isBlocked
                       ? <Badge className="bg-destructive/15 text-destructive">Blocked</Badge>
                       : <Badge className="bg-emerald-500/15 text-emerald-700 dark:text-emerald-300">Active</Badge>}
                   </TableCell>
-                  <TableCell className="text-right">
-                    <div className="inline-flex gap-1">
+                  <TableCell role="cell" className="admin-result-actions text-end">
+                    <div className="inline-flex flex-wrap justify-end gap-1">
                       <Button
-                        size="sm" variant="ghost"
+                        size="icon" variant="ghost" className="h-9 w-9"
                         title={u.isAdmin ? "Revoke admin" : "Make admin"}
+                        aria-label={u.isAdmin ? "Revoke admin" : "Make admin"}
                         onClick={async () => {
                           await toggleAdmin.mutateAsync({ userId: u.profile.id, makeAdmin: !u.isAdmin });
                           toast.success(u.isAdmin ? "Admin revoked" : "Admin granted");
@@ -109,9 +120,10 @@ export default function AdminUsers() {
                         {u.isAdmin ? <ShieldOff className="h-4 w-4" /> : <Shield className="h-4 w-4" />}
                       </Button>
                       <Button
-                        size="sm" variant="ghost"
+                        size="icon" variant="ghost"
                         title={u.profile.isBlocked ? "Unblock" : "Block"}
-                        className={cn(u.profile.isBlocked ? "text-emerald-600" : "text-destructive")}
+                        aria-label={u.profile.isBlocked ? "Unblock" : "Block"}
+                        className={cn("h-9 w-9", u.profile.isBlocked ? "text-emerald-600" : "text-destructive")}
                         onClick={async () => {
                           await toggleBlock.mutateAsync({ userId: u.profile.id, blocked: !u.profile.isBlocked });
                           toast.success(u.profile.isBlocked ? "User unblocked" : "User blocked");
@@ -119,7 +131,7 @@ export default function AdminUsers() {
                       >
                         {u.profile.isBlocked ? <CheckCircle2 className="h-4 w-4" /> : <Ban className="h-4 w-4" />}
                       </Button>
-                      <Button size="sm" variant="ghost" title="Send notification"
+                      <Button size="icon" variant="ghost" className="h-9 w-9" title="Send notification" aria-label="Send notification"
                         onClick={() => { setNotifyUserId(u.profile.id); setNotifyName(u.profile.fullName); }}>
                         <Send className="h-4 w-4" />
                       </Button>
@@ -129,7 +141,8 @@ export default function AdminUsers() {
               ))
             )}
           </TableBody>
-        </Table>
+        </table>
+        {!isLoading && <AdminResultsPagination {...paging.pagination} />}
       </div>
 
       <NotifyDialog
@@ -145,6 +158,8 @@ function NotifyDialog({ userId, userName, onClose }: { userId: string | null; us
   const create = useCreateNotification();
   const [title, setTitle] = useState("");
   const [body, setBody] = useState("");
+  const titleId = useId();
+  const bodyId = useId();
 
   const send = async () => {
     if (!userId || !title.trim()) return;
@@ -152,23 +167,26 @@ function NotifyDialog({ userId, userName, onClose }: { userId: string | null; us
       await create.mutateAsync({ userId, title: title.trim(), body: body.trim(), type: "system" });
       toast.success("Notification sent");
       setTitle(""); setBody(""); onClose();
-    } catch (err: any) {
-      toast.error(err?.message || "Failed");
+    } catch (err) {
+      toast.error((err as Error | null)?.message || "Failed");
     }
   };
 
   return (
     <Dialog open={!!userId} onOpenChange={(o) => { if (!o) onClose(); }}>
-      <DialogContent>
-        <DialogHeader><DialogTitle>Send notification to {userName || "user"}</DialogTitle></DialogHeader>
+      <DialogContent className="max-h-[calc(100dvh-1.5rem)] w-[calc(100%-1.5rem)] overflow-y-auto rounded-lg p-4 sm:p-6 [&>button]:end-4 [&>button]:right-auto">
+        <DialogHeader className="text-start">
+          <DialogTitle className="pe-6 [overflow-wrap:anywhere]">Send notification to <bdi>{userName || "user"}</bdi></DialogTitle>
+          <DialogDescription className="sr-only">Write a notification for the selected user.</DialogDescription>
+        </DialogHeader>
         <div className="space-y-3">
-          <div><Label>Title</Label><Input value={title} onChange={(e) => setTitle(e.target.value)} /></div>
-          <div><Label>Message</Label><Textarea rows={4} value={body} onChange={(e) => setBody(e.target.value)} /></div>
+          <div><Label htmlFor={titleId}>Title</Label><Input id={titleId} dir="auto" value={title} onChange={(e) => setTitle(e.target.value)} /></div>
+          <div><Label htmlFor={bodyId}>Message</Label><Textarea id={bodyId} dir="auto" rows={4} value={body} onChange={(e) => setBody(e.target.value)} /></div>
         </div>
-        <DialogFooter>
+        <DialogFooter className="gap-2 sm:space-x-0">
           <Button variant="outline" onClick={onClose}>Cancel</Button>
           <Button onClick={send} disabled={create.isPending || !title.trim()} className="bg-brand hover:bg-brand/90 text-white">
-            {create.isPending && <Loader2 className="h-4 w-4 animate-spin mr-2" />}Send
+            {create.isPending && <Loader2 className="h-4 w-4 animate-spin me-2" />}Send
           </Button>
         </DialogFooter>
       </DialogContent>
