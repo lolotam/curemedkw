@@ -121,12 +121,47 @@ is_placeholder() {
   return 1
 }
 
+# A first deployment installs the dormant inbox before the operator has
+# provisioned it. Do not inject empty values into Compose during this phase.
+unconfigured_legacy_mailbox() {
+  local result file
+  local mail_pattern='ORDER_(RESEND_|GMAIL_|MAIL_PREVIEW_SECRET)'
+  jq -e --arg pattern "^$mail_pattern" 'all(keys[]; test($pattern) | not)' "$SECRETS_JSON" >/dev/null || return 1
+  for file in "$ENV_FILE" "$COMPOSE_FILE"; do
+    [ -e "$file" ] || continue
+    if grep -Eq "$mail_pattern" "$file"; then
+      return 1
+    else
+      [ "$?" = 1 ] || return 1  # An unreadable file is not evidence of absence.
+    fi
+  done
+  result="$(docker exec "${SUPABASE_DB_CONTAINER:-cloud-supabase-hns8fw-supabase-db}" \
+    psql -X -v ON_ERROR_STOP=1 -U "${SUPABASE_DB_USER:-postgres}" -d "${SUPABASE_DB_NAME:-postgres}" -At \
+    -c "SELECT mode='legacy' AND revision=0
+          AND NOT EXISTS (SELECT FROM private.order_mail_threads)
+          AND NOT EXISTS (SELECT FROM private.order_mail_messages)
+        FROM private.order_mail_control WHERE singleton")" || return 1
+  [ "$result" = t ]
+}
+
 validate_required_secrets() {
   mapfile -t REQUIRED_KEYS < <(jq -r '.requiredSecrets[]' "$MANIFEST")
   [ "${#REQUIRED_KEYS[@]}" -gt 0 ] || die "manifest.requiredSecrets is empty"
 
   local -a invalid_keys=()
   local key secret_text
+  if unconfigured_legacy_mailbox; then
+    local -a legacy_keys=()
+    for key in "${REQUIRED_KEYS[@]}"; do
+      case "$key" in
+        ORDER_RESEND_SEND_KEY|ORDER_RESEND_READ_KEY|ORDER_RESEND_WEBHOOK_SECRET|ORDER_MAIL_PREVIEW_SECRET) continue ;;
+      esac
+      legacy_keys+=("$key")
+    done
+    REQUIRED_KEYS=("${legacy_keys[@]}")
+    [ "${#REQUIRED_KEYS[@]}" -gt 0 ] || die "no legacy secrets declared"
+    log "Empty legacy mailbox confirmed. Inbox credentials deferred until provisioning."
+  fi
   for key in "${REQUIRED_KEYS[@]}"; do
     [[ "$key" =~ ^[A-Za-z_][A-Za-z0-9_]*$ ]] || die "invalid required secret key: $key"
     if ! jq -e --arg key "$key" \
