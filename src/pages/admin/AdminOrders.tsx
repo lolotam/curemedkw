@@ -2,6 +2,8 @@ import { useMemo, useState } from "react";
 import { Loader2, Package, Eye, Trash2, Search, MessageSquare, Send, Copy } from "lucide-react";
 import { supabase } from "@/integrations/supabase/clientRuntime";
 import { AdminPageHeader } from "@/components/admin/AdminPageHeader";
+import { ShipaPackingPanel } from "@/components/admin/ShipaPackingPanel";
+import { canReviewPacking } from "@/components/admin/ShipaPackingApi";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
@@ -59,7 +61,8 @@ export default function AdminOrders() {
   const [search, setSearch] = useState("");
   const [statusFilter, setStatusFilter] = useState<OrderStatus | "all">("all");
   const [payFilter, setPayFilter] = useState<PaymentStatus | "all">("all");
-  const [openId, setOpenId] = useState<string | null>(null);
+  const [selectedOrder, setSelectedOrder] = useState<{ id: string; packing: boolean } | null>(null);
+  const openOrder = (id: string, packing = false) => setSelectedOrder({ id, packing });
 
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -95,7 +98,7 @@ export default function AdminOrders() {
                 className="pl-8 w-56"
               />
             </div>
-            <Select value={statusFilter} onValueChange={(v) => setStatusFilter(v as any)}>
+            <Select value={statusFilter} onValueChange={(v) => setStatusFilter(v as OrderStatus | "all")}>
               <SelectTrigger className="w-44">
                 <SelectValue placeholder="Status" />
               </SelectTrigger>
@@ -106,7 +109,7 @@ export default function AdminOrders() {
                 ))}
               </SelectContent>
             </Select>
-            <Select value={payFilter} onValueChange={(v) => setPayFilter(v as any)}>
+            <Select value={payFilter} onValueChange={(v) => setPayFilter(v as PaymentStatus | "all")}>
               <SelectTrigger className="w-44">
                 <SelectValue placeholder="Payment" />
               </SelectTrigger>
@@ -144,8 +147,16 @@ export default function AdminOrders() {
             </TableHeader>
             <TableBody>
               {filtered.map((o) => (
-                <TableRow key={o.id} className="cursor-pointer" onClick={() => setOpenId(o.id)}>
-                  <TableCell className="font-mono font-semibold">{o.orderNumber}</TableCell>
+                <TableRow key={o.id} className="cursor-pointer" onClick={() => openOrder(o.id)}>
+                  <TableCell>
+                    <div className="font-mono font-semibold">{o.orderNumber}</div>
+                    {canReviewPacking(o) && (
+                      <Button type="button" variant="outline" size="sm" className="mt-2 min-h-10 whitespace-normal text-left md:hidden"
+                        onClick={(event) => { event.stopPropagation(); openOrder(o.id, true); }}>
+                        Ready for Pickup
+                      </Button>
+                    )}
+                  </TableCell>
                   <TableCell>
                     <div className="font-medium">{o.customerName}</div>
                     <div className="text-xs text-muted-foreground">{o.customerPhone}</div>
@@ -168,8 +179,13 @@ export default function AdminOrders() {
                     {new Date(o.createdAt).toLocaleString()}
                   </TableCell>
                   <TableCell className="text-right" onClick={(e) => e.stopPropagation()}>
-                    <div className="inline-flex items-center gap-1">
-                      <Button variant="ghost" size="icon" onClick={() => setOpenId(o.id)}>
+                    <div className="inline-flex flex-wrap items-center justify-end gap-1">
+                      {canReviewPacking(o) && (
+                        <Button type="button" variant="outline" size="sm" className="hidden md:inline-flex" onClick={() => openOrder(o.id, true)}>
+                          Ready for Pickup
+                        </Button>
+                      )}
+                      <Button variant="ghost" size="icon" aria-label={`View order ${o.orderNumber}`} onClick={() => openOrder(o.id)}>
                         <Eye className="h-4 w-4" />
                       </Button>
                       <AlertDialog>
@@ -210,14 +226,19 @@ export default function AdminOrders() {
       </div>
 
       <OrderDetailDialog
-        orderId={openId}
-        onClose={() => setOpenId(null)}
+        orderId={selectedOrder?.id ?? null}
+        openPacking={selectedOrder?.packing ?? false}
+        onClose={() => setSelectedOrder(null)}
       />
     </div>
   );
 }
 
-function OrderDetailDialog({ orderId, onClose }: { orderId: string | null; onClose: () => void }) {
+function OrderDetailDialog({ orderId, openPacking, onClose }: {
+  orderId: string | null;
+  openPacking: boolean;
+  onClose: () => void;
+}) {
   const { data: order, isLoading } = useOrder(orderId ?? undefined);
   const updateOrder = useUpdateOrder();
   const notify = useCreateNotification();
@@ -232,7 +253,7 @@ function OrderDetailDialog({ orderId, onClose }: { orderId: string | null; onClo
 
   return (
     <Dialog open={!!orderId} onOpenChange={(o) => { if (!o) { onClose(); setAdminNotes(""); } }}>
-      <DialogContent className="max-w-3xl max-h-[90vh] overflow-y-auto">
+      <DialogContent aria-describedby={undefined} className="w-[calc(100%_-_1rem)] max-w-3xl max-h-[90dvh] overflow-y-auto p-4 sm:p-6">
         <DialogHeader>
           <DialogTitle>Order {order?.orderNumber}</DialogTitle>
         </DialogHeader>
@@ -241,7 +262,8 @@ function OrderDetailDialog({ orderId, onClose }: { orderId: string | null; onClo
             <Loader2 className="h-5 w-5 animate-spin inline mr-2" /> Loading…
           </div>
         ) : (
-          <div className="space-y-6">
+          <div className="min-w-0 space-y-6">
+            <ShipaPackingPanel key={order.id} order={order} initiallyOpen={openPacking} />
             <div className="grid sm:grid-cols-2 gap-4 text-sm">
               <Section title="Customer">
                 <p className="font-semibold">{order.customerName}</p>
@@ -350,8 +372,8 @@ function OrderDetailDialog({ orderId, onClose }: { orderId: string | null; onClo
                           });
                           if (error) throw error;
                           toast.success(`Payment status: ${data?.payment_status ?? "updated"}`);
-                        } catch (e: any) {
-                          toast.error(e?.message || "Verification failed");
+                        } catch (e: unknown) {
+                          toast.error(e instanceof Error ? e.message : "Verification failed");
                         } finally {
                           setVerifying(false);
                         }

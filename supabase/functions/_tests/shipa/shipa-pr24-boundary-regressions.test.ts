@@ -165,3 +165,20 @@ Deno.test("a validated uppercase order identity matches the committed canonical 
   assertEquals(result.dispatch.status, "created");
   assertEquals(harness.provider.requests.length, 1);
 });
+
+Deno.test("a superseded manual review never reaches begin or Shipa", async () => {
+  for (const preparation of [{ inputFingerprint: "f".repeat(64) }, { settingsRevision: 8 }]) {
+    const harness = await createManualHarness();
+    await queueManualCreateSuccess(harness.client, harness.keyring, { preparation });
+    const request = parseShipaReviewManualRequest(createTestManualRequest());
+    if (!request.ok) throw new Error("invalid fixture");
+    const result = await harness.service.create({
+      actor: { userId: SHIPA_TEST_REVIEW_ACTOR_ID },
+      orderId: SHIPA_TEST_REVIEW_ORDER_ID,
+      request: request.value,
+    });
+    assertEquals(result.dispatch, { status: "not_started", code: "context_mismatch" });
+    assertEquals(harness.provider.requests.length, 0);
+    assertEquals(harness.client.calls.length, 4);
+  }
+});

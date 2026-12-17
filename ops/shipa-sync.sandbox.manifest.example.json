@@ -1,0 +1,45 @@
+{
+  "version": 1,
+  "project": "curemed-isolated",
+  "environment": "sandbox",
+  "supabase": {
+    "publicUrl": "https://supabase.sandbox.invalid",
+    "functionsBaseUrl": "https://supabase.sandbox.invalid/functions/v1"
+  },
+  "app": {
+    "publicUrl": "https://store.sandbox.invalid"
+  },
+  "edgeFunctions": [
+    {
+      "name": "shipa-sync",
+      "verifyJwt": false,
+      "methods": [
+        "POST"
+      ],
+      "requiredSecrets": [
+        "SUPABASE_URL",
+        "SUPABASE_SERVICE_ROLE_KEY",
+        "INTEGRATIONS_ENCRYPTION_KEY_V1",
+        "SHIPA_SYNC_TOKEN",
+        "SHIPA_SYNC_ACTOR_ID"
+      ]
+    }
+  ],
+  "requiredSecrets": [
+    "SUPABASE_URL",
+    "SUPABASE_SERVICE_ROLE_KEY",
+    "INTEGRATIONS_ENCRYPTION_KEY_V1",
+    "SHIPA_SYNC_TOKEN",
+    "SHIPA_SYNC_ACTOR_ID"
+  ],
+  "//deployFunctions": "Edge function directories copied into the runtime volume. NEVER add 'main' \u2014 the server's router is hand-patched and diverged from this repo.",
+  "deployFunctions": [
+    "_shared",
+    "shipa-sync"
+  ],
+  "schemaPrerequisites": {
+    "inventory": "docs/releases/curemed-schema-20261217.json"
+  },
+  "defaults": {},
+  "smokeTests": []
+}

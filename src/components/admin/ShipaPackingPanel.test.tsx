@@ -1,0 +1,247 @@
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import AdminOrders from "@/pages/admin/AdminOrders";
+import type { Order } from "@/lib/db";
+import { ShipaPackingPanel } from "./ShipaPackingPanel";
+import { setPackingReceipt } from "./ShipaPackingApi";
+
+const mocks = vi.hoisted(() => ({ rpc: vi.fn(), invoke: vi.fn(), orders: vi.fn(), order: vi.fn() }));
+vi.mock("@/integrations/supabase/clientRuntime", () => ({
+  supabase: { rpc: mocks.rpc, functions: { invoke: mocks.invoke } },
+}));
+vi.mock("@/lib/db", () => ({
+  useOrders: mocks.orders,
+  useOrder: mocks.order,
+  useUpdateOrder: () => ({}),
+  useDeleteOrder: () => ({}),
+  useCreateNotification: () => ({}),
+}));
+
+const orderId = "10000000-0000-4000-8000-000000000001";
+const shipmentId = "10000000-0000-4000-8000-000000000002";
+const fingerprint = "a".repeat(64);
+const order: Order = {
+  id: orderId, orderNumber: "CM-PACKING", userId: null, customerName: "Sandbox buyer",
+  customerEmail: "buyer@example.test", customerPhone: "+96550000001", country: "Kuwait",
+  governorate: "Hawally", city: "Hawally", area: "Hawally", block: "1", street: "1",
+  building: "2", addressLine: "Test address", notes: "", adminNotes: "",
+  subtotal: 20, discountAmount: 0, total: 20, couponCode: null, paymentMethod: "pay_by_link",
+  paymentStatus: "paid", orderStatus: "processing", createdAt: "2026-11-01T00:00:00Z",
+  updatedAt: "2026-11-01T00:00:00Z", items: [],
+};
+const preview = { accepted: true, reasons: [], inputFingerprint: fingerprint, settingsRevision: 8 };
+const shipment = { shipmentId, orderId, environment: "sandbox", state: "queued" };
+const created = {
+  shipment,
+  dispatch: { status: "created", code: "created", summary: { shipmentId, state: "created", shipaRef: "SHIP-123" } },
+};
+
+function success(data: unknown) {
+  return { data: { success: true, data }, error: null };
+}
+
+function enterParcel() {
+  for (const [label, value] of [["Weight (kg)", "1.5"], ["Length (cm)", "21"], ["Width (cm)", "15"], ["Height (cm)", "8"]]) {
+    fireEvent.change(screen.getByLabelText(label), { target: { value } });
+  }
+}
+
+function confirm() {
+  fireEvent.change(screen.getByLabelText("Review reason"), { target: { value: " Parcel checked " } });
+  fireEvent.click(screen.getByLabelText(/reviewed the paid pricing/));
+  fireEvent.click(screen.getByLabelText(/confirm the parcel is packed/));
+  return screen.getByRole("button", { name: "Create sandbox shipment" });
+}
+
+async function review() {
+  enterParcel();
+  fireEvent.click(screen.getByRole("button", { name: "Review parcel" }));
+  await screen.findByLabelText("Review reason");
+}
+
+function panel() {
+  return render(<ShipaPackingPanel order={order} initiallyOpen />);
+}
+
+beforeEach(() => {
+  mocks.invoke.mockReset();
+  mocks.orders.mockReturnValue({ data: [order] });
+  mocks.order.mockImplementation((id: string | undefined) => ({ data: id ? order : undefined }));
+});
+
+afterEach(() => {
+  cleanup();
+  setPackingReceipt(orderId, null);
+});
+
+describe("Ready for Pickup", () => {
+  it("opens packing from Orders and submits the exact reviewed sandbox parcel once", async () => {
+    mocks.invoke.mockResolvedValueOnce(success(preview));
+    let complete: (value: ReturnType<typeof success>) => void = () => {};
+    mocks.invoke.mockImplementationOnce(() => new Promise((resolve) => { complete = resolve; }));
+    render(<AdminOrders />);
+    fireEvent.click(screen.getAllByRole("button", { name: "Ready for Pickup" })[0]);
+    const dialog = await screen.findByRole("dialog");
+    expect(dialog).toHaveTextContent("Sandbox buyer");
+
+    await review();
+    expect(screen.getByRole("button", { name: "Create sandbox shipment" })).toBeDisabled();
+    const submit = confirm();
+    fireEvent.click(submit);
+    fireEvent.click(submit);
+    expect(screen.getByText("Creating sandbox shipment...")).toBeInTheDocument();
+
+    const overrides = { parcel: { count: 1, weightKg: 1.5, dimensionsCm: { lengthCm: 21, widthCm: 15, heightCm: 8 } } };
+    expect(mocks.invoke.mock.calls).toEqual([
+      ["shipa-admin", { timeout: 30_000, body: { action: "shipment.preview", orderId, request: { environment: "sandbox", overrides } } }],
+      ["shipa-admin", { timeout: 30_000, body: { action: "shipment.create", orderId, request: {
+        environment: "sandbox", overrides, expectedSettingsRevision: 8,
+        expectedInputFingerprint: fingerprint, acknowledgePricing: true, packedConfirmed: true,
+        reviewReason: "Parcel checked",
+      } } }],
+    ]);
+    complete(success(created));
+    expect(await screen.findByText("Sandbox shipment created.")).toBeInTheDocument();
+    expect(screen.getByText("Shipa reference: SHIP-123")).toBeInTheDocument();
+  });
+
+  it("requires a fresh preview after measurements change and blocks delivery findings", async () => {
+    mocks.invoke.mockResolvedValueOnce(success(preview)).mockResolvedValueOnce(success({
+      ...preview, accepted: false, reasons: ["destination_incomplete"],
+    }));
+    panel();
+    await review();
+    confirm();
+    fireEvent.change(screen.getByLabelText("Weight (kg)"), { target: { value: "2" } });
+    expect(screen.queryByRole("button", { name: "Create sandbox shipment" })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Review parcel" }));
+    expect(await screen.findByText(/order destination is incomplete/)).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Create sandbox shipment" })).toBeNull();
+    expect(mocks.invoke).toHaveBeenCalledTimes(2);
+  });
+
+  it("allows a pricing-only finding with explicit acknowledgement", async () => {
+    mocks.invoke.mockResolvedValueOnce(success({
+      ...preview, accepted: false, reasons: ["catalog_price_mismatch", "coupon_requires_review"],
+    }));
+    panel();
+    await review();
+    expect(screen.getByText("A paid item price differs from the catalog.")).toBeInTheDocument();
+    expect(confirm()).toBeEnabled();
+  });
+
+  it("invalidates the review after a definite conflict with no intent receipt", async () => {
+    mocks.invoke.mockResolvedValueOnce(success(preview)).mockResolvedValueOnce({
+      error: { context: new Response(JSON.stringify({
+        success: false, error: { code: "conflict", message: "upstream detail" },
+      }), { status: 409 }) },
+    });
+    panel();
+    await review();
+    fireEvent.click(confirm());
+    expect(await screen.findByText(/order or Shipa settings changed/)).toBeInTheDocument();
+    expect(screen.queryByText("upstream detail")).toBeNull();
+    expect(screen.queryByRole("button", { name: "Create sandbox shipment" })).toBeNull();
+    expect(screen.getByRole("button", { name: "Review parcel" })).toBeEnabled();
+  });
+
+  it("keeps a lost create acknowledgement locked when the order panel is reopened", async () => {
+    mocks.invoke.mockResolvedValueOnce(success(preview)).mockRejectedValueOnce(new Error("synthetic transport loss"));
+    const view = panel();
+    await review();
+    fireEvent.click(confirm());
+    expect(await screen.findByText(/booking could not be confirmed/i)).toBeInTheDocument();
+    view.unmount();
+
+    panel();
+    expect(screen.getByText(/booking could not be confirmed/i)).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Review parcel" })).toBeNull();
+    expect(mocks.invoke).toHaveBeenCalledTimes(2);
+    mocks.rpc.mockResolvedValueOnce({ data: { rows: [{ order_id: orderId, shipment_id: shipmentId }] } });
+    mocks.invoke.mockResolvedValueOnce(success({ ...shipment, state: "created", shipaRef: "SBSD123" }));
+    fireEvent.click(screen.getByRole("button", { name: "Check shipment status" }));
+    expect(await screen.findByText(/SBSD123/)).toBeVisible();
+    expect(mocks.invoke.mock.calls[2][1].body).toEqual({ action: "shipment.read", shipmentId });
+  });
+
+  it.each(["http-intent", "uncertain-dispatch", "persistence-uncertain"])(
+    "uses only shipment.read after %s and binds the status to the same sandbox order",
+    async (scenario) => {
+      const uncertain = scenario === "http-intent" ? {
+        error: { context: new Response(JSON.stringify({
+          success: false, error: { code: "conflict", intent: { id: shipmentId, state: "queued" } },
+        }), { status: 409 }) },
+      } : success({
+        shipment,
+        dispatch: scenario === "uncertain-dispatch"
+          ? { status: "uncertain", code: "provider_uncertain" }
+          : { status: "persistence_uncertain", code: "persistence_uncertain" },
+      });
+      mocks.invoke.mockResolvedValueOnce(success(preview)).mockResolvedValueOnce(uncertain)
+        .mockResolvedValueOnce(success({ ...shipment, environment: "live", state: "created", shipaRef: "WRONG" }))
+        .mockResolvedValueOnce(success({ ...shipment, state: "created", shipaRef: "SHIP-123" }));
+      panel();
+      await review();
+      fireEvent.click(confirm());
+      const check = await screen.findByRole("button", { name: "Check shipment status" });
+      fireEvent.click(check);
+      expect(await screen.findByText(/could not confirm the saved shipment state/)).toBeInTheDocument();
+      expect(screen.queryByText(/WRONG/)).toBeNull();
+      fireEvent.click(check);
+      expect(await screen.findByText("Sandbox shipment created.")).toBeInTheDocument();
+      expect(mocks.invoke).toHaveBeenLastCalledWith("shipa-admin", { timeout: 30_000, body: { action: "shipment.read", shipmentId } });
+      expect(mocks.invoke).toHaveBeenCalledTimes(4);
+    },
+  );
+
+  it.each(["queued", "needs_review"])("requires a fresh review after verified %s non-dispatch", async (state) => {
+    mocks.invoke.mockResolvedValueOnce(success(preview))
+      .mockResolvedValueOnce(success({ shipment, dispatch: { status: "not_started", code: "budget_exhausted" } }))
+      .mockResolvedValueOnce(success({ ...shipment, state, attemptCount: 0, shipaRef: null }));
+    panel();
+    await review();
+    fireEvent.click(confirm());
+    expect(await screen.findByText(/did not start dispatch/)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Check shipment status" }));
+    expect(await screen.findByRole("button", { name: "Review parcel" })).toBeVisible();
+    expect(screen.queryByRole("button", { name: "Create sandbox shipment" })).toBeNull();
+    expect(mocks.invoke).toHaveBeenCalledTimes(3);
+  });
+
+  it.each([
+    ["not_started", "needs_review", 1],
+    ["not_started", "needs_review", undefined],
+    ["not_started", "queued", 1],
+    ["not_started", "unknown", 0],
+    ["uncertain", "needs_review", 0],
+  ] as const)("keeps %s locked for %s with attempts %s", async (status, state, attemptCount) => {
+    mocks.invoke.mockResolvedValueOnce(success(preview))
+      .mockResolvedValueOnce(success({ shipment, dispatch: { status, code: "context_mismatch" } }))
+      .mockResolvedValueOnce(success({ ...shipment, state, attemptCount, shipaRef: null }));
+    panel();
+    await review();
+    fireEvent.click(confirm());
+    fireEvent.click(await screen.findByRole("button", { name: "Check shipment status" }));
+    expect(await screen.findByText(/Saved shipment state:/)).toBeVisible();
+    expect(screen.queryByRole("button", { name: "Review parcel" })).toBeNull();
+    expect(mocks.invoke).toHaveBeenCalledTimes(3);
+  });
+
+  it("refuses to continue from an invalid preview fingerprint", async () => {
+    mocks.invoke.mockResolvedValueOnce(success({ ...preview, inputFingerprint: "invalid" }));
+    panel();
+    enterParcel();
+    fireEvent.click(screen.getByRole("button", { name: "Review parcel" }));
+    expect(await screen.findByText(/could not review the parcel/)).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Create sandbox shipment" })).toBeNull();
+    expect(mocks.invoke).toHaveBeenCalledOnce();
+  });
+
+  it("does not show the booking action for unpaid orders", async () => {
+    mocks.orders.mockReturnValue({ data: [{ ...order, paymentStatus: "pending" }] });
+    render(<AdminOrders />);
+    await waitFor(() => expect(screen.getByText(order.orderNumber)).toBeInTheDocument());
+    expect(screen.queryByRole("button", { name: "Ready for Pickup" })).toBeNull();
+    expect(mocks.invoke).not.toHaveBeenCalled();
+  });
+});
