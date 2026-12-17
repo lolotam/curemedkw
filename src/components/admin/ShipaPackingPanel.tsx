@@ -125,7 +125,10 @@ export function ShipaPackingPanel({ order, initiallyOpen }: { order: Order; init
     setBusy("read");
     try {
       const result = await readPacking(order.id, receipt.shipmentId);
-      if (receipt.status === "not_started" && result?.state === "queued") {
+      // A local receipt alone cannot establish whether another request dispatched.
+      // The manual booking RPC rechecks all durable submission markers.
+      if (receipt.status === "not_started" && result?.attemptCount === 0 &&
+        (result.state === "queued" || result.state === "needs_review")) {
         resetReview();
         setOpen(true);
         setPackingReceipt(order.id, null);

@@ -194,10 +194,10 @@ describe("Ready for Pickup", () => {
     },
   );
 
-  it("requires a fresh review after verified queued non-dispatch", async () => {
+  it.each(["queued", "needs_review"])("requires a fresh review after verified %s non-dispatch", async (state) => {
     mocks.invoke.mockResolvedValueOnce(success(preview))
       .mockResolvedValueOnce(success({ shipment, dispatch: { status: "not_started", code: "budget_exhausted" } }))
-      .mockResolvedValueOnce(success({ ...shipment, shipaRef: null }));
+      .mockResolvedValueOnce(success({ ...shipment, state, attemptCount: 0, shipaRef: null }));
     panel();
     await review();
     fireEvent.click(confirm());
@@ -205,6 +205,25 @@ describe("Ready for Pickup", () => {
     fireEvent.click(screen.getByRole("button", { name: "Check shipment status" }));
     expect(await screen.findByRole("button", { name: "Review parcel" })).toBeVisible();
     expect(screen.queryByRole("button", { name: "Create sandbox shipment" })).toBeNull();
+    expect(mocks.invoke).toHaveBeenCalledTimes(3);
+  });
+
+  it.each([
+    ["not_started", "needs_review", 1],
+    ["not_started", "needs_review", undefined],
+    ["not_started", "queued", 1],
+    ["not_started", "unknown", 0],
+    ["uncertain", "needs_review", 0],
+  ] as const)("keeps %s locked for %s with attempts %s", async (status, state, attemptCount) => {
+    mocks.invoke.mockResolvedValueOnce(success(preview))
+      .mockResolvedValueOnce(success({ shipment, dispatch: { status, code: "context_mismatch" } }))
+      .mockResolvedValueOnce(success({ ...shipment, state, attemptCount, shipaRef: null }));
+    panel();
+    await review();
+    fireEvent.click(confirm());
+    fireEvent.click(await screen.findByRole("button", { name: "Check shipment status" }));
+    expect(await screen.findByText(/Saved shipment state:/)).toBeVisible();
+    expect(screen.queryByRole("button", { name: "Review parcel" })).toBeNull();
     expect(mocks.invoke).toHaveBeenCalledTimes(3);
   });
 

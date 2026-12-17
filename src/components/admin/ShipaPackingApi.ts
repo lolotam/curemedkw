@@ -172,7 +172,10 @@ export async function readPacking(orderId: string, shipmentId?: string) {
   }
   const raw = await invoke({ action: "shipment.read", shipmentId });
   const envelope = success.safeParse(raw);
-  const result = summary.extend({ shipaRef: createdSummary.shape.shipaRef.nullable() })
+  const result = summary.extend({
+    shipaRef: createdSummary.shape.shipaRef.nullable(),
+    attemptCount: z.number().int().nonnegative().optional(),
+  })
     .safeParse(envelope.success ? envelope.data.data : undefined);
   if (!result.success || result.data.orderId !== orderId || result.data.shipmentId !== shipmentId) return null;
   if ((result.data.state === "created") !== (result.data.shipaRef !== null)) return null;
