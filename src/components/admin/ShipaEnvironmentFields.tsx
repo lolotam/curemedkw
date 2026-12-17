@@ -1,3 +1,4 @@
+import { useAdminText } from "@/lib/adminText";
 // Shipa — the configuration editor of one environment.
 //
 // This module owns the editor of the non-secret draft of one environment, the
@@ -67,12 +68,12 @@ export function ShipaEnvironmentPicker({
   busy,
   onChange,
 }: ShipaEnvironmentPickerProps) {
+  const tr = useAdminText();
   return (
     <fieldset className="space-y-2" disabled={busy}>
-      <legend className="text-sm font-semibold">Editing environment</legend>
+      <legend className="text-sm font-semibold">{tr("Editing environment")}</legend>
       <p className="text-xs text-muted-foreground">
-        The environment whose draft you are editing. Both drafts are kept separately, and changing
-        this clears any typed key.
+        {tr("The environment whose draft you are editing. Both drafts are kept separately, and changing this clears any typed key.")}
       </p>
       <div className="flex flex-wrap gap-2">
         {(["sandbox", "live"] as const).map((option) => (
@@ -84,7 +85,7 @@ export function ShipaEnvironmentPicker({
             aria-pressed={environment === option}
             onClick={() => onChange(option)}
           >
-            {option === "live" ? "Live" : "Sandbox"}
+            {option === "live" ? tr("Live") : tr("Sandbox")}
           </Button>
         ))}
       </div>
@@ -122,32 +123,31 @@ export function ShipaConfirmationDialogs({
   onReloadOpenChange,
   onConfirmReload,
 }: ShipaConfirmationDialogsProps) {
+  const tr = useAdminText();
   return (
     <>
       <AlertDialog open={liveOpen} onOpenChange={onLiveOpenChange}>
         <AlertDialogContent>
           <AlertDialogHeader>
-            <AlertDialogTitle>Enable the live environment?</AlertDialogTitle>
+            <AlertDialogTitle>{tr("Enable the live environment?")}</AlertDialogTitle>
             <AlertDialogDescription asChild>
               <div>
                 <p>
-                  Mode: {liveMode === "automatic_after_payment"
-                    ? "Automatic after verified payment"
-                    : "Manual after packing"}
-                  . Environment: Live.
+                  {tr("Mode:")} {liveMode === "automatic_after_payment"
+                    ? tr("Automatic after verified payment")
+                    : tr("Manual after packing")}
+                  {tr(". Environment: Live.")}
                 </p>
                 <p className="mt-2">
-                  Queued work keeps the environment it was queued for. Shipments that already
-                  started are not cancelled. Switching to automatic does not book orders that were
-                  already paid.
+                  {tr("Queued work keeps the environment it was queued for. Shipments that already started are not cancelled. Switching to automatic does not book orders that were already paid.")}
                 </p>
               </div>
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
-            <AlertDialogCancel>Cancel</AlertDialogCancel>
+            <AlertDialogCancel>{tr("Cancel")}</AlertDialogCancel>
             <AlertDialogAction onClick={onConfirmLive}>
-              Save the live configuration
+              {tr("Save the live configuration")}
             </AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>
@@ -156,15 +156,14 @@ export function ShipaConfirmationDialogs({
       <AlertDialog open={reloadOpen} onOpenChange={onReloadOpenChange}>
         <AlertDialogContent>
           <AlertDialogHeader>
-            <AlertDialogTitle>Discard the unsaved changes?</AlertDialogTitle>
+            <AlertDialogTitle>{tr("Discard the unsaved changes?")}</AlertDialogTitle>
             <AlertDialogDescription>
-              Reloading replaces the edits on this page with the configuration the server currently
-              stores. Any typed API key is discarded as well.
+              {tr("Reloading replaces the edits on this page with the configuration the server currently stores. Any typed API key is discarded as well.")}
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
-            <AlertDialogCancel>Keep my edits</AlertDialogCancel>
-            <AlertDialogAction onClick={onConfirmReload}>Discard and reload</AlertDialogAction>
+            <AlertDialogCancel>{tr("Keep my edits")}</AlertDialogCancel>
+            <AlertDialogAction onClick={onConfirmReload}>{tr("Discard and reload")}</AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>
@@ -211,6 +210,7 @@ export function ShipaEnvironmentFields({
   onDimensionsText,
   onApplyCuremedPickup,
 }: ShipaEnvironmentFieldsProps) {
+  const tr = useAdminText();
   const address = value.origin.address;
   const patchAddress = (patch: Partial<typeof address>) => onPatch({ origin: { address: patch } });
 
@@ -246,10 +246,10 @@ export function ShipaEnvironmentFields({
       )}
 
       <fieldset className="space-y-4" disabled={disabled}>
-        <legend className="text-sm font-semibold">Shipa application</legend>
+        <legend className="text-sm font-semibold">{tr("Shipa application")}</legend>
         {renderTextField({
           id: `shipa-app-id-${environment}`,
-          label: "App ID (optional)",
+          label: tr("App ID (optional)"),
           current: value.appId ?? "",
           onChange: (next) => onPatch({ appId: next }),
           hint: "The non-secret application identifier of this environment.",
@@ -258,56 +258,56 @@ export function ShipaEnvironmentFields({
 
       <fieldset className="space-y-4" disabled={disabled}>
         <legend className="flex items-center gap-2 text-sm font-semibold">
-          <MapPin className="h-4 w-4" /> Pickup origin
+          <MapPin className="h-4 w-4" /> {tr("Pickup origin")}
         </legend>
 
         <div className="grid gap-4 md:grid-cols-2">
           {renderTextField({
             id: `shipa-contact-name-${environment}`,
-            label: "Contact name",
+            label: tr("Contact name"),
             current: value.origin.contactName,
             onChange: (next) => onPatch({ origin: { contactName: next } }),
           })}
           {renderTextField({
             id: `shipa-contact-phone-${environment}`,
-            label: "Contact phone",
+            label: tr("Contact phone"),
             current: value.origin.contactPhone,
             onChange: (next) => onPatch({ origin: { contactPhone: next } }),
           })}
           <Field
             id={`shipa-country-${environment}`}
-            label="Country"
+            label={tr("Country")}
             hint="Kuwait is fixed for this release; the country is not editable."
           >
             <Input id={`shipa-country-${environment}`} value="Kuwait (KW)" disabled readOnly />
           </Field>
           {renderTextField({
             id: `shipa-governorate-${environment}`,
-            label: "Governorate",
+            label: tr("Governorate"),
             current: address.governorate,
             onChange: (next) => patchAddress({ governorate: next }),
           })}
           {renderTextField({
             id: `shipa-area-${environment}`,
-            label: "Area",
+            label: tr("Area"),
             current: address.area,
             onChange: (next) => patchAddress({ area: next }),
           })}
           {renderTextField({
             id: `shipa-block-${environment}`,
-            label: "Block (optional)",
+            label: tr("Block (optional)"),
             current: address.block,
             onChange: (next) => patchAddress({ block: next }),
           })}
           {renderTextField({
             id: `shipa-street-${environment}`,
-            label: "Street",
+            label: tr("Street"),
             current: address.street,
             onChange: (next) => patchAddress({ street: next }),
           })}
           {renderTextField({
             id: `shipa-building-${environment}`,
-            label: "Building",
+            label: tr("Building"),
             current: address.building,
             onChange: (next) => patchAddress({ building: next }),
           })}
@@ -315,7 +315,7 @@ export function ShipaEnvironmentFields({
 
         <Field
           id={`shipa-address-line-${environment}`}
-          label="Address line"
+          label={tr("Address line")}
           hint="Governorate and area are always required. With no address line, the street and the building identify the pickup point."
         >
           <Textarea
@@ -323,7 +323,7 @@ export function ShipaEnvironmentFields({
             value={address.addressLine}
             onChange={(event) => patchAddress({ addressLine: event.target.value })}
             rows={2}
-            placeholder="A freeform pickup address, or leave it empty and fill in street and building."
+            placeholder={tr("A freeform pickup address, or leave it empty and fill in street and building.")}
           />
         </Field>
 
@@ -334,16 +334,16 @@ export function ShipaEnvironmentFields({
           onClick={onApplyCuremedPickup}
           className="w-fit"
         >
-          <Wand2 className="mr-2 h-4 w-4" /> Use CureMed pickup details
+          <Wand2 className="mr-2 h-4 w-4" /> {tr("Use CureMed pickup details")}
         </Button>
       </fieldset>
 
       <fieldset className="space-y-4" disabled={disabled}>
-        <legend className="text-sm font-semibold">Delivery service</legend>
+        <legend className="text-sm font-semibold">{tr("Delivery service")}</legend>
 
         <div className="grid gap-4 md:grid-cols-2">
           <div className="space-y-1.5">
-            <Label htmlFor={`shipa-service-${environment}`}>Service</Label>
+            <Label htmlFor={`shipa-service-${environment}`}>{tr("Service")}</Label>
             <Select
               value={value.serviceCode ?? "none"}
               onValueChange={(next) =>
@@ -354,10 +354,10 @@ export function ShipaEnvironmentFields({
                 })}
             >
               <SelectTrigger id={`shipa-service-${environment}`}>
-                <SelectValue placeholder="Not set" />
+                <SelectValue placeholder={tr("Not set")} />
               </SelectTrigger>
               <SelectContent>
-                <SelectItem value="none">Not set</SelectItem>
+                <SelectItem value="none">{tr("Not set")}</SelectItem>
                 {SHIPA_SERVICE_CODES.map((code) => (
                   <SelectItem key={code} value={code}>
                     {code}
@@ -365,17 +365,16 @@ export function ShipaEnvironmentFields({
                 ))}
               </SelectContent>
             </Select>
-            <Badge variant="outline">Merchant availability: UNCONFIRMED</Badge>
+            <Badge variant="outline">{tr("Merchant availability: UNCONFIRMED")}</Badge>
             <p className="text-xs text-muted-foreground">
-              The captured service vocabulary is not a merchant entitlement. The server still
-              decides which service an order may use.
+              {tr("The captured service vocabulary is not a merchant entitlement. The server still decides which service an order may use.")}
             </p>
           </div>
 
           <div className="rounded-lg border border-border p-3">
             <div className="flex items-center justify-between gap-4">
               <Label htmlFor={`shipa-auto-confirm-${environment}`}>
-                Skip receiver confirmation
+                {tr("Skip receiver confirmation")}
               </Label>
               <Switch
                 id={`shipa-auto-confirm-${environment}`}
@@ -384,15 +383,14 @@ export function ShipaEnvironmentFields({
               />
             </div>
             <p className="mt-2 text-xs text-muted-foreground">
-              On: Shipa skips the receiver-confirmation SMS. Off (the default): the documented
-              receiver-confirmation SMS is kept.
+              {tr("On: Shipa skips the receiver-confirmation SMS. Off (the default): the documented receiver-confirmation SMS is kept.")}
             </p>
           </div>
         </div>
 
         <Field
           id={`shipa-instructions-${environment}`}
-          label="Pickup instructions"
+          label={tr("Pickup instructions")}
           hint={`${value.pickupInstructions.length} of ${SHIPA_MAX_PICKUP_INSTRUCTIONS_LENGTH} characters.`}
         >
           <Textarea
@@ -407,20 +405,20 @@ export function ShipaEnvironmentFields({
 
       <fieldset className="space-y-4" disabled={disabled}>
         <legend className="flex items-center gap-2 text-sm font-semibold">
-          <Package className="h-4 w-4" /> Parcel defaults
+          <Package className="h-4 w-4" /> {tr("Parcel defaults")}
         </legend>
 
         <div className="grid gap-4 md:grid-cols-2">
           <Field
             id={`shipa-parcel-count-${environment}`}
-            label="Parcels per order"
+            label={tr("Parcels per order")}
             hint="One parcel per order is fixed for this release."
           >
             <Input id={`shipa-parcel-count-${environment}`} value="1" disabled readOnly />
           </Field>
           {renderTextField({
             id: `shipa-parcel-weight-${environment}`,
-            label: "Weight (kg)",
+            label: tr("Weight (kg)"),
             current: weightText,
             onChange: onWeightText,
             hint: "Explicit weight in kilograms. An empty field means no weight is configured.",
@@ -430,27 +428,26 @@ export function ShipaEnvironmentFields({
         <div className="grid gap-4 md:grid-cols-3">
           {renderTextField({
             id: `shipa-length-${environment}`,
-            label: "Length (cm)",
+            label: tr("Length (cm)"),
             current: dimensionsText.lengthCm,
             onChange: (next) => onDimensionsText({ ...dimensionsText, lengthCm: next }),
           })}
           {renderTextField({
             id: `shipa-width-${environment}`,
-            label: "Width (cm)",
+            label: tr("Width (cm)"),
             current: dimensionsText.widthCm,
             onChange: (next) => onDimensionsText({ ...dimensionsText, widthCm: next }),
           })}
           {renderTextField({
             id: `shipa-height-${environment}`,
-            label: "Height (cm)",
+            label: tr("Height (cm)"),
             current: dimensionsText.heightCm,
             onChange: (next) => onDimensionsText({ ...dimensionsText, heightCm: next }),
           })}
         </div>
 
         <p className="text-xs text-muted-foreground">
-          Dimensions are optional, but all three must be given together. A negative or a partial
-          number is kept as typed and blocks the save until it is corrected.
+          {tr("Dimensions are optional, but all three must be given together. A negative or a partial number is kept as typed and blocks the save until it is corrected.")}
         </p>
       </fieldset>
     </div>

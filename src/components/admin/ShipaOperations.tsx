@@ -1,3 +1,4 @@
+import { useAdminText } from "@/lib/adminText";
 import { useEffect, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import {
@@ -30,6 +31,7 @@ export function ShipaOperations({
   tab: ShipaOperationsTab;
   onTabChange: (tab: ShipaOperationsTab) => void;
 }) {
+  const tr = useAdminText();
   const summary = tab === "overview" || tab === "report";
   const exceptions = tab === "exceptions";
   const [input, setInput] = useState("");
@@ -79,45 +81,45 @@ export function ShipaOperations({
         <div>
           <h2 className="flex items-center gap-2 font-semibold">
             <span className="h-2 w-2 rounded-full bg-teal-500" aria-hidden />
-            Shipa Sandbox
+            {tr("Shipa Sandbox")}
           </h2>
           <p className="mt-1 text-xs text-muted-foreground">
             {data ? `Fetched ${formatShipaOperationsTime(dashboard.dataUpdatedAt)} · ` : ""}
-            Refreshes every 30 seconds while visible
+            {tr("Refreshes every 30 seconds while visible")}
           </p>
         </div>
         <Button type="button" variant="outline" size="sm" disabled={dashboard.isFetching}
           onClick={() => void dashboard.refetch()}>
           <RefreshCw className={cn("mr-2 h-4 w-4", dashboard.isFetching && "animate-spin")} aria-hidden />
-          Refresh dashboard
+          {tr("Refresh dashboard")}
         </Button>
       </header>
 
       {!summary && (
-        <form className="flex flex-wrap gap-2" role="search" aria-label="Shipa orders"
+        <form className="flex flex-wrap gap-2" role="search" aria-label={tr("Shipa orders")}
           onSubmit={(event) => {
             event.preventDefault();
             updateSearch(input.trim());
           }}>
-          <Input aria-label="Search orders or shipment references" placeholder="Order number or shipment reference"
+          <Input aria-label={tr("Search orders or shipment references")} placeholder={tr("Order number or shipment reference")}
             className="min-w-0 flex-1 basis-44 bg-background" type="search" value={input} maxLength={200}
             onChange={(event) => setInput(event.target.value)} />
-          <Button type="submit" variant="secondary"><Search className="mr-2 h-4 w-4" aria-hidden />Search</Button>
+          <Button type="submit" variant="secondary"><Search className="mr-2 h-4 w-4" aria-hidden />{tr("Search")}</Button>
           {search && (
             <Button type="button" variant="ghost" onClick={() => {
               setInput("");
               updateSearch("");
-            }}>Clear search</Button>
+            }}>{tr("Clear search")}</Button>
           )}
           {!exceptions && (
-            <select aria-label="Filter shipments" value={filter}
+            <select aria-label={tr("Filter shipments")} value={filter}
               className="h-10 w-full rounded-md border border-input bg-background px-3 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring sm:w-auto"
               onChange={(event) => {
                 const nextFilter = event.target.value as ShipaOperationsFilter;
                 setList((current) => ({ ...current, page: 1, filter: nextFilter }));
               }}>
               {Object.entries(SHIPA_OPERATIONS_FILTERS).map(([value, label]) => (
-                <option key={value} value={value}>{label}</option>
+                <option key={value} value={value}>{tr(label)}</option>
               ))}
             </select>
           )}
@@ -127,16 +129,16 @@ export function ShipaOperations({
       {dashboard.isError && (
         <Alert variant="destructive">
           <AlertTriangle className="h-4 w-4" aria-hidden />
-          <AlertTitle>Shipa Sandbox dashboard unavailable</AlertTitle>
+          <AlertTitle>{tr("Shipa Sandbox dashboard unavailable")}</AlertTitle>
           <AlertDescription>
-            {data ? "Showing the last successful fetch. Use Refresh dashboard to retry."
-              : "Use Refresh dashboard to retry."}
+            {data ? tr("Showing the last successful fetch. Use Refresh dashboard to retry.")
+              : tr("Use Refresh dashboard to retry.")}
           </AlertDescription>
         </Alert>
       )}
       {(dashboard.isPending || pagingCorrection) && (
         <p role="status" className="flex items-center gap-2 rounded-2xl border bg-card p-5 text-sm text-muted-foreground">
-          <Loader2 className="h-4 w-4 animate-spin" aria-hidden />Loading Shipa Sandbox data…
+          <Loader2 className="h-4 w-4 animate-spin" aria-hidden />{tr("Loading Shipa Sandbox data…")}
         </p>
       )}
 
@@ -147,25 +149,25 @@ export function ShipaOperations({
               <button type="button" key={key} onClick={() => selectMetric(nextFilter)}
                 className="rounded-2xl border bg-card p-4 text-start shadow-sm transition-colors hover:border-teal-500 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring sm:p-5">
                 <Icon className={cn("mb-3 h-5 w-5", color)} aria-hidden />
-                <span className="block text-sm text-muted-foreground">{label}</span>
+                <span className="block text-sm text-muted-foreground">{tr(label)}</span>
                 <span className="mt-1 block text-3xl font-semibold tabular-nums">{data.counts[key]}</span>
               </button>
             ))}
           </div>
         ) : (
           <section className="rounded-2xl border bg-card p-5 sm:p-6">
-            <h3 className="font-semibold">Daily Sandbox report</h3>
-            <p className="my-2 text-sm">Unshipped includes earlier paid orders without an accepted booking, excluding cancelled and delivered orders. Stale includes missed hourly updates and open shipments older than 48 hours.</p>
+            <h3 className="font-semibold">{tr("Daily Sandbox report")}</h3>
+            <p className="my-2 text-sm">{tr("Unshipped includes earlier paid orders without an accepted booking, excluding cancelled and delivered orders. Stale includes missed hourly updates and open shipments older than 48 hours.")}</p>
             <Button variant="outline" type="button" onClick={() => selectMetric("unshipped")}>
-              Review unshipped orders
+              {tr("Review unshipped orders")}
             </Button>
             <p className="mt-1 text-sm text-muted-foreground">
-              Snapshot of current totals · <time dateTime={data.day}>{data.day}</time> (Kuwait)
+              {tr("Snapshot of current totals ·")} <time dateTime={data.day}>{data.day}</time> {tr("(Kuwait)")}
             </p>
             <dl className="mt-4 divide-y border-y text-sm">
               {METRICS.map(({ key, label }) => (
                 <div key={key} className="flex items-center justify-between gap-4 py-3">
-                  <dt>{label}</dt>
+                  <dt>{tr(label)}</dt>
                   <dd className="font-semibold tabular-nums">{data.counts[key]}</dd>
                 </div>
               ))}
@@ -178,18 +180,18 @@ export function ShipaOperations({
         <>
           <ShipaOperationsRows key={tab} tab={tab} rows={data.rows} />
           {data.total > 0 && (
-            <nav aria-label="Shipment pages" className="flex flex-wrap items-center justify-between gap-3">
+            <nav aria-label={tr("Shipment pages")} className="flex flex-wrap items-center justify-between gap-3">
               <p className="text-sm text-muted-foreground">
-                Page {page} of {lastPage} · {data.total} {data.total === 1 ? "order" : "orders"}
+                {tr("Page")} {page} {tr("of")} {lastPage} · {data.total} {data.total === 1 ? tr("order") : tr("orders")}
               </p>
               <div className="flex gap-2">
                 <Button type="button" variant="outline" size="sm" disabled={page === 1}
                   onClick={() => updatePage(page - 1)}>
-                  <ChevronLeft className="mr-1 h-4 w-4" aria-hidden />Previous
+                  <ChevronLeft className="mr-1 h-4 w-4" aria-hidden />{tr("Previous")}
                 </Button>
                 <Button type="button" variant="outline" size="sm" disabled={page >= lastPage}
                   onClick={() => updatePage(page + 1)}>
-                  Next<ChevronRight className="ml-1 h-4 w-4" aria-hidden />
+                  {tr("Next")}<ChevronRight className="ml-1 h-4 w-4" aria-hidden />
                 </Button>
               </div>
             </nav>
@@ -199,8 +201,8 @@ export function ShipaOperations({
 
       {(tab === "overview" || tab === "tracking" || tab === "shipments") && (
         <ul className="flex flex-wrap gap-x-6 gap-y-2 rounded-xl border bg-muted/30 px-4 py-3 text-sm text-muted-foreground">
-          <li className="flex items-center gap-2"><MapPinOff className="h-4 w-4" aria-hidden />GPS unavailable</li>
-          <li className="flex items-center gap-2"><Ticket className="h-4 w-4" aria-hidden />Shipping label unavailable</li>
+          <li className="flex items-center gap-2"><MapPinOff className="h-4 w-4" aria-hidden />{tr("GPS unavailable")}</li>
+          <li className="flex items-center gap-2"><Ticket className="h-4 w-4" aria-hidden />{tr("Shipping label unavailable")}</li>
         </ul>
       )}
     </div>

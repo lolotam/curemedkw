@@ -1,3 +1,4 @@
+import { useAdminText } from "@/lib/adminText";
 import { useMemo, useState } from "react";
 import { Check, Loader2, Star, Trash2, X } from "lucide-react";
 import { AdminPageHeader } from "@/components/admin/AdminPageHeader";
@@ -15,6 +16,7 @@ import { cn } from "@/lib/utils";
 type Tab = "pending" | "approved" | "all";
 
 export default function AdminReviews() {
+  const tr = useAdminText();
   const { data: reviews = [], isLoading } = useAdminReviews();
   const { data: products = [] } = useProducts();
   const approve = useApproveReview();
@@ -42,8 +44,8 @@ export default function AdminReviews() {
       <AdminPageHeader
         eyebrow="Reviews"
         eyebrowIcon={Star}
-        title="Product reviews"
-        subtitle="Approve customer reviews to show them on the product page and the homepage testimonials."
+        title={tr("Product reviews")}
+        subtitle={tr("Approve customer reviews to show them on the product page and the homepage testimonials.")}
         gradient="amber-orange-rose"
       />
 
@@ -73,10 +75,10 @@ export default function AdminReviews() {
 
       {isLoading ? (
         <div className="flex items-center gap-2 text-muted-foreground p-6">
-          <Loader2 className="h-4 w-4 animate-spin" /> Loading reviews…
+          <Loader2 className="h-4 w-4 animate-spin" /> {tr("Loading reviews…")}
         </div>
       ) : filtered.length === 0 ? (
-        <Card className="p-12 text-center text-muted-foreground">No reviews in this view.</Card>
+        <Card className="p-12 text-center text-muted-foreground">{tr("No reviews in this view.")}</Card>
       ) : (
         <div className="space-y-3">
           {filtered.map((r) => (
@@ -96,7 +98,7 @@ export default function AdminReviews() {
                           : "bg-amber-500/15 text-amber-700 dark:text-amber-400",
                       )}
                     >
-                      {r.isApproved ? "Approved" : "Pending"}
+                      {r.isApproved ? tr("Approved") : tr("Pending")}
                     </span>
                   </div>
                   <p className="text-xs text-muted-foreground mt-0.5">
@@ -130,11 +132,11 @@ export default function AdminReviews() {
                       onClick={() =>
                         approve
                           .mutateAsync({ id: r.id, approve: false })
-                          .then(() => toast.success("Unapproved"))
+                          .then(() => toast.success(tr("Unapproved")))
                           .catch((e) => toast.error(e.message))
                       }
                     >
-                      <X className="h-4 w-4 mr-1" /> Unapprove
+                      <X className="h-4 w-4 mr-1" /> {tr("Unapprove")}
                     </Button>
                   ) : (
                     <Button
@@ -143,11 +145,11 @@ export default function AdminReviews() {
                       onClick={() =>
                         approve
                           .mutateAsync({ id: r.id, approve: true })
-                          .then(() => toast.success("Approved"))
+                          .then(() => toast.success(tr("Approved")))
                           .catch((e) => toast.error(e.message))
                       }
                     >
-                      <Check className="h-4 w-4 mr-1" /> Approve
+                      <Check className="h-4 w-4 mr-1" /> {tr("Approve")}
                     </Button>
                   )}
                   <Button
@@ -155,10 +157,10 @@ export default function AdminReviews() {
                     variant="ghost"
                     className="text-destructive hover:text-destructive"
                     onClick={() => {
-                      if (!confirm("Delete this review permanently?")) return;
+                      if (!confirm(tr("Delete this review permanently?"))) return;
                       remove
                         .mutateAsync(r.id)
-                        .then(() => toast.success("Deleted"))
+                        .then(() => toast.success(tr("Deleted")))
                         .catch((e) => toast.error(e.message));
                     }}
                   >

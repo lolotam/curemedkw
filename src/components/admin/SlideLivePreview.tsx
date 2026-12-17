@@ -1,3 +1,4 @@
+import { useAdminText } from "@/lib/adminText";
 import * as React from "react";
 import { Button } from "@/components/ui/button";
 import { RefreshCw, Languages } from "lucide-react";
@@ -14,6 +15,7 @@ interface Props {
  * 16:9 aspect, scales text down so the relative composition matches the live hero.
  */
 export function SlideLivePreview({ slide }: Props) {
+  const tr = useAdminText();
   const [lang, setLang] = React.useState<"en" | "ar">("en");
   const [playKey, setPlayKey] = React.useState(0);
   const wrapRef = React.useRef<HTMLDivElement>(null);
@@ -47,7 +49,7 @@ export function SlideLivePreview({ slide }: Props) {
   return (
     <div className="rounded-lg border border-border overflow-hidden bg-muted/30">
       <div className="flex items-center justify-between gap-2 px-3 py-2 border-b border-border bg-background/60">
-        <span className="text-xs font-semibold text-muted-foreground">Live preview</span>
+        <span className="text-xs font-semibold text-muted-foreground">{tr("Live preview")}</span>
         <div className="flex items-center gap-1">
           <div className="inline-flex rounded-md border border-border overflow-hidden text-[11px]">
             {(["en", "ar"] as const).map((l) => (
@@ -68,7 +70,7 @@ export function SlideLivePreview({ slide }: Props) {
             className="h-7 px-2 text-xs"
             onClick={() => setPlayKey((k) => k + 1)}
           >
-            <RefreshCw className="h-3 w-3 mr-1" /> Replay
+            <RefreshCw className="h-3 w-3 mr-1" /> {tr("Replay")}
           </Button>
         </div>
       </div>

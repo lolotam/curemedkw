@@ -1,3 +1,4 @@
+import { useAdminText } from "@/lib/adminText";
 import { useMemo, useState } from "react";
 import { Loader2, Package, Eye, Trash2, Search, MessageSquare, Send, Copy } from "lucide-react";
 import { supabase } from "@/integrations/supabase/clientRuntime";
@@ -54,6 +55,7 @@ const PAY_COLORS: Record<PaymentStatus, string> = {
 };
 
 export default function AdminOrders() {
+  const tr = useAdminText();
   const { data: orders = [], isLoading } = useOrders();
   const updateOrder = useUpdateOrder();
   const deleteOrder = useDeleteOrder();
@@ -84,15 +86,15 @@ export default function AdminOrders() {
       <AdminPageHeader
         eyebrow="Orders"
         eyebrowIcon={Package}
-        title="Orders"
-        subtitle={`${orders.length} orders total`}
+        title={tr("Orders")}
+        subtitle={`${orders.length} ${tr("orders total")}`}
         gradient="emerald-teal-cyan"
         actions={
           <>
             <div className="relative">
               <Search className="absolute left-2.5 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
               <Input
-                placeholder="Search…"
+                placeholder={tr("Search…")}
                 value={search}
                 onChange={(e) => setSearch(e.target.value)}
                 className="pl-8 w-56"
@@ -100,23 +102,23 @@ export default function AdminOrders() {
             </div>
             <Select value={statusFilter} onValueChange={(v) => setStatusFilter(v as OrderStatus | "all")}>
               <SelectTrigger className="w-44">
-                <SelectValue placeholder="Status" />
+                <SelectValue placeholder={tr("Status")} />
               </SelectTrigger>
               <SelectContent>
-                <SelectItem value="all">All statuses</SelectItem>
+                <SelectItem value="all">{tr("All statuses")}</SelectItem>
                 {(["new", "confirmed", "processing", "shipped", "delivered", "cancelled"] as OrderStatus[]).map((s) => (
-                  <SelectItem key={s} value={s}>{s}</SelectItem>
+                  <SelectItem key={s} value={s}>{tr(s)}</SelectItem>
                 ))}
               </SelectContent>
             </Select>
             <Select value={payFilter} onValueChange={(v) => setPayFilter(v as PaymentStatus | "all")}>
               <SelectTrigger className="w-44">
-                <SelectValue placeholder="Payment" />
+                <SelectValue placeholder={tr("Payment")} />
               </SelectTrigger>
               <SelectContent>
-                <SelectItem value="all">All payments</SelectItem>
+                <SelectItem value="all">{tr("All payments")}</SelectItem>
                 {(["pending", "pending_payment", "paid", "payment_failed", "pending_status_update", "refunded"] as PaymentStatus[]).map((s) => (
-                  <SelectItem key={s} value={s}>{s}</SelectItem>
+                  <SelectItem key={s} value={s}>{tr(s)}</SelectItem>
                 ))}
               </SelectContent>
             </Select>
@@ -128,21 +130,21 @@ export default function AdminOrders() {
       <div className="rounded-xl border border-border bg-card overflow-hidden">
         {isLoading ? (
           <div className="p-12 text-center text-muted-foreground">
-            <Loader2 className="h-5 w-5 animate-spin inline mr-2" /> Loading…
+            <Loader2 className="h-5 w-5 animate-spin inline mr-2" /> {tr("Loading…")}
           </div>
         ) : filtered.length === 0 ? (
-          <div className="p-12 text-center text-muted-foreground">No orders found.</div>
+          <div className="p-12 text-center text-muted-foreground">{tr("No orders found.")}</div>
         ) : (
           <Table>
             <TableHeader>
               <TableRow>
-                <TableHead>Order #</TableHead>
-                <TableHead>Customer</TableHead>
-                <TableHead>Total</TableHead>
-                <TableHead>Payment</TableHead>
-                <TableHead>Status</TableHead>
-                <TableHead>Date</TableHead>
-                <TableHead className="text-right">Actions</TableHead>
+                <TableHead>{tr("Order #")}</TableHead>
+                <TableHead>{tr("Customer")}</TableHead>
+                <TableHead>{tr("Total")}</TableHead>
+                <TableHead>{tr("Payment")}</TableHead>
+                <TableHead>{tr("Status")}</TableHead>
+                <TableHead>{tr("Date")}</TableHead>
+                <TableHead className="text-end">{tr("Actions")}</TableHead>
               </TableRow>
             </TableHeader>
             <TableBody>
@@ -151,9 +153,9 @@ export default function AdminOrders() {
                   <TableCell>
                     <div className="font-mono font-semibold">{o.orderNumber}</div>
                     {canReviewPacking(o) && (
-                      <Button type="button" variant="outline" size="sm" className="mt-2 min-h-10 whitespace-normal text-left md:hidden"
+                      <Button type="button" variant="outline" size="sm" className="mt-2 min-h-10 whitespace-normal text-start md:hidden"
                         onClick={(event) => { event.stopPropagation(); openOrder(o.id, true); }}>
-                        Ready for Pickup
+                        {tr("Ready for Pickup")}
                       </Button>
                     )}
                   </TableCell>
@@ -161,57 +163,57 @@ export default function AdminOrders() {
                     <div className="font-medium">{o.customerName}</div>
                     <div className="text-xs text-muted-foreground">{o.customerPhone}</div>
                   </TableCell>
-                  <TableCell className="font-semibold">KD {o.total.toFixed(2)}</TableCell>
+                  <TableCell className="font-semibold">{tr("KD")} {o.total.toFixed(2)}</TableCell>
                   <TableCell>
                     <span className={cn("text-[10px] uppercase font-semibold rounded-full px-2 py-1", PAY_COLORS[o.paymentStatus])}>
-                      {o.paymentStatus}
+                      {tr(o.paymentStatus)}
                     </span>
                     <div className="text-[10px] text-muted-foreground mt-0.5">
-                      {o.paymentMethod === "cod" ? "COD" : "Online"}
+                      {o.paymentMethod === "cod" ? tr("COD") : tr("Online")}
                     </div>
                   </TableCell>
                   <TableCell>
                     <span className={cn("text-[10px] uppercase font-semibold rounded-full px-2 py-1", STATUS_COLORS[o.orderStatus])}>
-                      {o.orderStatus}
+                      {tr(o.orderStatus)}
                     </span>
                   </TableCell>
                   <TableCell className="text-xs text-muted-foreground">
                     {new Date(o.createdAt).toLocaleString()}
                   </TableCell>
-                  <TableCell className="text-right" onClick={(e) => e.stopPropagation()}>
+                  <TableCell className="text-end" onClick={(e) => e.stopPropagation()}>
                     <div className="inline-flex flex-wrap items-center justify-end gap-1">
                       {canReviewPacking(o) && (
                         <Button type="button" variant="outline" size="sm" className="hidden md:inline-flex" onClick={() => openOrder(o.id, true)}>
-                          Ready for Pickup
+                          {tr("Ready for Pickup")}
                         </Button>
                       )}
-                      <Button variant="ghost" size="icon" aria-label={`View order ${o.orderNumber}`} onClick={() => openOrder(o.id)}>
+                      <Button variant="ghost" size="icon" aria-label={`${tr("View order")} ${o.orderNumber}`} onClick={() => openOrder(o.id)}>
                         <Eye className="h-4 w-4" />
                       </Button>
                       <AlertDialog>
                         <AlertDialogTrigger asChild>
-                          <Button variant="ghost" size="icon" className="text-destructive" aria-label={`Delete order ${o.orderNumber}`}>
+                          <Button variant="ghost" size="icon" className="text-destructive" aria-label={`${tr("Delete order")} ${o.orderNumber}`}>
                             <Trash2 className="h-4 w-4" />
                           </Button>
                         </AlertDialogTrigger>
                         <AlertDialogContent>
                           <AlertDialogHeader>
-                            <AlertDialogTitle>Delete order {o.orderNumber}?</AlertDialogTitle>
-                            <AlertDialogDescription>This cannot be undone.</AlertDialogDescription>
+                            <AlertDialogTitle>{tr("Delete order")} {o.orderNumber}?</AlertDialogTitle>
+                            <AlertDialogDescription>{tr("This cannot be undone.")}</AlertDialogDescription>
                           </AlertDialogHeader>
                           <AlertDialogFooter>
-                            <AlertDialogCancel>Cancel</AlertDialogCancel>
+                            <AlertDialogCancel>{tr("Cancel")}</AlertDialogCancel>
                             <AlertDialogAction
                               onClick={async () => {
                                 try {
                                   await deleteOrder.mutateAsync(o.id);
-                                  toast.success("Order deleted");
+                                  toast.success(tr("Order deleted"));
                                 } catch (error) {
                                   toast.error(orderDeletionErrorMessage(error));
                                 }
                               }}
                             >
-                              Delete
+                              {tr("Delete")}
                             </AlertDialogAction>
                           </AlertDialogFooter>
                         </AlertDialogContent>
@@ -239,6 +241,7 @@ function OrderDetailDialog({ orderId, openPacking, onClose }: {
   openPacking: boolean;
   onClose: () => void;
 }) {
+  const tr = useAdminText();
   const { data: order, isLoading } = useOrder(orderId ?? undefined);
   const updateOrder = useUpdateOrder();
   const notify = useCreateNotification();
@@ -255,17 +258,17 @@ function OrderDetailDialog({ orderId, openPacking, onClose }: {
     <Dialog open={!!orderId} onOpenChange={(o) => { if (!o) { onClose(); setAdminNotes(""); } }}>
       <DialogContent aria-describedby={undefined} className="w-[calc(100%_-_1rem)] max-w-3xl max-h-[90dvh] overflow-y-auto p-4 sm:p-6">
         <DialogHeader>
-          <DialogTitle>Order {order?.orderNumber}</DialogTitle>
+          <DialogTitle>{tr("Order")} {order?.orderNumber}</DialogTitle>
         </DialogHeader>
         {isLoading || !order ? (
           <div className="p-8 text-center text-muted-foreground">
-            <Loader2 className="h-5 w-5 animate-spin inline mr-2" /> Loading…
+            <Loader2 className="h-5 w-5 animate-spin inline mr-2" /> {tr("Loading…")}
           </div>
         ) : (
           <div className="min-w-0 space-y-6">
             <ShipaPackingPanel key={order.id} order={order} initiallyOpen={openPacking} />
             <div className="grid sm:grid-cols-2 gap-4 text-sm">
-              <Section title="Customer">
+              <Section title={tr("Customer")}>
                 <p className="font-semibold">{order.customerName}</p>
                 <p className="text-muted-foreground">{order.customerEmail}</p>
                 <p className="text-muted-foreground">{order.customerPhone}</p>
@@ -274,7 +277,7 @@ function OrderDetailDialog({ orderId, openPacking, onClose }: {
                   target="_blank" rel="noreferrer"
                   className="text-xs text-brand hover:underline mt-1 inline-block"
                 >
-                  Open WhatsApp →
+                  {tr("Open WhatsApp →")}
                 </a>
                 <div className="mt-3 flex flex-wrap gap-2">
                   <Button asChild size="sm" variant="outline" className="gap-1.5">
@@ -284,31 +287,31 @@ function OrderDetailDialog({ orderId, openPacking, onClose }: {
                       )}`}
                       target="_blank" rel="noreferrer"
                     >
-                      <MessageSquare className="h-3.5 w-3.5" /> WhatsApp
+                      <MessageSquare className="h-3.5 w-3.5" /> {tr("WhatsApp")}
                     </a>
                   </Button>
                   {order.userId && (
                     <Button size="sm" variant="outline" className="gap-1.5" onClick={() => setMsgOpen(true)}>
-                      <Send className="h-3.5 w-3.5" /> Send notification
+                      <Send className="h-3.5 w-3.5" /> {tr("Send notification")}
                     </Button>
                   )}
                 </div>
               </Section>
-              <Section title="Address">
+              <Section title={tr("Address")}>
                 <p>{order.city}, {order.area}</p>
-                <p>Block {order.block}, Street {order.street}</p>
-                {order.building && <p>Building {order.building}</p>}
+                <p>{tr("Address block")} {order.block}{tr(", Street")} {order.street}</p>
+                {order.building && <p>{tr("Building")} {order.building}</p>}
                 {order.addressLine && <p className="text-muted-foreground">{order.addressLine}</p>}
               </Section>
             </div>
 
             {order.notes && (
-              <Section title="Customer notes">
+              <Section title={tr("Customer notes")}>
                 <p className="text-sm">{order.notes}</p>
               </Section>
             )}
 
-            <Section title="Items">
+            <Section title={tr("Items")}>
               <ul className="divide-y divide-border">
                 {order.items?.map((i) => (
                   <li key={i.id} className="flex gap-3 py-3">
@@ -319,43 +322,43 @@ function OrderDetailDialog({ orderId, openPacking, onClose }: {
                       <p className="font-medium text-sm">{i.productNameSnapshot}</p>
                       <p className="text-xs text-muted-foreground">{i.brandSnapshot} · ×{i.quantity}</p>
                     </div>
-                    <p className="text-sm font-semibold">KD {Number(i.lineTotal).toFixed(2)}</p>
+                    <p className="text-sm font-semibold">{tr("KD")} {Number(i.lineTotal).toFixed(2)}</p>
                   </li>
                 ))}
               </ul>
               <div className="border-t border-border pt-3 mt-1 space-y-1 text-sm">
-                <Row label="Subtotal" value={`KD ${order.subtotal.toFixed(2)}`} />
+                <Row label={tr("Subtotal")} value={`KD ${order.subtotal.toFixed(2)}`} />
                 {order.discountAmount > 0 && (
                   <Row label={`Discount${order.couponCode ? ` (${order.couponCode})` : ""}`} value={`- KD ${order.discountAmount.toFixed(2)}`} />
                 )}
-                <Row label="Total" value={`KD ${order.total.toFixed(2)}`} bold />
+                <Row label={tr("Total")} value={`KD ${order.total.toFixed(2)}`} bold />
               </div>
             </Section>
 
             {(order.paymentProvider && order.paymentProvider !== "none") && (
-              <Section title="Payment details">
+              <Section title={tr("Payment details")}>
                 <div className="grid sm:grid-cols-2 gap-x-6 gap-y-1 text-sm">
-                  <PayRow label="Provider" value={order.paymentProvider} />
-                  <PayRow label="Method" value={order.paymentOnlineMethod || order.paymentMethod} />
+                  <PayRow label={tr("Provider")} value={order.paymentProvider} />
+                  <PayRow label={tr("Method")} value={order.paymentOnlineMethod || order.paymentMethod} />
                   <PayRow
-                    label="Amount"
+                    label={tr("Amount")}
                     value={order.paymentAmount != null ? `${order.paymentCurrency || "KWD"} ${order.paymentAmount.toFixed(3)}` : null}
                   />
-                  <PayRow label="Status" value={order.paymentStatus} />
-                  <PayRow label="Invoice ID" value={order.myfatoorahInvoiceId} copyable />
-                  <PayRow label="Payment ID" value={order.myfatoorahPaymentId} copyable />
-                  <PayRow label="Transaction ID" value={order.myfatoorahTransactionId} copyable />
-                  <PayRow label="Reference ID" value={order.myfatoorahReferenceId} copyable />
-                  <PayRow label="Track ID" value={order.myfatoorahTrackId} copyable />
+                  <PayRow label={tr("Status")} value={order.paymentStatus} />
+                  <PayRow label={tr("Invoice ID")} value={order.myfatoorahInvoiceId} copyable />
+                  <PayRow label={tr("Payment ID")} value={order.myfatoorahPaymentId} copyable />
+                  <PayRow label={tr("Transaction ID")} value={order.myfatoorahTransactionId} copyable />
+                  <PayRow label={tr("Reference ID")} value={order.myfatoorahReferenceId} copyable />
+                  <PayRow label={tr("Track ID")} value={order.myfatoorahTrackId} copyable />
                   <PayRow
-                    label="Card"
+                    label={tr("Card")}
                     value={order.myfatoorahCardBrand || order.myfatoorahCardLast4
                       ? `${order.myfatoorahCardBrand || ""} ${order.myfatoorahCardLast4 ? `•••• ${order.myfatoorahCardLast4}` : ""}`.trim()
                       : null}
                   />
-                  <PayRow label="Paid at" value={order.paidAt ? new Date(order.paidAt).toLocaleString() : null} />
-                  <PayRow label="Failed at" value={order.failedAt ? new Date(order.failedAt).toLocaleString() : null} />
-                  <PayRow label="Last verified" value={order.paymentVerifiedAt ? new Date(order.paymentVerifiedAt).toLocaleString() : null} />
+                  <PayRow label={tr("Paid at")} value={order.paidAt ? new Date(order.paidAt).toLocaleString() : null} />
+                  <PayRow label={tr("Failed at")} value={order.failedAt ? new Date(order.failedAt).toLocaleString() : null} />
+                  <PayRow label={tr("Last verified")} value={order.paymentVerifiedAt ? new Date(order.paymentVerifiedAt).toLocaleString() : null} />
                 </div>
                 <div className="mt-3 flex flex-wrap gap-2">
                   {order.myfatoorahPaymentId && (
@@ -380,13 +383,13 @@ function OrderDetailDialog({ orderId, openPacking, onClose }: {
                       }}
                     >
                       {verifying ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Search className="h-3.5 w-3.5" />}
-                      Verify payment now
+                      {tr("Verify payment now")}
                     </Button>
                   )}
                   {order.myfatoorahPaymentUrl && order.paymentStatus !== "paid" && (
                     <Button asChild size="sm" variant="outline" className="gap-1.5">
                       <a href={order.myfatoorahPaymentUrl} target="_blank" rel="noreferrer">
-                        Open payment URL →
+                        {tr("Open payment URL →")}
                       </a>
                     </Button>
                   )}
@@ -396,7 +399,7 @@ function OrderDetailDialog({ orderId, openPacking, onClose }: {
 
             <div className="grid sm:grid-cols-2 gap-4">
               <div>
-                <label className="text-xs uppercase font-semibold text-muted-foreground">Order status</label>
+                <label className="text-xs uppercase font-semibold text-muted-foreground">{tr("Order status")}</label>
                 <Select
                   value={order.orderStatus}
                   onValueChange={async (v) => {
@@ -420,30 +423,30 @@ function OrderDetailDialog({ orderId, openPacking, onClose }: {
                         },
                       });
                     }
-                    toast.success("Status updated");
+                    toast.success(tr("Status updated"));
                   }}
                 >
                   <SelectTrigger className="mt-1.5"><SelectValue /></SelectTrigger>
                   <SelectContent>
                     {(["new", "confirmed", "processing", "shipped", "delivered", "cancelled"] as OrderStatus[]).map((s) => (
-                      <SelectItem key={s} value={s}>{s}</SelectItem>
+                      <SelectItem key={s} value={s}>{tr(s)}</SelectItem>
                     ))}
                   </SelectContent>
                 </Select>
               </div>
               <div>
-                <label className="text-xs uppercase font-semibold text-muted-foreground">Payment status</label>
+                <label className="text-xs uppercase font-semibold text-muted-foreground">{tr("Payment status")}</label>
                 <Select
                   value={order.paymentStatus}
                   onValueChange={async (v) => {
                     await updateOrder.mutateAsync({ id: order.id, patch: { paymentStatus: v as PaymentStatus } });
-                    toast.success("Payment updated");
+                    toast.success(tr("Payment updated"));
                   }}
                 >
                   <SelectTrigger className="mt-1.5"><SelectValue /></SelectTrigger>
                   <SelectContent>
                     {(["pending", "pending_payment", "paid", "failed", "payment_failed", "payment_cancelled", "payment_expired", "pending_status_update", "refunded", "partially_refunded"] as PaymentStatus[]).map((s) => (
-                      <SelectItem key={s} value={s}>{s}</SelectItem>
+                      <SelectItem key={s} value={s}>{tr(s)}</SelectItem>
                     ))}
                   </SelectContent>
                 </Select>
@@ -451,23 +454,23 @@ function OrderDetailDialog({ orderId, openPacking, onClose }: {
             </div>
 
             <div>
-              <label className="text-xs uppercase font-semibold text-muted-foreground">Admin notes</label>
+              <label className="text-xs uppercase font-semibold text-muted-foreground">{tr("Admin notes")}</label>
               <Textarea
                 rows={3}
                 value={noteValue}
                 onChange={(e) => setAdminNotes(e.target.value)}
                 className="mt-1.5"
-                placeholder="Internal notes…"
+                placeholder={tr("Internal notes…")}
               />
               <Button
                 size="sm"
                 className="mt-2 bg-brand hover:bg-brand/90 text-white"
                 onClick={async () => {
                   await updateOrder.mutateAsync({ id: order.id, patch: { adminNotes: noteValue } });
-                  toast.success("Notes saved");
+                  toast.success(tr("Notes saved"));
                 }}
               >
-                Save notes
+                {tr("Save notes")}
               </Button>
             </div>
           </div>
@@ -476,20 +479,20 @@ function OrderDetailDialog({ orderId, openPacking, onClose }: {
           <Dialog open={msgOpen} onOpenChange={setMsgOpen}>
             <DialogContent>
               <DialogHeader>
-                <DialogTitle>Message {order.customerName}</DialogTitle>
+                <DialogTitle>{tr("Message")} {order.customerName}</DialogTitle>
               </DialogHeader>
               <div className="space-y-3">
                 <div>
-                  <Label>Title</Label>
-                  <Input value={msgTitle} onChange={(e) => setMsgTitle(e.target.value)} placeholder="e.g. Update on your order" />
+                  <Label>{tr("Title")}</Label>
+                  <Input value={msgTitle} onChange={(e) => setMsgTitle(e.target.value)} placeholder={tr("e.g. Update on your order")} />
                 </div>
                 <div>
-                  <Label>Message</Label>
+                  <Label>{tr("Message")}</Label>
                   <Textarea rows={4} value={msgBody} onChange={(e) => setMsgBody(e.target.value)} />
                 </div>
               </div>
               <DialogFooter>
-                <Button variant="outline" onClick={() => setMsgOpen(false)}>Cancel</Button>
+                <Button variant="outline" onClick={() => setMsgOpen(false)}>{tr("Cancel")}</Button>
                 <Button
                   className="bg-brand hover:bg-brand/90 text-white"
                   disabled={!msgTitle.trim() || !order.userId || notify.isPending}
@@ -502,11 +505,11 @@ function OrderDetailDialog({ orderId, openPacking, onClose }: {
                       type: "message",
                       link: `/order-confirmation/${order.id}`,
                     });
-                    toast.success("Message sent");
+                    toast.success(tr("Message sent"));
                     setMsgTitle(""); setMsgBody(""); setMsgOpen(false);
                   }}
                 >
-                  {notify.isPending && <Loader2 className="h-4 w-4 animate-spin mr-2" />}Send
+                  {notify.isPending && <Loader2 className="h-4 w-4 animate-spin mr-2" />}{tr("Send")}
                 </Button>
               </DialogFooter>
             </DialogContent>
@@ -536,17 +539,18 @@ function Row({ label, value, bold }: { label: string; value: string; bold?: bool
 }
 
 function PayRow({ label, value, copyable }: { label: string; value?: string | null; copyable?: boolean }) {
+  const tr = useAdminText();
   if (!value) return null;
   return (
     <div className="flex items-center justify-between gap-2 py-0.5">
       <span className="text-muted-foreground">{label}</span>
-      <span className="flex items-center gap-1.5 font-medium truncate max-w-[60%] text-right">
+      <span className="flex items-center gap-1.5 font-medium truncate max-w-[60%] text-end">
         <span className="truncate">{value}</span>
         {copyable && (
           <button
             type="button"
             className="text-muted-foreground hover:text-foreground shrink-0"
-            onClick={() => { navigator.clipboard.writeText(value); toast.success("Copied"); }}
+            onClick={() => { navigator.clipboard.writeText(value); toast.success(tr("Copied")); }}
           >
             <Copy className="h-3 w-3" />
           </button>

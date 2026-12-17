@@ -1,3 +1,4 @@
+import { useAdminText } from "@/lib/adminText";
 import * as React from "react";
 import { Label } from "@/components/ui/label";
 import { Slider } from "@/components/ui/slider";
@@ -16,14 +17,15 @@ interface Props {
 }
 
 export function SlideStylePanel({ slide: s, onPatch }: Props) {
+  const tr = useAdminText();
   return (
     <div className="space-y-5 rounded-lg border border-border bg-muted/20 p-4">
-      <h4 className="text-sm font-semibold">Style & motion</h4>
+      <h4 className="text-sm font-semibold">{tr("Style & motion")}</h4>
 
       {/* Fonts */}
       <div className="grid sm:grid-cols-2 gap-3">
         <div>
-          <Label className="text-xs">Font · English</Label>
+          <Label className="text-xs">{tr("Font · English")}</Label>
           <Select value={s.font_family_en} onValueChange={(v) => onPatch({ font_family_en: v })}>
             <SelectTrigger><SelectValue /></SelectTrigger>
             <SelectContent>
@@ -36,7 +38,7 @@ export function SlideStylePanel({ slide: s, onPatch }: Props) {
           </Select>
         </div>
         <div>
-          <Label className="text-xs">Font · Arabic</Label>
+          <Label className="text-xs">{tr("Font · Arabic")}</Label>
           <Select value={s.font_family_ar} onValueChange={(v) => onPatch({ font_family_ar: v })}>
             <SelectTrigger><SelectValue /></SelectTrigger>
             <SelectContent>
@@ -53,7 +55,7 @@ export function SlideStylePanel({ slide: s, onPatch }: Props) {
       {/* Sizes + Animations grid: H1 / H2 / CTA */}
       <div className="space-y-3">
         <SizeAnimRow
-          label="Title (H1)"
+          label={tr("Title (H1)")}
           size={s.h1_font_size}
           minSize={20} maxSize={120}
           onSize={(v) => onPatch({ h1_font_size: v })}
@@ -61,7 +63,7 @@ export function SlideStylePanel({ slide: s, onPatch }: Props) {
           onAnimation={(v) => onPatch({ h1_animation: v })}
         />
         <SizeAnimRow
-          label="Subtitle (H2)"
+          label={tr("Subtitle (H2)")}
           size={s.h2_font_size}
           minSize={12} maxSize={48}
           onSize={(v) => onPatch({ h2_font_size: v })}
@@ -69,7 +71,7 @@ export function SlideStylePanel({ slide: s, onPatch }: Props) {
           onAnimation={(v) => onPatch({ h2_animation: v })}
         />
         <SizeAnimRow
-          label="CTA button"
+          label={tr("CTA button")}
           size={s.cta_font_size}
           minSize={10} maxSize={32}
           onSize={(v) => onPatch({ cta_font_size: v })}
@@ -81,7 +83,7 @@ export function SlideStylePanel({ slide: s, onPatch }: Props) {
       {/* Position */}
       <div className="space-y-3">
         <div className="flex items-center justify-between">
-          <Label className="text-xs font-semibold">Text position</Label>
+          <Label className="text-xs font-semibold">{tr("Text position")}</Label>
           <div className="inline-flex rounded-md border border-border overflow-hidden">
             {(["left", "center", "right"] as const).map((a) => {
               const Icon = a === "left" ? AlignLeft : a === "center" ? AlignCenter : AlignRight;
@@ -102,8 +104,8 @@ export function SlideStylePanel({ slide: s, onPatch }: Props) {
         </div>
         <div className="space-y-1">
           <div className="flex items-center justify-between text-[11px] text-muted-foreground">
-            <span>Horizontal · {s.text_position_x}%</span>
-            <span className="text-[10px]">Move text left ↔ right</span>
+            <span>{tr("Horizontal ·")} {s.text_position_x}%</span>
+            <span className="text-[10px]">{tr("Move text left ↔ right")}</span>
           </div>
           <Slider
             value={[s.text_position_x]}
@@ -113,8 +115,8 @@ export function SlideStylePanel({ slide: s, onPatch }: Props) {
         </div>
         <div className="space-y-1">
           <div className="flex items-center justify-between text-[11px] text-muted-foreground">
-            <span>Vertical · {s.text_position_y}%</span>
-            <span className="text-[10px]">Move text up ↕ down</span>
+            <span>{tr("Vertical ·")} {s.text_position_y}%</span>
+            <span className="text-[10px]">{tr("Move text up ↕ down")}</span>
           </div>
           <Slider
             value={[s.text_position_y]}

@@ -1,3 +1,4 @@
+import { useAdminText } from "@/lib/adminText";
 // Shipa — the status, readiness and activation panel.
 //
 // What this module owns
@@ -34,19 +35,20 @@ export interface ShipaStatusBadgesProps {
 
 /** The saved enabled state, active environment, mode and revision. */
 export function ShipaStatusBadges({ settings }: ShipaStatusBadgesProps) {
-  if (settings === null) return <Badge variant="outline">Configuration not loaded</Badge>;
+  const tr = useAdminText();
+  if (settings === null) return <Badge variant="outline">{tr("Configuration not loaded")}</Badge>;
   return (
     <div className="flex flex-wrap items-center gap-2">
       <Badge variant={settings?.enabled ? "default" : "outline"}>
-        {settings?.enabled ? "Enabled" : "Disabled"}
+        {settings?.enabled ? tr("Enabled") : tr("Disabled")}
       </Badge>
       <Badge variant="secondary">
-        Active: {settings?.environment === "live" ? "Live" : "Sandbox"}
+        {tr("Active:")} {settings?.environment === "live" ? tr("Live") : tr("Sandbox")}
       </Badge>
       <Badge variant="outline">
-        {settings?.dispatchMode === "automatic_after_payment" ? "Automatic" : "Manual"}
+        {settings?.dispatchMode === "automatic_after_payment" ? tr("Automatic") : tr("Manual")}
       </Badge>
-      <Badge variant="outline">Revision {settings?.revision ?? "—"}</Badge>
+      <Badge variant="outline">{tr("Revision")} {settings?.revision ?? "—"}</Badge>
     </div>
   );
 }
@@ -97,14 +99,14 @@ export function ShipaIntegrationControls({
   onEnvironmentChange,
   onSave,
 }: ShipaIntegrationControlsProps) {
+  const tr = useAdminText();
   return (
     <div className="space-y-6">
       <div className="flex items-center justify-between gap-4 rounded-lg border border-border p-4">
         <div>
-          <Label htmlFor="shipa-enabled">Enable Shipa delivery</Label>
+          <Label htmlFor="shipa-enabled">{tr("Enable Shipa delivery")}</Label>
           <p className="mt-1 text-xs text-muted-foreground">
-            The switch starts from the saved server state. Turning it off is always available, even
-            when the scheduler, the key or the runtime is missing.
+            {tr("The switch starts from the saved server state. Turning it off is always available, even when the scheduler, the key or the runtime is missing.")}
           </p>
         </div>
         <Switch
@@ -116,25 +118,24 @@ export function ShipaIntegrationControls({
       </div>
 
       <fieldset className="space-y-3" disabled={busy}>
-        <legend className="text-sm font-semibold">Dispatch mode</legend>
+        <legend className="text-sm font-semibold">{tr("Dispatch mode")}</legend>
         <RadioGroup
           value={dispatchMode}
           onValueChange={(value) => onDispatchModeChange(value as DispatchMode)}
         >
           <RadioChoice
             value="manual_after_packing"
-            title="Manual after packing"
-            description="Staff pack, review and book each shipment. Nothing is booked automatically."
+            title={tr("Manual after packing")}
+            description={tr("Staff pack, review and book each shipment. Nothing is booked automatically.")}
           />
           <RadioChoice
             value="automatic_after_payment"
-            title="Automatic after verified payment"
-            description="Verified successful future payments queue a shipment automatically."
+            title={tr("Automatic after verified payment")}
+            description={tr("Verified successful future payments queue a shipment automatically.")}
           />
         </RadioGroup>
         <p className="rounded-lg bg-muted/50 p-3 text-xs text-muted-foreground">
-          Queued work keeps the environment it was queued for. Shipments that already started are
-          not cancelled. Switching to automatic does not book orders that were already paid.
+          {tr("Queued work keeps the environment it was queued for. Shipments that already started are not cancelled. Switching to automatic does not book orders that were already paid.")}
         </p>
         {activationIssues.length > 0 && (
           <div
@@ -142,7 +143,7 @@ export function ShipaIntegrationControls({
             aria-live="assertive"
             className="rounded-lg border border-destructive/50 bg-destructive/10 p-3 text-sm text-destructive"
           >
-            <p className="font-medium">Automatic dispatch cannot be enabled yet:</p>
+            <p className="font-medium">{tr("Automatic dispatch cannot be enabled yet:")}</p>
             <ul className="mt-1 list-disc space-y-1 pl-4">
               {activationIssues.map((issue) => <li key={issue}>{issue}</li>)}
             </ul>
@@ -151,20 +152,19 @@ export function ShipaIntegrationControls({
       </fieldset>
 
       <fieldset className="space-y-3" disabled={busy}>
-        <legend className="text-sm font-semibold">Active environment</legend>
+        <legend className="text-sm font-semibold">{tr("Active environment")}</legend>
         <p className="text-xs text-muted-foreground">
-          The environment new shipments are dispatched in. This is separate from the environment you
-          are editing below.
+          {tr("The environment new shipments are dispatched in. This is separate from the environment you are editing below.")}
         </p>
         <RadioGroup
           value={environment}
           onValueChange={(value) => onEnvironmentChange(value as ShipaEnvironment)}
         >
-          <RadioChoice value="sandbox" title="Sandbox" description="Test shipments only." />
+          <RadioChoice value="sandbox" title={tr("Sandbox")} description={tr("Test shipments only.")} />
           <RadioChoice
             value="live"
-            title="Live"
-            description="Real customer shipments. Enabling it asks for a confirmation."
+            title={tr("Live")}
+            description={tr("Real customer shipments. Enabling it asks for a confirmation.")}
           />
         </RadioGroup>
       </fieldset>
@@ -179,10 +179,10 @@ export function ShipaIntegrationControls({
           {savePending
             ? <Loader2 className="mr-2 h-4 w-4 animate-spin" />
             : <Save className="mr-2 h-4 w-4" />}
-          Save changes
+          {tr("Save changes")}
         </Button>
         <span className="text-xs text-muted-foreground">
-          {dirty ? "Unsaved changes" : "Everything is saved"}
+          {dirty ? tr("Unsaved changes") : tr("Everything is saved")}
         </span>
       </div>
     </div>
@@ -253,24 +253,25 @@ export function ShipaReadinessPanel({
   onRetry,
   refreshPending = false,
 }: ShipaReadinessPanelProps) {
+  const tr = useAdminText();
   const environmentLabel = environment === "live" ? "Live" : "Sandbox";
 
   return (
     <div className="space-y-4">
       {state === "loading" && (
         <div className="flex items-center gap-2 text-sm text-muted-foreground">
-          <Loader2 className="h-4 w-4 animate-spin" /> Loading readiness…
+          <Loader2 className="h-4 w-4 animate-spin" /> {tr("Loading readiness…")}
         </div>
       )}
 
       {state === "error" && (
         <Alert variant="destructive">
           <AlertTriangle className="h-4 w-4" />
-          <AlertTitle>Readiness is unavailable</AlertTitle>
+          <AlertTitle>{tr("Readiness is unavailable")}</AlertTitle>
           <AlertDescription>
             <p>{errorMessage ?? "The Shipa readiness service is not available right now."}</p>
             <p className="mt-2">
-              The saved configuration above is unchanged; only the readiness facts are missing.
+              {tr("The saved configuration above is unchanged; only the readiness facts are missing.")}
             </p>
             <Button
               type="button"
@@ -280,7 +281,7 @@ export function ShipaReadinessPanel({
               onClick={onRetry}
               disabled={refreshPending}
             >
-              <RefreshCw className="mr-2 h-4 w-4" /> Retry readiness
+              <RefreshCw className="mr-2 h-4 w-4" /> {tr("Retry readiness")}
             </Button>
           </AlertDescription>
         </Alert>
@@ -290,25 +291,25 @@ export function ShipaReadinessPanel({
         <>
           <div className="grid gap-4 md:grid-cols-2">
             <EnvironmentFacts
-              title="Sandbox"
+              title={tr("Sandbox")}
               facts={readiness.environments.sandbox}
               active={readiness.activeEnvironment === "sandbox"}
             />
             <EnvironmentFacts
-              title="Live"
+              title={tr("Live")}
               facts={readiness.environments.live}
               active={readiness.activeEnvironment === "live"}
             />
           </div>
           <dl className="grid gap-2 text-xs text-muted-foreground sm:grid-cols-2">
             <div>
-              <dt className="inline font-medium text-foreground">Settings revision:</dt>
+              <dt className="inline font-medium text-foreground">{tr("Settings revision:")}</dt>
               <dd className="inline">{readiness.settingsRevision}</dd>
             </div>
             <div>
-              <dt className="inline font-medium text-foreground">Scheduler receipt:</dt>
+              <dt className="inline font-medium text-foreground">{tr("Scheduler receipt:")}</dt>
               <dd className="inline">
-                {readiness.scheduler.current ? "current" : "not current"} — last run{" "}
+                {readiness.scheduler.current ? tr("current") : tr("not current")} {tr("— last run")}{" "}
                 {readiness.scheduler.lastOkAt ?? "never"}
               </dd>
             </div>
@@ -326,7 +327,7 @@ export function ShipaReadinessPanel({
           {probePending
             ? <Loader2 className="mr-2 h-4 w-4 animate-spin" />
             : <Stethoscope className="mr-2 h-4 w-4" />}
-          Run connection check ({environmentLabel})
+          {tr("Run connection check (")}{environmentLabel})
         </Button>
         {probeDisabled && probeDisabledReason && (
           <p className="text-xs text-muted-foreground">{probeDisabledReason}</p>
@@ -350,21 +351,22 @@ function EnvironmentFacts({
   facts: ShipaEnvironmentReadinessDto;
   active: boolean;
 }) {
+  const tr = useAdminText();
   return (
     <section className="space-y-2 rounded-xl border border-border p-4">
       <div className="flex items-center gap-2">
         <h3 className="text-sm font-semibold">{title}</h3>
-        {active && <Badge variant="secondary">Active environment</Badge>}
+        {active && <Badge variant="secondary">{tr("Active environment")}</Badge>}
       </div>
       <dl className="space-y-1 text-xs">
-        <Fact label="Credential stored" value={facts.credentialPresent ? "yes" : "no"} />
-        <Fact label="Configuration ready" value={facts.configurationReady ? "yes" : "no"} />
-        <Fact label="Probe current" value={facts.probeCurrent ? "yes" : "no"} />
-        <Fact label="Credentials verified" value={facts.credentialsVerified ? "yes" : "no"} />
-        <Fact label="Origin city matched" value={facts.originCityMatched ? "yes" : "no"} />
-        <Fact label="Last checked" value={facts.lastCheckedAt ?? "never"} />
-        <Fact label="Safe code" value={facts.safeCode ?? "none"} />
-        <Fact label="Service entitlement" value="UNCONFIRMED" />
+        <Fact label={tr("Credential stored")} value={facts.credentialPresent ? "yes" : "no"} />
+        <Fact label={tr("Configuration ready")} value={facts.configurationReady ? "yes" : "no"} />
+        <Fact label={tr("Probe current")} value={facts.probeCurrent ? "yes" : "no"} />
+        <Fact label={tr("Credentials verified")} value={facts.credentialsVerified ? "yes" : "no"} />
+        <Fact label={tr("Origin city matched")} value={facts.originCityMatched ? "yes" : "no"} />
+        <Fact label={tr("Last checked")} value={facts.lastCheckedAt ?? "never"} />
+        <Fact label={tr("Safe code")} value={facts.safeCode ?? "none"} />
+        <Fact label={tr("Service entitlement")} value="UNCONFIRMED" />
       </dl>
     </section>
   );

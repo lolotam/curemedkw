@@ -1,3 +1,4 @@
+import { useAdminText } from "@/lib/adminText";
 import { Fragment, useId, useRef, useState } from "react";
 import { Bold, Heading, Italic, Link2, List, ListOrdered, Quote, Underline, WrapText } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -36,6 +37,7 @@ function inline(text: string) {
 }
 
 export function MailPreview({ body }: { body: string }) {
+  const tr = useAdminText();
   const lines = body.split(/\r?\n/);
   const blocks: React.ReactNode[] = [];
   let index = 0;
@@ -63,7 +65,7 @@ export function MailPreview({ body }: { body: string }) {
       blocks.push(<Fragment key={key}>{inline(line)}<br /></Fragment>);
     }
   }
-  return <div dir="auto" className="min-h-32 whitespace-pre-wrap break-words rounded-lg border bg-muted/25 p-3 text-sm leading-relaxed">{body ? blocks : "Nothing to preview yet."}</div>;
+  return <div dir="auto" className="min-h-32 whitespace-pre-wrap break-words rounded-lg border bg-muted/25 p-3 text-sm leading-relaxed">{body ? blocks : tr("Nothing to preview yet.")}</div>;
 }
 
 const TOOLS = [
@@ -81,6 +83,7 @@ const TOOLS = [
 export function MailEditor({ value, onChange, disabled, label }: {
   value: string; onChange: (value: string) => void; disabled: boolean; label: string;
 }) {
+  const tr = useAdminText();
   const id = useId();
   const input = useRef<HTMLTextAreaElement>(null);
   const [preview, setPreview] = useState(false);
@@ -105,11 +108,11 @@ export function MailEditor({ value, onChange, disabled, label }: {
     <div className="flex flex-wrap items-center justify-between gap-2">
       <label htmlFor={preview ? undefined : id} className="text-sm font-medium">{label}</label>
       <Button type="button" variant="ghost" size="sm" aria-pressed={preview} onClick={() => setPreview(!preview)}>
-        {preview ? "Edit message" : "Preview formatting"}
+        {preview ? tr("Edit message") : tr("Preview formatting")}
       </Button>
     </div>
     {preview ? <MailPreview body={value} /> : <>
-      <div className="flex flex-wrap gap-1 rounded-lg border bg-muted/25 p-1" role="group" aria-label="Message formatting">
+      <div className="flex flex-wrap gap-1 rounded-lg border bg-muted/25 p-1" role="group" aria-label={tr("Message formatting")}>
         {TOOLS.map((tool) => <Button key={tool.label} type="button" variant="ghost" size="icon" className="h-8 w-8"
           aria-label={tool.label} title={tool.label} disabled={disabled} onClick={() => format(tool)}>
           <tool.icon aria-hidden="true" className="h-4 w-4" />

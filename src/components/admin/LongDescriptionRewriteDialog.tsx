@@ -1,3 +1,4 @@
+import { useAdminText } from "@/lib/adminText";
 import { useState } from "react";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter, DialogDescription } from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
@@ -15,6 +16,7 @@ interface Props {
 }
 
 export default function LongDescriptionRewriteDialog({ open, onOpenChange, content, onApply }: Props) {
+  const tr = useAdminText();
   const [loading, setLoading] = useState(false);
   const [result, setResult] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -29,7 +31,7 @@ export default function LongDescriptionRewriteDialog({ open, onOpenChange, conte
 
   const handleImprove = async () => {
     if (!content.trim()) {
-      toast.error("Long description is empty — nothing to rewrite.");
+      toast.error(tr("Long description is empty — nothing to rewrite."));
       return;
     }
     setLoading(true);
@@ -66,17 +68,17 @@ export default function LongDescriptionRewriteDialog({ open, onOpenChange, conte
         <DialogHeader className="px-6 pt-6 pb-4 shrink-0">
           <DialogTitle className="flex items-center gap-2">
             <Sparkles className="h-4 w-4 text-brand" />
-            AI Rewrite — Long Description
+            {tr("AI Rewrite — Long Description")}
           </DialogTitle>
           <DialogDescription>
-            Uses your configured Chat Models (primary → fallback #2 → #3) and the Long Description Prompt template.
+            {tr("Uses your configured Chat Models (primary → fallback #2 → #3) and the Long Description Prompt template.")}
           </DialogDescription>
         </DialogHeader>
 
         <div className="flex-1 overflow-y-auto px-6 pb-4 space-y-4 min-h-0">
           {/* Original content */}
           <div className="space-y-1.5">
-            <p className="text-xs font-medium text-muted-foreground uppercase tracking-wide">Original</p>
+            <p className="text-xs font-medium text-muted-foreground uppercase tracking-wide">{tr("Original")}</p>
             <Textarea
               value={content}
               readOnly
@@ -95,12 +97,12 @@ export default function LongDescriptionRewriteDialog({ open, onOpenChange, conte
               {loading ? (
                 <>
                   <Loader2 className="h-4 w-4 animate-spin" />
-                  Improving…
+                  {tr("Improving…")}
                 </>
               ) : (
                 <>
                   <Sparkles className="h-4 w-4" />
-                  Improve this content
+                  {tr("Improve this content")}
                 </>
               )}
             </Button>
@@ -119,7 +121,7 @@ export default function LongDescriptionRewriteDialog({ open, onOpenChange, conte
             <div className="space-y-1.5">
               <p className="text-xs font-medium text-muted-foreground uppercase tracking-wide flex items-center gap-1.5">
                 <CheckCircle2 className="h-3.5 w-3.5 text-emerald-500" />
-                Improved — review before applying
+                {tr("Improved — review before applying")}
               </p>
               <Textarea
                 value={result}
@@ -133,11 +135,11 @@ export default function LongDescriptionRewriteDialog({ open, onOpenChange, conte
 
         <DialogFooter className="px-6 py-4 border-t shrink-0 gap-2">
           <Button variant="outline" onClick={() => handleClose(false)}>
-            Cancel
+            {tr("Cancel")}
           </Button>
           <Button onClick={handleApply} disabled={!result || loading} className="gap-1.5">
             <CheckCircle2 className="h-4 w-4" />
-            Apply to product
+            {tr("Apply to product")}
           </Button>
         </DialogFooter>
       </DialogContent>

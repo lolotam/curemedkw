@@ -178,14 +178,14 @@ it("keeps admin navigation available while Products and Users inherit RTL", asyn
       </MemoryRouter>
     </I18nProvider>,
   );
-  expect(screen.getByLabelText("User results").closest("[dir]")).toHaveAttribute("dir", "rtl");
-  const menu = screen.getByLabelText("Open admin menu");
+  expect(screen.getByLabelText("نتائج المستخدمين").closest("[dir]")).toHaveAttribute("dir", "rtl");
+  const menu = screen.getByLabelText("فتح قائمة الإدارة");
   expect(menu).toHaveAttribute("aria-expanded", "false");
   fireEvent.click(menu);
   expect(menu).toHaveAttribute("aria-expanded", "true");
-  fireEvent.click(within(screen.getByLabelText("Admin navigation")).getByRole("link", { name: "Products" }));
-  expect(await screen.findByLabelText("Product results")).toBeInTheDocument();
-  expect(screen.getByLabelText("Product results").closest("[dir]")).toHaveAttribute("dir", "rtl");
+  fireEvent.click(within(screen.getByLabelText("قائمة الإدارة")).getByRole("link", { name: "المنتجات" }));
+  expect(await screen.findByLabelText("نتائج المنتجات")).toBeInTheDocument();
+  expect(screen.getByLabelText("نتائج المنتجات").closest("[dir]")).toHaveAttribute("dir", "rtl");
   expect(menu).toHaveAttribute("aria-expanded", "false");
   expect(screen.getByRole("main")).toHaveFocus();
 }, 15000);

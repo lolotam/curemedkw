@@ -1,3 +1,4 @@
+import { useAdminText } from "@/lib/adminText";
 // Curemed — read-only Evolution WhatsApp status banner for authenticated admins.
 //
 // Reads only the existing authenticated `readStatus` action when `isAdmin` is
@@ -66,6 +67,7 @@ export function EvolutionStatusBanner({
   client = evolutionPairingClient,
   pollIntervalMs = 60_000,
 }: EvolutionStatusBannerProps) {
+  const tr = useAdminText();
   const [view, setView] = useState<BannerView>({ kind: "loading" });
   const [refreshing, setRefreshing] = useState(false);
   const [lastChecked, setLastChecked] = useState<Date | null>(null);
@@ -140,7 +142,7 @@ export function EvolutionStatusBanner({
         className="border-b border-border bg-background/80 backdrop-blur-sm px-6 py-2 text-xs text-muted-foreground flex items-center gap-2"
       >
         <Loader2 className="h-3.5 w-3.5 animate-spin shrink-0" />
-        <span>{ar ? "جارٍ التحقق من اتصال واتساب…" : "Checking WhatsApp status…"}</span>
+        <span>{ar ? "جارٍ التحقق من اتصال واتساب…" : tr("Checking WhatsApp status…")}</span>
       </div>
     );
   }
@@ -193,11 +195,11 @@ export function EvolutionStatusBanner({
       </div>
       {!isHealthy && <p className="text-xs">{detail}</p>}
       {lastChecked && <p className="text-xs text-muted-foreground">
-        {ar ? "آخر فحص ناجح " : "Last checked "}
+        {ar ? "آخر فحص ناجح " : tr("Last checked")}
         <time dateTime={lastChecked.toISOString()}>{lastChecked.toLocaleTimeString(lang)}</time>
       </p>}
       {!isHealthy && <Link className="block text-xs underline" to="/admin/integrations/whatsapp">
-        {ar ? "فتح إعدادات واتساب" : "Open WhatsApp settings"}
+        {ar ? "فتح إعدادات واتساب" : tr("Open WhatsApp settings")}
       </Link>}
     </div>
   );

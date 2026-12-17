@@ -1,3 +1,4 @@
+import { useAdminText } from "@/lib/adminText";
 import { useEffect, useMemo, useState } from "react";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
@@ -77,6 +78,7 @@ interface Props {
 }
 
 export default function BulkImageUpscaleDialog({ open, onOpenChange, imageUrls, baseName = "image", storageContext, onReplaceMany }: Props) {
+  const tr = useAdminText();
   const { slots } = useAiModels();
   const { data: picsartEnabled = true } = usePicsartEngineEnabled();
 
@@ -157,7 +159,7 @@ export default function BulkImageUpscaleDialog({ open, onOpenChange, imageUrls, 
   const handleRun = () => {
     const list = Array.from(selectedSrcs);
     if (!list.length) {
-      toast.info("Select at least one image");
+      toast.info(tr("Select at least one image"));
       return;
     }
     void startBulkUpscale(jobId, list, {
@@ -202,7 +204,7 @@ export default function BulkImageUpscaleDialog({ open, onOpenChange, imageUrls, 
   const downloadSelectedResults = () => {
     const urls = doneItems.filter((it) => replaceSelected.has(it.src)).map((it) => it.resultUrl!);
     if (!urls.length) {
-      toast.info("No images selected");
+      toast.info(tr("No images selected"));
       return;
     }
     downloadImagesAsZip(urls, `${baseName}-upscaled-selected.zip`, `${baseName}-upscaled`);
@@ -211,7 +213,7 @@ export default function BulkImageUpscaleDialog({ open, onOpenChange, imageUrls, 
   const replaceMap = (scope: "selected" | "all") => {
     const targets = scope === "all" ? doneItems : doneItems.filter((it) => replaceSelected.has(it.src));
     if (!targets.length) {
-      toast.info("Nothing to replace");
+      toast.info(tr("Nothing to replace"));
       return;
     }
     const map: Record<string, string> = {};
@@ -231,10 +233,10 @@ export default function BulkImageUpscaleDialog({ open, onOpenChange, imageUrls, 
       <DialogContent className="max-w-6xl max-h-[92vh] overflow-y-auto">
         <DialogHeader>
           <DialogTitle className="flex items-center gap-2">
-            <Sparkles className="h-4 w-4 text-brand" /> Bulk upscale images
+            <Sparkles className="h-4 w-4 text-brand" /> {tr("Bulk upscale images")}
           </DialogTitle>
           <DialogDescription>
-            Select images, choose an engine, then compare each result with a draggable before/after slider. Jobs continue running if you close this dialog or switch tabs.
+            {tr("Select images, choose an engine, then compare each result with a draggable before/after slider. Jobs continue running if you close this dialog or switch tabs.")}
           </DialogDescription>
         </DialogHeader>
 
@@ -242,14 +244,14 @@ export default function BulkImageUpscaleDialog({ open, onOpenChange, imageUrls, 
         {showSelection && (
           <div className="space-y-3">
             <div className="flex items-center justify-between">
-              <p className="text-sm font-medium">Images ({uniqueUrls.length})</p>
+              <p className="text-sm font-medium">{tr("Images (")}{uniqueUrls.length})</p>
               <Button type="button" variant="ghost" size="sm" onClick={toggleSelectAll} className="h-7 text-xs">
-                {allSelected ? "Clear" : "Select all"}
+                {allSelected ? tr("Clear") : tr("Select all")}
               </Button>
             </div>
             {uniqueUrls.length === 0 ? (
               <p className="text-xs text-muted-foreground bg-muted/30 rounded-lg p-6 text-center">
-                No upscalable images on this product.
+                {tr("No upscalable images on this product.")}
               </p>
             ) : (
               <div className="grid grid-cols-3 sm:grid-cols-4 md:grid-cols-6 gap-2">
@@ -281,7 +283,7 @@ export default function BulkImageUpscaleDialog({ open, onOpenChange, imageUrls, 
         {showSelection && (
           <div className="space-y-4 pt-2">
             <div className="space-y-2">
-              <Label className="text-sm font-medium">Engine</Label>
+              <Label className="text-sm font-medium">{tr("Engine")}</Label>
               <RadioGroup
                 value={engine}
                 onValueChange={(v) => setEngine(v as UpscaleEngine)}
@@ -292,15 +294,15 @@ export default function BulkImageUpscaleDialog({ open, onOpenChange, imageUrls, 
                     <RadioGroupItem value="picsart" id="bulk-e-pic" className="mt-0.5" />
                     <div>
                       <div className="text-sm font-medium">PICSART</div>
-                      <div className="text-xs text-muted-foreground">Deterministic resolution increase. Best for sharp product-image upscaling.</div>
+                      <div className="text-xs text-muted-foreground">{tr("Deterministic resolution increase. Best for sharp product-image upscaling.")}</div>
                     </div>
                   </label>
                 )}
                 <label className="flex items-start gap-3 rounded-md border border-border p-3 cursor-pointer hover:bg-muted/40">
                   <RadioGroupItem value="ai" id="bulk-e-ai" className="mt-0.5" />
                   <div>
-                    <div className="text-sm font-medium">AI image model</div>
-                    <div className="text-xs text-muted-foreground">Uses Primary → Fallback #2 → #3 from /admin/models.</div>
+                    <div className="text-sm font-medium">{tr("AI image model")}</div>
+                    <div className="text-xs text-muted-foreground">{tr("Uses Primary → Fallback #2 → #3 from /admin/models.")}</div>
                   </div>
                 </label>
               </RadioGroup>
@@ -309,7 +311,7 @@ export default function BulkImageUpscaleDialog({ open, onOpenChange, imageUrls, 
             {engine === "picsart" ? (
               <>
                 <div className="space-y-2">
-                  <Label className="text-sm font-medium">Mode</Label>
+                  <Label className="text-sm font-medium">{tr("Mode")}</Label>
                   <RadioGroup
                     value={mode}
                     onValueChange={(v) => setMode(v as Mode)}
@@ -318,15 +320,15 @@ export default function BulkImageUpscaleDialog({ open, onOpenChange, imageUrls, 
                     <label className="flex items-start gap-3 rounded-md border border-border p-3 cursor-pointer hover:bg-muted/40">
                       <RadioGroupItem value="standard" id="bulk-m-std" className="mt-0.5" />
                       <div>
-                        <div className="text-sm font-medium">Standard</div>
-                        <div className="text-xs text-muted-foreground">For sharp images. Up to 8×.</div>
+                        <div className="text-sm font-medium">{tr("Standard")}</div>
+                        <div className="text-xs text-muted-foreground">{tr("For sharp images. Up to 8×.")}</div>
                       </div>
                     </label>
                     <label className="flex items-start gap-3 rounded-md border border-border p-3 cursor-pointer hover:bg-muted/40">
                       <RadioGroupItem value="ultra" id="bulk-m-ultra" className="mt-0.5" />
                       <div>
                         <div className="text-sm font-medium">Ultra</div>
-                        <div className="text-xs text-muted-foreground">AI denoise. Best for low-res / faces. Up to 16×.</div>
+                        <div className="text-xs text-muted-foreground">{tr("AI denoise. Best for low-res / faces. Up to 16×.")}</div>
                       </div>
                     </label>
                   </RadioGroup>
@@ -337,8 +339,8 @@ export default function BulkImageUpscaleDialog({ open, onOpenChange, imageUrls, 
               <div className="space-y-3">
                 <div className="rounded-md border border-border bg-muted/30 p-3 space-y-1.5">
                   <div className="flex items-center justify-between gap-2">
-                    <p className="text-xs font-medium uppercase tracking-wider text-muted-foreground">Model fallback chain</p>
-                    <Link to="/admin/models" className="text-[11px] text-brand hover:underline">Edit</Link>
+                    <p className="text-xs font-medium uppercase tracking-wider text-muted-foreground">{tr("Model fallback chain")}</p>
+                    <Link to="/admin/models" className="text-[11px] text-brand hover:underline">{tr("Edit")}</Link>
                   </div>
                   <ol className="space-y-1 text-xs">
                     {slots.image.map((s, i) => (
@@ -352,11 +354,11 @@ export default function BulkImageUpscaleDialog({ open, onOpenChange, imageUrls, 
                   </ol>
                 </div>
                 <div className="space-y-2">
-                  <Label className="text-sm font-medium">Extra instructions (optional)</Label>
+                  <Label className="text-sm font-medium">{tr("Extra instructions (optional)")}</Label>
                   <Textarea
                     value={extraInstructions}
                     onChange={(e) => setExtraInstructions(e.target.value)}
-                    placeholder="e.g. Keep the background pure white"
+                    placeholder={tr("e.g. Keep the background pure white")}
                     rows={3}
                   />
                 </div>
@@ -365,7 +367,7 @@ export default function BulkImageUpscaleDialog({ open, onOpenChange, imageUrls, 
 
             <div className="grid gap-4 sm:grid-cols-2">
               <div className="space-y-2">
-                <Label className="text-sm font-medium">Quality / target size</Label>
+                <Label className="text-sm font-medium">{tr("Quality / target size")}</Label>
                 <Select value={String(targetSize)} onValueChange={(v) => setTargetSize(Number(v) as UpscaleTargetSize)}>
                   <SelectTrigger><SelectValue /></SelectTrigger>
                   <SelectContent>
@@ -386,7 +388,7 @@ export default function BulkImageUpscaleDialog({ open, onOpenChange, imageUrls, 
               </div>
               {engine === "picsart" && (
                 <div className="space-y-2">
-                  <Label className="text-sm font-medium">Output format</Label>
+                  <Label className="text-sm font-medium">{tr("Output format")}</Label>
                   <Select value={format} onValueChange={(v) => setFormat(v as "JPG" | "PNG" | "WEBP")}>
                     <SelectTrigger><SelectValue /></SelectTrigger>
                     <SelectContent>
@@ -400,9 +402,9 @@ export default function BulkImageUpscaleDialog({ open, onOpenChange, imageUrls, 
             </div>
 
             <div className="flex justify-end gap-2 pt-2">
-              <Button variant="outline" onClick={() => onOpenChange(false)}>Close</Button>
+              <Button variant="outline" onClick={() => onOpenChange(false)}>{tr("Close")}</Button>
               <Button onClick={handleRun} disabled={selectedSrcs.size === 0}>
-                <Sparkles className="h-4 w-4 mr-1.5" /> Upscale {selectedSrcs.size} image{selectedSrcs.size === 1 ? "" : "s"}
+                <Sparkles className="h-4 w-4 mr-1.5" /> {tr("Upscale")} {selectedSrcs.size} {tr("image")}{selectedSrcs.size === 1 ? "" : "s"}
               </Button>
             </div>
           </div>
@@ -413,21 +415,21 @@ export default function BulkImageUpscaleDialog({ open, onOpenChange, imageUrls, 
           <div className="space-y-4">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="flex items-center gap-3 text-sm">
-                <span className="font-medium">Results</span>
+                <span className="font-medium">{tr("Results")}</span>
                 <span className="text-muted-foreground text-xs">
-                  {items.filter((i) => i.status === "done").length} done ·{" "}
-                  {items.filter((i) => i.status === "loading" || i.status === "pending").length} processing ·{" "}
-                  {items.filter((i) => i.status === "error").length} failed
+                  {items.filter((i) => i.status === "done").length} {tr("done ·")}{" "}
+                  {items.filter((i) => i.status === "loading" || i.status === "pending").length} {tr("processing ·")}{" "}
+                  {items.filter((i) => i.status === "error").length} {tr("failed")}
                 </span>
               </div>
               <div className="flex items-center gap-2">
                 {doneItems.length > 0 && (
                   <Button type="button" variant="ghost" size="sm" onClick={toggleReplaceAll} className="h-8 text-xs">
-                    {allDoneSelected ? "Clear" : "Select all"}
+                    {allDoneSelected ? tr("Clear") : tr("Select all")}
                   </Button>
                 )}
                 <Button type="button" variant="ghost" size="sm" onClick={handleStartOver} className="h-8 text-xs" disabled={processing}>
-                  Start over
+                  {tr("Start over")}
                 </Button>
               </div>
             </div>
@@ -457,7 +459,7 @@ export default function BulkImageUpscaleDialog({ open, onOpenChange, imageUrls, 
                             <div className="flex flex-col items-center gap-2 rounded-md bg-background/80 px-3 py-2 backdrop-blur-sm">
                               <Loader2 className="h-5 w-5 animate-spin text-muted-foreground" />
                               <span className="text-[11px] text-muted-foreground">
-                                {it.status === "loading" ? "Upscaling…" : "Queued"}
+                                {it.status === "loading" ? tr("Upscaling…") : tr("Queued")}
                               </span>
                             </div>
                           ) : (
@@ -493,7 +495,7 @@ export default function BulkImageUpscaleDialog({ open, onOpenChange, imageUrls, 
                             <span className="font-mono">{formatMs(it.elapsedMs)}</span>
                           </span>
                         ) : (
-                          <span className="text-muted-foreground">Select</span>
+                          <span className="text-muted-foreground">{tr("Select")}</span>
                         )}
                       </label>
                       <div className="flex items-center gap-1">
@@ -504,7 +506,7 @@ export default function BulkImageUpscaleDialog({ open, onOpenChange, imageUrls, 
                           className="h-7 px-2"
                           disabled={it.status !== "done"}
                           onClick={() => setPreviewIdx(doneIdx)}
-                          title="Fullscreen compare"
+                          title={tr("Fullscreen compare")}
                         >
                           <Maximize2 className="h-3.5 w-3.5" />
                         </Button>
@@ -515,7 +517,7 @@ export default function BulkImageUpscaleDialog({ open, onOpenChange, imageUrls, 
                           className="h-7 px-2"
                           disabled={it.status !== "done" || !it.resultUrl}
                           onClick={() => it.resultUrl && downloadImage(it.resultUrl, `${baseName}-upscaled-${idx + 1}`)}
-                          title="Download"
+                          title={tr("Download")}
                         >
                           <Download className="h-3.5 w-3.5" />
                         </Button>
@@ -528,7 +530,7 @@ export default function BulkImageUpscaleDialog({ open, onOpenChange, imageUrls, 
 
             <div className="flex flex-wrap items-center justify-end gap-2 pt-2 border-t border-border">
               <Button variant="outline" size="sm" onClick={() => onOpenChange(false)}>
-                Close
+                {tr("Close")}
               </Button>
               <Button
                 variant="outline"
@@ -537,7 +539,7 @@ export default function BulkImageUpscaleDialog({ open, onOpenChange, imageUrls, 
                 onClick={downloadSelectedResults}
                 className="gap-1.5"
               >
-                <Download className="h-3.5 w-3.5" /> Download selected
+                <Download className="h-3.5 w-3.5" /> {tr("Download selected")}
               </Button>
               <Button
                 variant="outline"
@@ -546,7 +548,7 @@ export default function BulkImageUpscaleDialog({ open, onOpenChange, imageUrls, 
                 onClick={downloadAllResults}
                 className="gap-1.5"
               >
-                <Download className="h-3.5 w-3.5" /> Download all
+                <Download className="h-3.5 w-3.5" /> {tr("Download all")}
               </Button>
               <Button
                 variant="secondary"
@@ -554,14 +556,14 @@ export default function BulkImageUpscaleDialog({ open, onOpenChange, imageUrls, 
                 disabled={replaceSelected.size === 0}
                 onClick={() => replaceMap("selected")}
               >
-                Replace selected ({replaceSelected.size})
+                {tr("Replace selected (")}{replaceSelected.size})
               </Button>
               <Button
                 size="sm"
                 disabled={doneItems.length === 0}
                 onClick={() => replaceMap("all")}
               >
-                Replace all ({doneItems.length})
+                {tr("Replace all (")}{doneItems.length})
               </Button>
             </div>
           </div>
@@ -571,7 +573,7 @@ export default function BulkImageUpscaleDialog({ open, onOpenChange, imageUrls, 
         {previewItem && (
           <Dialog open={previewIdx != null} onOpenChange={(o) => !o && setPreviewIdx(null)}>
             <DialogContent className="max-w-6xl p-0 gap-0 overflow-hidden">
-              <DialogTitle className="sr-only">Compare</DialogTitle>
+              <DialogTitle className="sr-only">{tr("Compare")}</DialogTitle>
               <div className="bg-muted/30 p-4">
                 <BeforeAfterSlider
                   beforeSrc={previewItem.src}
@@ -587,9 +589,9 @@ export default function BulkImageUpscaleDialog({ open, onOpenChange, imageUrls, 
                   onClick={() => previewItem.resultUrl && downloadImage(previewItem.resultUrl, `${baseName}-upscaled`)}
                   className="gap-1.5"
                 >
-                  <Download className="h-4 w-4" /> Download
+                  <Download className="h-4 w-4" /> {tr("Download")}
                 </Button>
-                <Button type="button" size="sm" onClick={() => setPreviewIdx(null)}>Close</Button>
+                <Button type="button" size="sm" onClick={() => setPreviewIdx(null)}>{tr("Close")}</Button>
               </div>
             </DialogContent>
           </Dialog>

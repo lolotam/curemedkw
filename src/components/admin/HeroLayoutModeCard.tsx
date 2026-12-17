@@ -1,3 +1,4 @@
+import { useAdminText } from "@/lib/adminText";
 import * as React from "react";
 import { ImageIcon, Loader2, Save } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -13,6 +14,7 @@ const HERO_LAYOUT_SETTING_KEY = "hero_layout_mode";
 const DEFAULT_LAYOUT_MODE: HeroLayoutMode = "fit_viewport";
 
 export function HeroLayoutModeCard() {
+  const tr = useAdminText();
   const { data: storedMode = DEFAULT_LAYOUT_MODE } = useSiteSetting<HeroLayoutMode>(
     HERO_LAYOUT_SETTING_KEY,
     DEFAULT_LAYOUT_MODE,
@@ -30,9 +32,9 @@ export function HeroLayoutModeCard() {
   const save = async () => {
     try {
       await mutateAsync({ key: HERO_LAYOUT_SETTING_KEY, value: mode });
-      toast({ title: "Hero layout saved", description: "The selected view now applies to every live hero slider." });
+      toast({ title: tr("Hero layout saved"), description: tr("The selected view now applies to every live hero slider.") });
     } catch (error) {
-      toast({ title: "Save failed", description: (error as Error).message, variant: "destructive" });
+      toast({ title: tr("Save failed"), description: (error as Error).message, variant: "destructive" });
     }
   };
 
@@ -43,9 +45,9 @@ export function HeroLayoutModeCard() {
           <ImageIcon className="h-5 w-5" />
         </span>
         <div>
-          <Label className="text-sm font-semibold">Hero view mode</Label>
+          <Label className="text-sm font-semibold">{tr("Hero view mode")}</Label>
           <p className="text-xs text-muted-foreground">
-            Choose how every live hero slider displays uploaded images and videos.
+            {tr("Choose how every live hero slider displays uploaded images and videos.")}
           </p>
         </div>
       </div>
@@ -57,7 +59,7 @@ export function HeroLayoutModeCard() {
           onClick={() => setMode("fit_viewport")}
           className={cn(mode === "fit_viewport" && "bg-brand hover:bg-brand/90")}
         >
-          Fit viewport
+          {tr("Fit viewport")}
         </Button>
         <Button
           type="button"
@@ -66,11 +68,11 @@ export function HeroLayoutModeCard() {
           onClick={() => setMode("aspect_ratio")}
           className={cn(mode === "aspect_ratio" && "bg-brand hover:bg-brand/90")}
         >
-          Previous aspect
+          {tr("Previous aspect")}
         </Button>
         <Button onClick={save} disabled={!dirty || isPending} size="sm" className="gap-1">
           {isPending ? <Loader2 className="h-4 w-4 animate-spin" /> : <Save className="h-4 w-4" />}
-          Save layout
+          {tr("Save layout")}
         </Button>
       </div>
     </Card>

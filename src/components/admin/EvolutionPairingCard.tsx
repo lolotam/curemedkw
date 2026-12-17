@@ -1,3 +1,4 @@
+import { useAdminText } from "@/lib/adminText";
 // Curemed — the WhatsApp pairing card of the admin area.
 //
 // The card shows the state of the fixed Curemed Evolution instance and, on
@@ -85,6 +86,7 @@ export function EvolutionPairingCard({
   onRefreshStatus,
   refreshing = false,
 }: EvolutionPairingCardProps) {
+  const tr = useAdminText();
   const [loadState, setLoadState] = useState<LoadState>("loading");
   const [connection, setConnection] = useState<EvolutionConnection | null>(
     null,
@@ -238,17 +240,15 @@ export function EvolutionPairingCard({
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="flex items-center gap-2">
           <Smartphone className="h-4 w-4 text-muted-foreground" />
-          <p className="text-base font-medium">WhatsApp pairing</p>
+          <p className="text-base font-medium">{tr("WhatsApp pairing")}</p>
         </div>
         <Badge variant={isConnected ? "default" : "secondary"}>
-          {loadState === "loading" ? "Checking" : STATE_LABELS[state]}
+          {loadState === "loading" ? tr("Checking") : STATE_LABELS[state]}
         </Badge>
       </div>
 
       <p className="text-xs text-muted-foreground">
-        Pair the business phone with the Curemed WhatsApp instance. Pairing a
-        phone does not send messages by itself, and it does not change any
-        setting of this page.
+        {tr("Pair the business phone with the Curemed WhatsApp instance. Pairing a phone does not send messages by itself, and it does not change any setting of this page.")}
       </p>
 
       {loadState === "error" && errorMessage && (
@@ -263,7 +263,7 @@ export function EvolutionPairingCard({
 
       {qrExpired && (
         <p className="text-xs text-muted-foreground">
-          The pairing code is no longer shown here. Select Show pairing code to request a new one.
+          {tr("The pairing code is no longer shown here. Select Show pairing code to request a new one.")}
         </p>
       )}
 
@@ -278,7 +278,7 @@ export function EvolutionPairingCard({
           disabled={busy || statusRefreshing}
         >
           <RefreshCw className={`h-4 w-4 ${statusRefreshing ? "animate-spin" : ""}`} />
-          <span className="ml-2">Refresh status</span>
+          <span className="ml-2">{tr("Refresh status")}</span>
         </Button>
         <Button
           type="button"
@@ -289,7 +289,7 @@ export function EvolutionPairingCard({
             ? <Loader2 className="h-4 w-4 animate-spin" />
             : <QrCode className="h-4 w-4" />}
           <span className="ml-2">
-            {isConnected ? "Paired" : "Show pairing code"}
+            {isConnected ? tr("Paired") : tr("Show pairing code")}
           </span>
         </Button>
       </div>
@@ -304,18 +304,15 @@ export function EvolutionPairingCard({
       >
         <DialogContent>
           <DialogHeader>
-            <DialogTitle>Pair the business phone</DialogTitle>
+            <DialogTitle>{tr("Pair the business phone")}</DialogTitle>
             <DialogDescription>
-              Open WhatsApp on the business phone, choose Linked devices and
-              then Link a device. Scan the code below with that phone. The
-              code is shown for one minute only; ask for a new one when it is
-              gone.
+              {tr("Open WhatsApp on the business phone, choose Linked devices and then Link a device. Scan the code below with that phone. The code is shown for one minute only; ask for a new one when it is gone.")}
             </DialogDescription>
           </DialogHeader>
           {qrDataUrl && (
             <img
               src={qrDataUrl}
-              alt="WhatsApp pairing QR code"
+              alt={tr("WhatsApp pairing QR code")}
               className="mx-auto h-56 w-56 rounded-xl border border-border bg-white p-2"
             />
           )}

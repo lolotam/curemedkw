@@ -1,9 +1,11 @@
+import { useAdminText } from "@/lib/adminText";
 import { useRef, useState } from "react";
 import { Link, NavLink, Navigate, Outlet, useLocation, useNavigate } from "react-router-dom";
-import { LayoutDashboard, Package, Mail, MailCheck, Users, LogOut, ExternalLink, Moon, Sun, Image as ImageIcon, Sparkles, Tags, Tag, Flag, Star, ShoppingBag, Ticket, UserCog, Bell, Palette, ScrollText, Plug, Menu, X } from "lucide-react";
+import { LayoutDashboard, Package, Mail, MailCheck, Users, LogOut, ExternalLink, Image as ImageIcon, Sparkles, Tags, Tag, Flag, Star, ShoppingBag, Ticket, UserCog, Bell, Palette, ScrollText, Plug, Menu, X } from "lucide-react";
 import { adminLogout, useAdminSession } from "@/lib/admin";
 import { Button } from "@/components/ui/button";
-import { useTheme } from "@/lib/theme";
+import { AdminPreferences } from "@/components/admin/AdminPreferences";
+import { useI18n } from "@/lib/i18n";
 import { cn } from "@/lib/utils";
 import defaultLogo from "@/assets/curemed-logo.png";
 import { Loader2, ShieldAlert } from "lucide-react";
@@ -32,6 +34,7 @@ const NAV = [
 ];
 
 export function AdminLayout() {
+  const tr = useAdminText();
   const navigate = useNavigate();
   const [menuOpen, setMenuOpen] = useState(false);
   const main = useRef<HTMLElement>(null);
@@ -39,7 +42,7 @@ export function AdminLayout() {
   const currentPage = pathname.replace(/\/$/, "");
   const inbox = currentPage === "/admin/whatsapp/inbox";
   const messageChannel = inbox || currentPage === "/admin/email";
-  const { theme, toggle } = useTheme();
+  const { dir } = useI18n();
   const { user, isAdmin, loading } = useAdminSession();
   const { data: unreadCount = 0 } = useUnreadMessageCount();
   const { data: brandingLogo } = useBrandingLogo();
@@ -49,7 +52,7 @@ export function AdminLayout() {
   if (loading) {
     return (
       <div className="min-h-screen flex items-center justify-center bg-background text-muted-foreground">
-        <Loader2 className="h-5 w-5 animate-spin mr-2" /> Loading…
+        <Loader2 className="h-5 w-5 animate-spin mr-2" /> {tr("Loading…")}
       </div>
     );
   }
@@ -65,13 +68,13 @@ export function AdminLayout() {
           <div className="inline-flex items-center justify-center h-12 w-12 rounded-full bg-destructive/10 text-destructive mb-3">
             <ShieldAlert className="h-5 w-5" />
           </div>
-          <h1 className="text-xl font-bold">Not authorized</h1>
+          <h1 className="text-xl font-bold">{tr("Not authorized")}</h1>
           <p className="text-sm text-muted-foreground mt-2">
-            Your account ({user.email}) doesn't have admin access. Contact a site administrator.
+            {tr("Your account (")}<bdi>{user.email}</bdi>{tr(") doesn't have admin access. Contact a site administrator.")}
           </p>
           <div className="mt-6 flex gap-2 justify-center">
-            <Button variant="outline" asChild><Link to="/curemed">Back to site</Link></Button>
-            <Button variant="ghost" onClick={async () => { await adminLogout(); navigate("/admin/login", { replace: true }); }}>Sign out</Button>
+            <Button variant="outline" asChild><Link to="/curemed">{tr("Back to site")}</Link></Button>
+            <Button variant="ghost" onClick={async () => { await adminLogout(); navigate("/admin/login", { replace: true }); }}>{tr("Sign out")}</Button>
           </div>
         </div>
       </div>
@@ -84,24 +87,25 @@ export function AdminLayout() {
   };
 
   return (
-    <div data-brand="curemed" className={cn("bg-muted/20 flex flex-col lg:flex-row", inbox ? "h-dvh" : "min-h-dvh")} dir="ltr">
+    <div data-brand="curemed" className={cn("bg-muted/20 flex flex-col lg:flex-row", inbox ? "h-dvh" : "min-h-dvh")} dir={dir}>
       {/* Viewport tall and scrolled on its own, so a long menu never stretches the page below a full-height screen. */}
       <aside className="w-full shrink-0 bg-background border-b border-border flex flex-col lg:sticky lg:top-0 lg:h-screen lg:w-64 lg:overflow-y-auto lg:border-b-0 lg:border-e">
         <div className="flex items-center gap-3 px-3 py-2 lg:flex-col lg:gap-0 lg:border-b lg:p-5 lg:text-center">
-          <Link to="/curemed" aria-label="Go to main page" className="min-w-0">
+          <Link to="/curemed" aria-label={tr("Go to main page")} className="min-w-0 me-auto sm:me-0">
             <img
               src={logoSrc}
-              alt="Curemed"
+              alt={tr("Curemed")}
               className={cn("h-8 w-auto object-contain brand-logo-img lg:h-16", removeBg && "brand-logo-img--remove-white")}
             />
           </Link>
-          <p className="flex-1 text-[11px] uppercase tracking-wider text-muted-foreground font-semibold lg:mt-2">Admin Dashboard</p>
+          <p className="hidden sm:block sm:flex-1 text-[11px] uppercase tracking-wider text-muted-foreground font-semibold lg:mt-2">{tr("Admin Dashboard")}</p>
+          <div className="lg:mt-3"><AdminPreferences /></div>
           <Button
             type="button"
             variant="ghost"
             size="icon"
             className="shrink-0 lg:hidden"
-            aria-label={menuOpen ? "Close admin menu" : "Open admin menu"}
+            aria-label={menuOpen ? tr("Close admin menu") : tr("Open admin menu")}
             aria-expanded={menuOpen}
             aria-controls="admin-navigation"
             onClick={() => setMenuOpen(!menuOpen)}
@@ -111,7 +115,7 @@ export function AdminLayout() {
         </div>
         <div id="admin-navigation" className={cn("max-h-[65dvh] overflow-y-auto lg:flex lg:max-h-none lg:flex-1 lg:flex-col lg:overflow-visible", !menuOpen && "hidden")}>
           <EvolutionStatusBanner isAdmin={isAdmin} />
-          <nav aria-label="Admin navigation" className="flex-1 p-3 space-y-1">
+          <nav aria-label={tr("Admin navigation")} className="flex-1 p-3 space-y-1">
             {NAV.map((item) => (
               <NavLink
                 key={item.to}
@@ -127,9 +131,9 @@ export function AdminLayout() {
                 )}
               >
                 <item.icon className="h-4 w-4" />
-                <span className="flex-1">{item.label}</span>
+                <span className="flex-1">{tr(item.label)}</span>
                 {item.to === "/admin/messages" && unreadCount > 0 && (
-                  <span className="ml-auto inline-flex items-center justify-center min-w-5 h-5 px-1.5 rounded-full bg-destructive text-destructive-foreground text-[10px] font-bold">
+                  <span className="ms-auto inline-flex items-center justify-center min-w-5 h-5 px-1.5 rounded-full bg-destructive text-destructive-foreground text-[10px] font-bold">
                     {unreadCount > 99 ? "99+" : unreadCount}
                   </span>
                 )}
@@ -139,14 +143,11 @@ export function AdminLayout() {
           <div className="p-3 border-t border-border space-y-1">
             <Button asChild variant="ghost" size="sm" className="w-full justify-start gap-2">
               <Link to="/curemed" target="_blank">
-                <ExternalLink className="h-4 w-4" /> View site
+                <ExternalLink className="h-4 w-4" /> {tr("View site")}
               </Link>
             </Button>
-            <Button variant="ghost" size="sm" onClick={toggle} className="w-full justify-start gap-2">
-              {theme === "dark" ? <Sun className="h-4 w-4" /> : <Moon className="h-4 w-4" />} Theme
-            </Button>
             <Button variant="ghost" size="sm" onClick={logout} className="w-full justify-start gap-2 text-destructive hover:text-destructive">
-              <LogOut className="h-4 w-4" /> Logout
+              <LogOut className="h-4 w-4" /> {tr("Logout")}
             </Button>
           </div>
         </div>

@@ -1,3 +1,4 @@
+import { useAdminText } from "@/lib/adminText";
 import { useEffect, useState } from "react";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter, DialogDescription } from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
@@ -51,6 +52,7 @@ function LiveTimerBadge({ startedAt }: { startedAt: number }) {
 }
 
 export default function ImageUpscaleDialog({ open, onOpenChange, imageUrl, onReplace, storageContext }: Props) {
+  const tr = useAdminText();
   const { data: picsartEnabled = true } = usePicsartEngineEnabled();
   const [engine, setEngine] = useState<UpscaleEngine>(picsartEnabled ? "picsart" : "ai");
   const [mode, setMode] = useState<Mode>("standard");
@@ -92,7 +94,7 @@ export default function ImageUpscaleDialog({ open, onOpenChange, imageUrl, onRep
   const handleSave = () => {
     if (!resultUrl) return;
     onReplace(resultUrl);
-    toast.success("Image replaced — remember to save the product");
+    toast.success(tr("Image replaced — remember to save the product"));
     dismissUpscale(imageUrl);
     onOpenChange(false);
   };
@@ -106,22 +108,22 @@ export default function ImageUpscaleDialog({ open, onOpenChange, imageUrl, onRep
       <DialogContent className="max-w-3xl max-h-[90vh] overflow-y-auto">
         <DialogHeader>
           <DialogTitle className="flex items-center gap-2">
-            <Sparkles className="h-4 w-4 text-brand" /> Upscale image
+            <Sparkles className="h-4 w-4 text-brand" /> {tr("Upscale image")}
           </DialogTitle>
           <DialogDescription>
-            Increase resolution with PICSART, or use an AI image model with automatic fallback. Jobs continue running if you close this dialog or switch tabs.
+            {tr("Increase resolution with PICSART, or use an AI image model with automatic fallback. Jobs continue running if you close this dialog or switch tabs.")}
           </DialogDescription>
         </DialogHeader>
 
         <div className="grid gap-4 sm:grid-cols-2">
           <div className="space-y-2">
-            <p className="text-sm font-medium">Original</p>
+            <p className="text-sm font-medium">{tr("Original")}</p>
             <div className="aspect-square rounded-lg overflow-hidden border border-border bg-muted">
-              {imageUrl ? <img src={imageUrl} alt="Original" className="h-full w-full object-contain" /> : null}
+              {imageUrl ? <img src={imageUrl} alt={tr("Original")} className="h-full w-full object-contain" /> : null}
             </div>
           </div>
           <div className="space-y-2">
-            <p className="text-sm font-medium">Result</p>
+            <p className="text-sm font-medium">{tr("Result")}</p>
             <div className="relative aspect-square rounded-lg overflow-hidden border border-border bg-muted flex items-center justify-center">
               {loading ? (
                 <>
@@ -130,7 +132,7 @@ export default function ImageUpscaleDialog({ open, onOpenChange, imageUrl, onRep
                 </>
               ) : resultUrl ? (
                 <>
-                  <img src={resultUrl} alt="Upscaled" className="h-full w-full object-contain" />
+                  <img src={resultUrl} alt={tr("Upscaled")} className="h-full w-full object-contain" />
                   {elapsedMs != null && (
                     <span className="absolute top-2 right-2 z-10 inline-flex items-center gap-1 rounded-full bg-emerald-600/80 px-2 py-0.5 text-[11px] font-mono font-medium text-white backdrop-blur-sm">
                       <CheckCircle2 className="h-3 w-3" />
@@ -143,11 +145,11 @@ export default function ImageUpscaleDialog({ open, onOpenChange, imageUrl, onRep
                   <AlertCircle className="h-6 w-6 text-destructive" />
                   <span className="text-xs text-destructive line-clamp-3">{job.error}</span>
                   <Button variant="ghost" size="sm" onClick={handleClear} className="h-7 text-xs">
-                    <RotateCcw className="h-3 w-3 mr-1" /> Clear
+                    <RotateCcw className="h-3 w-3 mr-1" /> {tr("Clear")}
                   </Button>
                 </div>
               ) : (
-                <span className="text-xs text-muted-foreground">No result yet</span>
+                <span className="text-xs text-muted-foreground">{tr("No result yet")}</span>
               )}
             </div>
             {job?.status === "done" && job.meta && (
@@ -161,7 +163,7 @@ export default function ImageUpscaleDialog({ open, onOpenChange, imageUrl, onRep
 
         <div className="space-y-4 pt-2">
           <div className="space-y-2">
-            <Label className="text-sm font-medium">Engine</Label>
+            <Label className="text-sm font-medium">{tr("Engine")}</Label>
             <RadioGroup
               value={engine}
               onValueChange={(v) => setEngine(v as UpscaleEngine)}
@@ -172,15 +174,15 @@ export default function ImageUpscaleDialog({ open, onOpenChange, imageUrl, onRep
                   <RadioGroupItem value="picsart" id="e-pic" className="mt-0.5" />
                   <div>
                     <div className="text-sm font-medium">PICSART</div>
-                    <div className="text-xs text-muted-foreground">Deterministic resolution increase. Best for sharp product-image upscaling.</div>
+                    <div className="text-xs text-muted-foreground">{tr("Deterministic resolution increase. Best for sharp product-image upscaling.")}</div>
                   </div>
                 </label>
               )}
               <label className="flex items-start gap-3 rounded-md border border-border p-3 cursor-pointer hover:bg-muted/40">
                 <RadioGroupItem value="ai" id="e-ai" className="mt-0.5" />
                 <div>
-                  <div className="text-sm font-medium">AI image model</div>
-                  <div className="text-xs text-muted-foreground">Uses Primary → Fallback #2 → #3 from /admin/models with the saved upscaling prompt.</div>
+                  <div className="text-sm font-medium">{tr("AI image model")}</div>
+                  <div className="text-xs text-muted-foreground">{tr("Uses Primary → Fallback #2 → #3 from /admin/models with the saved upscaling prompt.")}</div>
                 </div>
               </label>
             </RadioGroup>
@@ -189,7 +191,7 @@ export default function ImageUpscaleDialog({ open, onOpenChange, imageUrl, onRep
           {engine === "picsart" ? (
             <>
               <div className="space-y-2">
-                <Label className="text-sm font-medium">Mode</Label>
+                <Label className="text-sm font-medium">{tr("Mode")}</Label>
                 <RadioGroup
                   value={mode}
                   onValueChange={(v) => setMode(v as Mode)}
@@ -198,15 +200,15 @@ export default function ImageUpscaleDialog({ open, onOpenChange, imageUrl, onRep
                   <label className="flex items-start gap-3 rounded-md border border-border p-3 cursor-pointer hover:bg-muted/40">
                     <RadioGroupItem value="standard" id="m-std" className="mt-0.5" />
                     <div>
-                      <div className="text-sm font-medium">Standard</div>
-                      <div className="text-xs text-muted-foreground">For sharp images. Up to 8×.</div>
+                      <div className="text-sm font-medium">{tr("Standard")}</div>
+                      <div className="text-xs text-muted-foreground">{tr("For sharp images. Up to 8×.")}</div>
                     </div>
                   </label>
                   <label className="flex items-start gap-3 rounded-md border border-border p-3 cursor-pointer hover:bg-muted/40">
                     <RadioGroupItem value="ultra" id="m-ultra" className="mt-0.5" />
                     <div>
                       <div className="text-sm font-medium">Ultra</div>
-                      <div className="text-xs text-muted-foreground">AI denoise. Best for low-res / faces. Up to 16×.</div>
+                      <div className="text-xs text-muted-foreground">{tr("AI denoise. Best for low-res / faces. Up to 16×.")}</div>
                     </div>
                   </label>
                 </RadioGroup>
@@ -216,8 +218,8 @@ export default function ImageUpscaleDialog({ open, onOpenChange, imageUrl, onRep
             <div className="space-y-3">
               <div className="rounded-md border border-border bg-muted/30 p-3 space-y-1.5">
                 <div className="flex items-center justify-between gap-2">
-                  <p className="text-xs font-medium uppercase tracking-wider text-muted-foreground">Model fallback chain</p>
-                  <Link to="/admin/models" className="text-[11px] text-brand hover:underline">Edit in /admin/models</Link>
+                  <p className="text-xs font-medium uppercase tracking-wider text-muted-foreground">{tr("Model fallback chain")}</p>
+                  <Link to="/admin/models" className="text-[11px] text-brand hover:underline">{tr("Edit in /admin/models")}</Link>
                 </div>
                 <ol className="space-y-1 text-xs">
                   {slots.image.map((s, i) => (
@@ -231,15 +233,15 @@ export default function ImageUpscaleDialog({ open, onOpenChange, imageUrl, onRep
                 </ol>
               </div>
               <div className="space-y-2">
-                <Label className="text-sm font-medium">Extra instructions (optional)</Label>
+                <Label className="text-sm font-medium">{tr("Extra instructions (optional)")}</Label>
                 <Textarea
                   value={extraInstructions}
                   onChange={(e) => setExtraInstructions(e.target.value)}
-                  placeholder="e.g. Keep the background pure white"
+                  placeholder={tr("e.g. Keep the background pure white")}
                   rows={3}
                 />
                 <p className="text-[11px] text-muted-foreground">
-                  Appended to the saved upscaling prompt. AI models do not change pixel dimensions deterministically.
+                  {tr("Appended to the saved upscaling prompt. AI models do not change pixel dimensions deterministically.")}
                 </p>
               </div>
             </div>
@@ -247,7 +249,7 @@ export default function ImageUpscaleDialog({ open, onOpenChange, imageUrl, onRep
 
           <div className="grid gap-4 sm:grid-cols-2">
             <div className="space-y-2">
-              <Label className="text-sm font-medium">Quality / target size</Label>
+              <Label className="text-sm font-medium">{tr("Quality / target size")}</Label>
               <Select value={String(targetSize)} onValueChange={(v) => setTargetSize(Number(v) as UpscaleTargetSize)}>
                 <SelectTrigger><SelectValue /></SelectTrigger>
                 <SelectContent>
@@ -268,7 +270,7 @@ export default function ImageUpscaleDialog({ open, onOpenChange, imageUrl, onRep
             </div>
             {engine === "picsart" && (
               <div className="space-y-2">
-                <Label className="text-sm font-medium">Output format</Label>
+                <Label className="text-sm font-medium">{tr("Output format")}</Label>
                 <Select value={format} onValueChange={(v) => setFormat(v as "JPG" | "PNG" | "WEBP")}>
                   <SelectTrigger><SelectValue /></SelectTrigger>
                   <SelectContent>
@@ -284,13 +286,13 @@ export default function ImageUpscaleDialog({ open, onOpenChange, imageUrl, onRep
 
         <DialogFooter className="gap-2 sm:gap-2">
           <Button variant="outline" onClick={() => onOpenChange(false)}>
-            Close
+            {tr("Close")}
           </Button>
           <Button onClick={handleGenerate} disabled={loading || !imageUrl} variant="secondary">
-            {loading ? <><Loader2 className="h-4 w-4 mr-1.5 animate-spin" /> Upscaling…</> : <><Sparkles className="h-4 w-4 mr-1.5" /> Generate</>}
+            {loading ? <><Loader2 className="h-4 w-4 mr-1.5 animate-spin" /> {tr("Upscaling…")}</> : <><Sparkles className="h-4 w-4 mr-1.5" /> {tr("Generate")}</>}
           </Button>
           <Button onClick={handleSave} disabled={!resultUrl}>
-            Use this image
+            {tr("Use this image")}
           </Button>
         </DialogFooter>
       </DialogContent>

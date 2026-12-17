@@ -1,3 +1,4 @@
+import { useAdminText } from "@/lib/adminText";
 import * as React from "react";
 import { Card } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
@@ -19,6 +20,7 @@ interface Props {
  * Stored as `hero_intervals = { [pageKey]: ms }` in site_settings.
  */
 export function HeroIntervalCard({ pageKey }: Props) {
+  const tr = useAdminText();
   const { data: intervals } = useSiteSetting<IntervalsMap>("hero_intervals", {});
   const { mutateAsync, isPending } = useUpdateSiteSetting();
   const { toast } = useToast();
@@ -38,9 +40,9 @@ export function HeroIntervalCard({ pageKey }: Props) {
     const next: IntervalsMap = { ...(intervals ?? {}), [pageKey]: ms };
     try {
       await mutateAsync({ key: "hero_intervals", value: next });
-      toast({ title: "Auto-advance interval saved", description: `Slides will change every ${ms / 1000}s.` });
+      toast({ title: tr("Auto-advance interval saved"), description: `Slides will change every ${ms / 1000}s.` });
     } catch (e: any) {
-      toast({ title: "Save failed", description: e.message, variant: "destructive" });
+      toast({ title: tr("Save failed"), description: e.message, variant: "destructive" });
     }
   };
 
@@ -51,15 +53,15 @@ export function HeroIntervalCard({ pageKey }: Props) {
           <Timer className="h-5 w-5" />
         </span>
         <div>
-          <Label className="text-sm font-semibold">Auto-advance interval</Label>
+          <Label className="text-sm font-semibold">{tr("Auto-advance interval")}</Label>
           <p className="text-xs text-muted-foreground">
-            How long each slide shows before the next one. Applies only to this landing page.
+            {tr("How long each slide shows before the next one. Applies only to this landing page.")}
           </p>
         </div>
       </div>
       <div className="flex items-end gap-2">
         <div>
-          <Label className="text-[11px] text-muted-foreground">Seconds</Label>
+          <Label className="text-[11px] text-muted-foreground">{tr("Seconds")}</Label>
           <Input
             type="number"
             step="0.5"
@@ -75,7 +77,7 @@ export function HeroIntervalCard({ pageKey }: Props) {
         </div>
         <Button onClick={save} disabled={!dirty || isPending} size="sm" className="gap-1">
           {isPending ? <Loader2 className="h-4 w-4 animate-spin" /> : <Save className="h-4 w-4" />}
-          Save
+          {tr("Save")}
         </Button>
       </div>
     </Card>

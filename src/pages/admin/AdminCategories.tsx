@@ -1,3 +1,4 @@
+import { useAdminText } from "@/lib/adminText";
 import { useEffect, useMemo, useState } from "react";
 import { Plus, Search, Trash2, Pencil, Upload, X, ImagePlus, CornerDownRight, FolderPlus, Tags } from "lucide-react";
 import { AdminPageHeader } from "@/components/admin/AdminPageHeader";
@@ -67,6 +68,7 @@ function descendantIds(rootId: string, categories: Category[]): Set<string> {
 }
 
 export default function AdminCategories() {
+  const tr = useAdminText();
   const { data: categories = [] } = useCategories();
   const { data: products = [] } = useProducts();
   const createMut = useCreateCategory();
@@ -142,7 +144,7 @@ export default function AdminCategories() {
             children.map((ch) => updateMut.mutateAsync({ id: ch.id, patch: { parentId: null } })),
           );
           await deleteMut.mutateAsync(c.id);
-          toast.success("Category deleted, subcategories moved to top-level");
+          toast.success(tr("Category deleted, subcategories moved to top-level"));
         } else {
           await bulkDeleteMut.mutateAsync([...children.map((ch) => ch.id), c.id]);
           toast.success(`Deleted ${children.length + 1} categories`);
@@ -154,7 +156,7 @@ export default function AdminCategories() {
     }
     if (!confirm(`Delete category "${c.nameEn}"? Products will keep their text category.`)) return;
     deleteMut.mutate(c.id, {
-      onSuccess: () => toast.success("Category deleted"),
+      onSuccess: () => toast.success(tr("Category deleted")),
       onError: (e: any) => toast.error(e.message),
     });
   };
@@ -178,12 +180,12 @@ export default function AdminCategories() {
       <AdminPageHeader
         eyebrow="Categories"
         eyebrowIcon={Tags}
-        title="Categories"
-        subtitle="Bilingual product categories with optional subcategories. Drag-free re-parenting via the editor."
+        title={tr("Categories")}
+        subtitle={tr("Bilingual product categories with optional subcategories. Drag-free re-parenting via the editor.")}
         gradient="cyan-sky-blue"
         actions={
           <Button onClick={() => setEditing({ mode: "new", parentId: null })} className="bg-brand hover:bg-brand/90 text-white gap-2">
-            <Plus className="h-4 w-4" /> Add category
+            <Plus className="h-4 w-4" /> {tr("Add category")}
           </Button>
         }
       />
@@ -193,11 +195,11 @@ export default function AdminCategories() {
         <div className="flex flex-wrap gap-3 items-center">
           <div className="relative flex-1 min-w-[200px]">
             <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
-            <Input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search by name or slug…" className="pl-9" />
+            <Input value={q} onChange={(e) => setQ(e.target.value)} placeholder={tr("Search by name or slug…")} className="pl-9" />
           </div>
           {selected.size > 0 && (
             <Button variant="destructive" size="sm" onClick={bulkDelete} className="gap-1.5">
-              <Trash2 className="h-3.5 w-3.5" /> Delete {selected.size}
+              <Trash2 className="h-3.5 w-3.5" /> {tr("Delete")} {selected.size}
             </Button>
           )}
         </div>
@@ -209,15 +211,15 @@ export default function AdminCategories() {
             <thead className="bg-muted/50 text-xs uppercase tracking-wider text-muted-foreground">
               <tr>
                 <th className="px-4 py-3 w-10"><Checkbox checked={allChecked} onCheckedChange={toggleAll} /></th>
-                <th className="text-left px-4 py-3 w-12">#</th>
-                <th className="text-left px-4 py-3">Image</th>
-                <th className="text-left px-4 py-3">English</th>
-                <th className="text-left px-4 py-3">Arabic</th>
-                <th className="text-left px-4 py-3">Slug</th>
-                <th className="text-left px-4 py-3">Order</th>
-                <th className="text-left px-4 py-3">Products</th>
-                <th className="text-left px-4 py-3">Active</th>
-                <th className="text-right px-4 py-3">Actions</th>
+                <th className="text-start px-4 py-3 w-12">#</th>
+                <th className="text-start px-4 py-3">{tr("Image")}</th>
+                <th className="text-start px-4 py-3">{tr("English")}</th>
+                <th className="text-start px-4 py-3">{tr("Arabic")}</th>
+                <th className="text-start px-4 py-3">{tr("Slug")}</th>
+                <th className="text-start px-4 py-3">{tr("Order")}</th>
+                <th className="text-start px-4 py-3">{tr("Products")}</th>
+                <th className="text-start px-4 py-3">{tr("Active")}</th>
+                <th className="text-end px-4 py-3">{tr("Actions")}</th>
               </tr>
             </thead>
             <tbody>
@@ -265,16 +267,16 @@ export default function AdminCategories() {
                           )
                         }
                       />
-                      <span className="text-xs text-muted-foreground">{c.isActive ? "Active" : "Inactive"}</span>
+                      <span className="text-xs text-muted-foreground">{c.isActive ? tr("Active") : tr("Inactive")}</span>
                     </div>
                   </td>
-                  <td className="px-4 py-3 text-right">
+                  <td className="px-4 py-3 text-end">
                     <div className="inline-flex gap-1">
                       {depth === 0 && (
                         <Button
                           variant="ghost"
                           size="sm"
-                          title="Add subcategory"
+                          title={tr("Add subcategory")}
                           onClick={() => setEditing({ mode: "new", parentId: c.id })}
                         >
                           <FolderPlus className="h-3.5 w-3.5" />
@@ -289,7 +291,7 @@ export default function AdminCategories() {
                 </tr>
               ))}
               {rows.length === 0 && (
-                <tr><td colSpan={10} className="text-center py-12 text-muted-foreground">No categories yet.</td></tr>
+                <tr><td colSpan={10} className="text-center py-12 text-muted-foreground">{tr("No categories yet.")}</td></tr>
               )}
             </tbody>
           </table>
@@ -306,10 +308,10 @@ export default function AdminCategories() {
           try {
             if (isNew) {
               await createMut.mutateAsync(input);
-              toast.success("Category created");
+              toast.success(tr("Category created"));
             } else if (editingCategory) {
               await updateMut.mutateAsync({ id: editingCategory.id, patch: input });
-              toast.success("Category updated");
+              toast.success(tr("Category updated"));
             }
             setEditing(null);
           } catch (e: any) {
@@ -331,6 +333,7 @@ function CategoryEditorDialog({
   onClose: () => void;
   onSave: (input: CategoryInput) => Promise<void> | void;
 }) {
+  const tr = useAdminText();
   const open = isNew || !!editingCategory;
   const [form, setForm] = useState<CategoryInput>(BLANK);
   const [uploading, setUploading] = useState(false);
@@ -389,7 +392,7 @@ function CategoryEditorDialog({
       // Validate aspect ratio (1:1 hint, allow any but warn)
       const url = await uploadCategoryImage(file);
       update("imageUrl", url);
-      toast.success("Image uploaded");
+      toast.success(tr("Image uploaded"));
     } catch (err: any) {
       toast.error(err.message);
     } finally {
@@ -405,7 +408,7 @@ function CategoryEditorDialog({
     try {
       const url = await uploadCategoryBanner(file);
       update("bannerUrl", url);
-      toast.success("Banner uploaded");
+      toast.success(tr("Banner uploaded"));
     } catch (err: any) {
       toast.error(err.message);
     } finally {
@@ -419,7 +422,7 @@ function CategoryEditorDialog({
       <DialogContent className="max-w-lg !grid-cols-1 grid-rows-[auto_1fr_auto] max-h-[90vh] p-0 gap-0 overflow-hidden">
         <DialogHeader>
           <DialogTitle className="px-6 pt-6">
-            {isNew ? (seedParentId ? "Add subcategory" : "Add category") : "Edit category"}
+            {isNew ? (seedParentId ? "Add subcategory" : "Add category") : tr("Edit category")}
           </DialogTitle>
         </DialogHeader>
         <div className="space-y-4 px-6 py-4 overflow-y-auto min-h-0">
@@ -432,7 +435,7 @@ function CategoryEditorDialog({
                     type="button"
                     onClick={() => update("imageUrl", "")}
                     className="absolute top-1 right-1 bg-destructive text-destructive-foreground rounded-full p-1"
-                    aria-label="Remove"
+                    aria-label={tr("Remove")}
                   >
                     <X className="h-3 w-3" />
                   </button>
@@ -444,7 +447,7 @@ function CategoryEditorDialog({
               )}
             </div>
             <div className="space-y-2 flex-1 min-w-0">
-              <p className="text-sm font-medium">Image (1:1 square)</p>
+              <p className="text-sm font-medium">{tr("Image (1:1 square)")}</p>
               <div className="flex gap-2">
                 <Input
                   value={form.imageUrl}
@@ -458,16 +461,16 @@ function CategoryEditorDialog({
                     "inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md border border-border bg-background text-sm cursor-pointer hover:bg-muted",
                     uploading && "opacity-50 pointer-events-none",
                   )}>
-                    <Upload className="h-3.5 w-3.5" /> {uploading ? "Uploading…" : "Upload"}
+                    <Upload className="h-3.5 w-3.5" /> {uploading ? tr("Uploading…") : tr("Upload")}
                   </span>
                 </Label>
               </div>
               <p className="text-[11px] text-muted-foreground">
-                Paste a URL above, or upload an image. 1:1 square recommended (PNG/JPG/WebP).
+                {tr("Paste a URL above, or upload an image. 1:1 square recommended (PNG/JPG/WebP).")}
               </p>
               {form.imageUrl && (
                 <p className="text-[11px] text-muted-foreground break-all">
-                  Currently: <span className="font-mono">{form.imageUrl}</span>
+                  {tr("Currently:")} <span className="font-mono">{form.imageUrl}</span>
                 </p>
               )}
             </div>
@@ -475,7 +478,7 @@ function CategoryEditorDialog({
 
           {/* Hero banner (19:6) */}
           <div className="space-y-2">
-            <p className="text-sm font-medium">Hero banner (19:6)</p>
+            <p className="text-sm font-medium">{tr("Hero banner (19:6)")}</p>
             <div className="relative w-full aspect-[19/6] rounded-xl overflow-hidden border border-border bg-muted">
               {form.bannerUrl ? (
                 <>
@@ -484,7 +487,7 @@ function CategoryEditorDialog({
                     type="button"
                     onClick={() => update("bannerUrl", "")}
                     className="absolute top-2 right-2 bg-destructive text-destructive-foreground rounded-full p-1"
-                    aria-label="Remove banner"
+                    aria-label={tr("Remove banner")}
                   >
                     <X className="h-3.5 w-3.5" />
                   </button>
@@ -492,7 +495,7 @@ function CategoryEditorDialog({
               ) : (
                 <div className="h-full w-full flex items-center justify-center text-muted-foreground gap-2">
                   <ImagePlus className="h-5 w-5" />
-                  <span className="text-xs">No banner — shown on /categories/{form.slug || "your-slug"}</span>
+                  <span className="text-xs">{tr("No banner — shown on /categories/")}{form.slug || "your-slug"}</span>
                 </div>
               )}
             </div>
@@ -509,26 +512,26 @@ function CategoryEditorDialog({
                   "inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md border border-border bg-background text-sm cursor-pointer hover:bg-muted",
                   uploadingBanner && "opacity-50 pointer-events-none",
                 )}>
-                  <Upload className="h-3.5 w-3.5" /> {uploadingBanner ? "Uploading…" : "Upload"}
+                  <Upload className="h-3.5 w-3.5" /> {uploadingBanner ? tr("Uploading…") : tr("Upload")}
                 </span>
               </Label>
             </div>
             <p className="text-[11px] text-muted-foreground">
-              Recommended: 1900×600 px (19:6 aspect ratio). Paste a URL or upload an image.
+              {tr("Recommended: 1900×600 px (19:6 aspect ratio). Paste a URL or upload an image.")}
             </p>
           </div>
 
           <div className="grid grid-cols-2 gap-3">
             <div className="space-y-1.5">
-              <Label className="text-xs">Name (English) *</Label>
+              <Label className="text-xs">{tr("Name (English) *")}</Label>
               <Input value={form.nameEn} onChange={(e) => onNameEnChange(e.target.value)} required />
             </div>
             <div className="space-y-1.5">
-              <Label className="text-xs">Name (Arabic)</Label>
+              <Label className="text-xs">{tr("Name (Arabic)")}</Label>
               <Input value={form.nameAr} onChange={(e) => update("nameAr", e.target.value)} dir="rtl" />
             </div>
             <div className="space-y-1.5 col-span-2">
-              <Label className="text-xs">Slug *</Label>
+              <Label className="text-xs">{tr("Slug *")}</Label>
               <Input
                 value={form.slug}
                 onChange={(e) => { setSlugTouched(true); update("slug", slugify(e.target.value)); }}
@@ -537,30 +540,30 @@ function CategoryEditorDialog({
               />
             </div>
             <div className="space-y-1.5 col-span-2">
-              <Label className="text-xs">Parent category</Label>
+              <Label className="text-xs">{tr("Parent category")}</Label>
               <Select
                 value={form.parentId ?? TOP_LEVEL_VALUE}
                 onValueChange={(v) => update("parentId", v === TOP_LEVEL_VALUE ? null : v)}
               >
                 <SelectTrigger>
-                  <SelectValue placeholder="— Top-level —" />
+                  <SelectValue placeholder={tr("— Top-level —")} />
                 </SelectTrigger>
                 <SelectContent>
-                  <SelectItem value={TOP_LEVEL_VALUE}>— Top-level —</SelectItem>
+                  <SelectItem value={TOP_LEVEL_VALUE}>{tr("— Top-level —")}</SelectItem>
                   {parentOptions.map((c) => (
                     <SelectItem key={c.id} value={c.id}>
                       {c.nameEn}
-                      {c.parentId ? "  ·  (currently a subcategory)" : ""}
+                      {c.parentId ? tr("· (currently a subcategory)") : ""}
                     </SelectItem>
                   ))}
                 </SelectContent>
               </Select>
               <p className="text-[11px] text-muted-foreground">
-                Leave as Top-level to make this a parent category. Pick another category to make it a subcategory or to transfer it under a different parent.
+                {tr("Leave as Top-level to make this a parent category. Pick another category to make it a subcategory or to transfer it under a different parent.")}
               </p>
             </div>
             <div className="space-y-1.5">
-              <Label className="text-xs">Sort order</Label>
+              <Label className="text-xs">{tr("Sort order")}</Label>
               <Input type="number" value={form.sortOrder}
                 onChange={(e) => update("sortOrder", parseInt(e.target.value) || 0)} />
             </div>
@@ -568,15 +571,15 @@ function CategoryEditorDialog({
               <div className="flex items-center gap-2">
                 <Checkbox id="active" checked={form.isActive}
                   onCheckedChange={(v) => update("isActive", !!v)} />
-                <Label htmlFor="active" className="text-sm cursor-pointer">Active</Label>
+                <Label htmlFor="active" className="text-sm cursor-pointer">{tr("Active")}</Label>
               </div>
               <div className="flex items-center gap-2">
                 <Switch id="show-in-carousel" checked={form.showInCarousel}
                   onCheckedChange={(v) => update("showInCarousel", v)} />
                 <Label htmlFor="show-in-carousel" className="text-sm cursor-pointer">
-                  Show in main carousel
+                  {tr("Show in main carousel")}
                   <span className="block text-[11px] text-muted-foreground font-normal">
-                    Appears on the home and brand pages carousel
+                    {tr("Appears on the home and brand pages carousel")}
                   </span>
                 </Label>
               </div>
@@ -584,7 +587,7 @@ function CategoryEditorDialog({
           </div>
         </div>
         <DialogFooter className="px-6 py-4 border-t border-border bg-background flex-row justify-end gap-2 shrink-0">
-          <Button variant="outline" onClick={onClose} disabled={saving}>Cancel</Button>
+          <Button variant="outline" onClick={onClose} disabled={saving}>{tr("Cancel")}</Button>
           <Button
             type="button"
             style={{
@@ -602,7 +605,7 @@ function CategoryEditorDialog({
               }
             }}
           >
-            {saving ? "Saving…" : "Save"}
+            {saving ? tr("Saving…") : tr("Save")}
           </Button>
         </DialogFooter>
       </DialogContent>

@@ -1,3 +1,4 @@
+import { useAdminText } from "@/lib/adminText";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Loader2, RotateCcw, Save } from "lucide-react";
@@ -52,6 +53,7 @@ function useOrderWhatsAppLog() {
  * overwrite the email settings; messages are sent by the order-whatsapp-dispatch worker.
  */
 export function OrderWhatsAppTab() {
+  const tr = useAdminText();
   const settingQ = useSiteSetting<Partial<OrderWhatsAppSettings> | null>(ORDER_WHATSAPP_SETTINGS_KEY, null);
   const update = useUpdateSiteSetting();
   const logQ = useOrderWhatsAppLog();
@@ -77,7 +79,7 @@ export function OrderWhatsAppTab() {
   const save = () => {
     const payload = { ...draft, follow_up_days: clampFollowUpDays(draft.follow_up_days) };
     update.mutate({ key: ORDER_WHATSAPP_SETTINGS_KEY, value: payload }, {
-      onSuccess: () => { setDraft(payload); setSaved(payload); toast.success("WhatsApp settings saved"); },
+      onSuccess: () => { setDraft(payload); setSaved(payload); toast.success(tr("WhatsApp settings saved")); },
       onError: (e: unknown) => toast.error((e as Error)?.message ?? "Failed to save"),
     });
   };
@@ -89,42 +91,41 @@ export function OrderWhatsAppTab() {
   };
 
   if (settingQ.isLoading) {
-    return <div className="flex items-center gap-2 text-muted-foreground"><Loader2 className="h-4 w-4 animate-spin" /> Loading WhatsApp settings…</div>;
+    return <div className="flex items-center gap-2 text-muted-foreground"><Loader2 className="h-4 w-4 animate-spin" /> {tr("Loading WhatsApp settings…")}</div>;
   }
 
   return (
     <div className="space-y-8">
       <div className="flex items-center justify-end gap-2">
-        {dirty && <span className="text-xs text-muted-foreground">Unsaved changes</span>}
+        {dirty && <span className="text-xs text-muted-foreground">{tr("Unsaved changes")}</span>}
         <Button onClick={save} disabled={!dirty || update.isPending} className="bg-brand hover:bg-brand/90 text-white">
           {update.isPending ? <Loader2 className="h-4 w-4 mr-2 animate-spin" /> : <Save className="h-4 w-4 mr-2" />}
-          Save WhatsApp settings
+          {tr("Save WhatsApp settings")}
         </Button>
       </div>
 
-      <SectionCard title="Delivery" description="Sent from the WhatsApp number paired in the inbox, so every message also appears there.">
+      <SectionCard title={tr("Delivery")} description={tr("Sent from the WhatsApp number paired in the inbox, so every message also appears there.")}>
         <div className="flex items-center justify-between gap-4">
           <div>
-            <Label htmlFor="order-whatsapp-enabled">Enabled</Label>
+            <Label htmlFor="order-whatsapp-enabled">{tr("Enabled")}</Label>
             <p className="text-xs text-muted-foreground">
-              Turn on both this switch and Order confirmation to send customer confirmations through Evolution.
-              Cash on delivery uses a built-in message. Manage staff recipients in Team alerts.
+              {tr("Turn on both this switch and Order confirmation to send customer confirmations through Evolution. Cash on delivery uses a built-in message. Manage staff recipients in Team alerts.")}
             </p>
           </div>
           <Switch id="order-whatsapp-enabled" checked={draft.enabled} onCheckedChange={(v) => setDraft({ ...draft, enabled: v })} />
         </div>
         <div className="grid gap-4 md:grid-cols-2 pt-2">
           <div className="space-y-1.5">
-            <Label className="text-xs">Message language</Label>
+            <Label className="text-xs">{tr("Message language")}</Label>
             <Select value={draft.language} onValueChange={(v) => setDraft({ ...draft, language: v as OrderWhatsAppSettings["language"] })}>
-              <SelectTrigger aria-label="Message language"><SelectValue /></SelectTrigger>
+              <SelectTrigger aria-label={tr("Message language")}><SelectValue /></SelectTrigger>
               <SelectContent>
-                <SelectItem value="order">Follow the order's language</SelectItem>
+                <SelectItem value="order">{tr("Follow the order's language")}</SelectItem>
                 <SelectItem value="ar">العربية</SelectItem>
-                <SelectItem value="en">English</SelectItem>
+                <SelectItem value="en">{tr("English")}</SelectItem>
               </SelectContent>
             </Select>
-            <p className="text-xs text-muted-foreground">Orders placed before languages were recorded get Arabic.</p>
+            <p className="text-xs text-muted-foreground">{tr("Orders placed before languages were recorded get Arabic.")}</p>
           </div>
         </div>
         <div className="grid gap-4 md:grid-cols-3 pt-2">
@@ -140,7 +141,7 @@ export function OrderWhatsAppTab() {
               </div>
               {kind === "follow_up" && (
                 <div className="space-y-1.5">
-                  <Label htmlFor="order-whatsapp-days" className="text-xs">Days after delivery</Label>
+                  <Label htmlFor="order-whatsapp-days" className="text-xs">{tr("Days after delivery")}</Label>
                   <Input id="order-whatsapp-days" type="number" min={1} max={60} value={draft.follow_up_days}
                     onChange={(e) => setDraft({ ...draft, follow_up_days: Number(e.target.value) })} />
                 </div>
@@ -151,7 +152,7 @@ export function OrderWhatsAppTab() {
       </SectionCard>
 
       <div className="grid gap-6 lg:grid-cols-2 items-start">
-        <SectionCard title="Templates" description="Plain text. Leave a template empty to use the built-in default.">
+        <SectionCard title={tr("Templates")} description={tr("Plain text. Leave a template empty to use the built-in default.")}>
           <div className="flex flex-wrap items-center gap-3">
             <Tabs value={kindTab} onValueChange={(v) => setKindTab(v as OrderWhatsAppKind)}>
               <TabsList>
@@ -166,7 +167,7 @@ export function OrderWhatsAppTab() {
             onChange={setTemplate} onReset={resetTemplate} rtl={editLang === "ar"} />
         </SectionCard>
         <div className="lg:sticky lg:top-6">
-          <SectionCard title="Preview" description="Rendered with a sample order.">
+          <SectionCard title={tr("Preview")} description={tr("Rendered with a sample order.")}>
             <div className="rounded-xl bg-[#e5ddd5] dark:bg-muted p-4">
               <p dir={editLang === "ar" ? "rtl" : "ltr"} data-testid="order-whatsapp-preview"
                 className="ms-auto max-w-[85%] whitespace-pre-wrap rounded-lg bg-[#dcf8c6] dark:bg-emerald-900/60 px-3 py-2 text-sm shadow-sm">
@@ -177,7 +178,7 @@ export function OrderWhatsAppTab() {
         </div>
       </div>
 
-      <SectionCard title="Recent sends" description="One row per message, including messages that were skipped or could not be confirmed.">
+      <SectionCard title={tr("Recent sends")} description={tr("One row per message, including messages that were skipped or could not be confirmed.")}>
         <MessageLog query={logQ} />
       </SectionCard>
     </div>
@@ -185,19 +186,20 @@ export function OrderWhatsAppTab() {
 }
 
 function MessageLog({ query }: { query: ReturnType<typeof useOrderWhatsAppLog> }) {
-  if (query.isLoading) return <div className="flex items-center gap-2 text-sm text-muted-foreground"><Loader2 className="h-4 w-4 animate-spin" /> Loading…</div>;
-  if (query.error) return <p role="alert" className="text-sm text-destructive">Could not load the message log.</p>;
-  if (!query.data?.length) return <p className="text-sm text-muted-foreground">No WhatsApp messages yet.</p>;
+  const tr = useAdminText();
+  if (query.isLoading) return <div className="flex items-center gap-2 text-sm text-muted-foreground"><Loader2 className="h-4 w-4 animate-spin" /> {tr("Loading…")}</div>;
+  if (query.error) return <p role="alert" className="text-sm text-destructive">{tr("Could not load the message log.")}</p>;
+  if (!query.data?.length) return <p className="text-sm text-muted-foreground">{tr("No WhatsApp messages yet.")}</p>;
   return (
     <div className="overflow-x-auto">
       <table className="w-full text-sm">
         <thead>
           <tr className="text-left text-xs text-muted-foreground border-b border-border">
-            <th className="py-2 pr-4 font-medium">When</th>
-            <th className="py-2 pr-4 font-medium">Message</th>
-            <th className="py-2 pr-4 font-medium">Lang</th>
-            <th className="py-2 pr-4 font-medium">Recipient</th>
-            <th className="py-2 pr-4 font-medium">Status</th>
+            <th className="py-2 pr-4 font-medium">{tr("When")}</th>
+            <th className="py-2 pr-4 font-medium">{tr("Message")}</th>
+            <th className="py-2 pr-4 font-medium">{tr("Lang")}</th>
+            <th className="py-2 pr-4 font-medium">{tr("Recipient")}</th>
+            <th className="py-2 pr-4 font-medium">{tr("Status")}</th>
           </tr>
         </thead>
         <tbody>
@@ -237,6 +239,7 @@ function LanguageToggle({ value, onChange }: { value: OrderWhatsAppLang; onChang
 function TemplateEditor({ value, isCustom, onChange, onReset, rtl }: {
   value: string; isCustom: boolean; onChange: (value: string) => void; onReset: () => void; rtl: boolean;
 }) {
+  const tr = useAdminText();
   const ref = useRef<HTMLTextAreaElement>(null);
   const insertToken = (token: string) => {
     const el = ref.current;
@@ -250,10 +253,10 @@ function TemplateEditor({ value, isCustom, onChange, onReset, rtl }: {
     <div className="space-y-4">
       <div className="space-y-1.5">
         <div className="flex items-center justify-between">
-          <Label htmlFor="order-whatsapp-template" className="text-xs">Message</Label>
+          <Label htmlFor="order-whatsapp-template" className="text-xs">{tr("Message")}</Label>
           {isCustom && (
             <button type="button" onClick={onReset} className="text-xs text-muted-foreground hover:text-foreground inline-flex items-center gap-1">
-              <RotateCcw className="h-3 w-3" /> Reset to default
+              <RotateCcw className="h-3 w-3" /> {tr("Reset to default")}
             </button>
           )}
         </div>
@@ -261,7 +264,7 @@ function TemplateEditor({ value, isCustom, onChange, onReset, rtl }: {
           maxLength={4096} dir={rtl ? "rtl" : "ltr"} className="text-sm" />
       </div>
       <div className="space-y-1.5">
-        <Label className="text-xs">Placeholders — click to insert</Label>
+        <Label className="text-xs">{tr("Placeholders — click to insert")}</Label>
         <div className="flex flex-wrap gap-1.5">
           {ORDER_WHATSAPP_TOKENS.map((token) => (
             <button key={token} type="button" onClick={() => insertToken(token)}

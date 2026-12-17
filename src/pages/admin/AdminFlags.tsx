@@ -1,3 +1,4 @@
+import { useAdminText } from "@/lib/adminText";
 import { useEffect, useMemo, useState } from "react";
 import { Eye, EyeOff, Loader2, Save, MoveHorizontal, Sparkles, Images, PlayCircle, Flag, ShieldAlert, ShoppingCart, CreditCard, Store } from "lucide-react";
 import { Textarea } from "@/components/ui/textarea";
@@ -42,6 +43,7 @@ import { cn } from "@/lib/utils";
 
 
 export default function AdminFlags() {
+  const tr = useAdminText();
   const { data, isLoading } = usePriceVisibility();
   const update = useUpdatePriceVisibility();
   const [draft, setDraft] = useState<PriceVisibility | null>(null);
@@ -53,7 +55,7 @@ export default function AdminFlags() {
   if (isLoading || !draft) {
     return (
       <div className="p-8 flex items-center gap-2 text-muted-foreground">
-        <Loader2 className="h-4 w-4 animate-spin" /> Loading flags…
+        <Loader2 className="h-4 w-4 animate-spin" /> {tr("Loading flags…")}
       </div>
     );
   }
@@ -67,7 +69,7 @@ export default function AdminFlags() {
   const save = async () => {
     try {
       await update.mutateAsync(draft);
-      toast.success("Flags saved");
+      toast.success(tr("Flags saved"));
     } catch (e) {
       toast.error(e instanceof Error ? e.message : "Failed to save");
     }
@@ -80,14 +82,14 @@ export default function AdminFlags() {
       <AdminPageHeader
         eyebrow="Flags"
         eyebrowIcon={Flag}
-        title="Site flags"
-        subtitle="Site-wide toggles: e-commerce availability, home page carousel auto-scroll, image compression on upload, and price visibility."
+        title={tr("Site flags")}
+        subtitle={tr("Site-wide toggles: e-commerce availability, home page carousel auto-scroll, image compression on upload, and price visibility.")}
         gradient="emerald-teal-cyan"
         actions={
           <>
             {dirty && (
               <Button variant="ghost" onClick={reset}>
-                Discard
+                {tr("Discard")}
               </Button>
             )}
             <Button
@@ -100,7 +102,7 @@ export default function AdminFlags() {
               ) : (
                 <Save className="h-4 w-4 mr-2" />
               )}
-              Save changes
+              {tr("Save changes")}
             </Button>
           </>
         }
@@ -124,15 +126,15 @@ export default function AdminFlags() {
       <Card className="p-5 mb-6 border-brand/30 bg-brand-soft/40">
         <FlagRow
           icon={draft.global ? <EyeOff className="h-5 w-5" /> : <Eye className="h-5 w-5" />}
-          title="Hide all prices (global)"
-          description="Overrides every brand. When ON, no prices are shown anywhere on the storefront."
+          title={tr("Hide all prices (global)")}
+          description={tr("Overrides every brand. When ON, no prices are shown anywhere on the storefront.")}
           value={draft.global}
           onChange={setGlobal}
         />
       </Card>
 
       <h2 className="text-sm font-semibold uppercase tracking-wider text-muted-foreground mb-3">
-        Per-brand price visibility
+        {tr("Per-brand price visibility")}
       </h2>
       <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3">
         {BRAND_LIST.map((b) => {
@@ -148,7 +150,7 @@ export default function AdminFlags() {
                   <p className="font-semibold truncate">{b.name}</p>
                   <p className="text-xs text-muted-foreground mt-0.5">
                     {overridden
-                      ? "Hidden by global flag"
+                      ? tr("Hidden by global flag")
                       : hidden
                         ? "Prices hidden — Contact button shown"
                         : "Prices visible"}
@@ -176,6 +178,7 @@ export default function AdminFlags() {
  * object would silently drop the other flags.
  */
 function EcommerceModeCard() {
+  const tr = useAdminText();
   const { data, isLoading } = useSiteSetting<unknown>(ECOMMERCE_MODE_KEY, null);
   const saved = useMemo(() => resolveEcommerceMode(data).mode, [data]);
   const update = useUpdateSiteSetting();
@@ -190,7 +193,7 @@ function EcommerceModeCard() {
   if (!draft) {
     return (
       <Card className="p-5 mb-6 flex items-center gap-2 text-muted-foreground">
-        <Loader2 className="h-4 w-4 animate-spin" /> Loading e-commerce settings…
+        <Loader2 className="h-4 w-4 animate-spin" /> {tr("Loading e-commerce settings…")}
       </Card>
     );
   }
@@ -203,7 +206,7 @@ function EcommerceModeCard() {
     update.mutate(
       { key: ECOMMERCE_MODE_KEY, value: draft },
       {
-        onSuccess: () => toast.success("E-commerce settings saved"),
+        onSuccess: () => toast.success(tr("E-commerce settings saved")),
         onError: (e: Error) => toast.error(e.message || "Failed to save"),
       },
     );
@@ -223,14 +226,12 @@ function EcommerceModeCard() {
           <ShieldAlert className="h-5 w-5" />
         </div>
         <div className="min-w-0 flex-1">
-          <p className="font-semibold">E-commerce availability</p>
+          <p className="font-semibold">{tr("E-commerce availability")}</p>
           <p className="text-sm text-muted-foreground mt-0.5">
-            Close the buying path while waiting on Ministry of Health approval. The catalogue stays
-            online — visitors keep browsing products and are pointed to Contact us instead.
+            {tr("Close the buying path while waiting on Ministry of Health approval. The catalogue stays online — visitors keep browsing products and are pointed to Contact us instead.")}
           </p>
           <p className="text-xs text-muted-foreground mt-2">
-            Enforced in the database as well as the storefront, so orders cannot be placed by any
-            route. Admins can still create orders from the dashboard.
+            {tr("Enforced in the database as well as the storefront, so orders cannot be placed by any route. Admins can still create orders from the dashboard.")}
           </p>
         </div>
       </div>
@@ -238,24 +239,24 @@ function EcommerceModeCard() {
       <div className="space-y-2">
         <FlagRow
           icon={<Store className="h-5 w-5" />}
-          title="Selling enabled (master)"
-          description="Off closes everything at once: no Add to cart, no cart icon, no checkout page."
+          title={tr("Selling enabled (master)")}
+          description={tr("Off closes everything at once: no Add to cart, no cart icon, no checkout page.")}
           value={draft.shoppingEnabled}
           onChange={(v) => set("shoppingEnabled", v)}
         />
         <div className="border-t border-border/60 pt-3" />
         <FlagRow
           icon={<ShoppingCart className="h-5 w-5" />}
-          title="Add to cart buttons"
-          description="Off replaces every Add to cart button with a Contact us enquiry button."
+          title={tr("Add to cart buttons")}
+          description={tr("Off replaces every Add to cart button with a Contact us enquiry button.")}
           value={draft.shoppingEnabled && draft.addToCartEnabled}
           disabled={!draft.shoppingEnabled}
           onChange={(v) => set("addToCartEnabled", v)}
         />
         <FlagRow
           icon={<CreditCard className="h-5 w-5" />}
-          title="Checkout and payment"
-          description="Off lets shoppers keep a cart but blocks placing and paying for an order."
+          title={tr("Checkout and payment")}
+          description={tr("Off lets shoppers keep a cart but blocks placing and paying for an order.")}
           value={draft.shoppingEnabled && draft.checkoutEnabled}
           disabled={!draft.shoppingEnabled}
           onChange={(v) => set("checkoutEnabled", v)}
@@ -264,7 +265,7 @@ function EcommerceModeCard() {
 
       <div className="grid gap-3 sm:grid-cols-2 mt-5">
         <div>
-          <Label htmlFor="hold-notice-en" className="text-xs">Notice shown to shoppers (English)</Label>
+          <Label htmlFor="hold-notice-en" className="text-xs">{tr("Notice shown to shoppers (English)")}</Label>
           <Textarea
             id="hold-notice-en"
             rows={3}
@@ -275,7 +276,7 @@ function EcommerceModeCard() {
           />
         </div>
         <div>
-          <Label htmlFor="hold-notice-ar" className="text-xs">Notice shown to shoppers (Arabic)</Label>
+          <Label htmlFor="hold-notice-ar" className="text-xs">{tr("Notice shown to shoppers (Arabic)")}</Label>
           <Textarea
             id="hold-notice-ar"
             rows={3}
@@ -288,13 +289,13 @@ function EcommerceModeCard() {
         </div>
       </div>
       <p className="text-[11px] text-muted-foreground mt-1.5">
-        Leave blank to use the built-in wording shown as placeholder text.
+        {tr("Leave blank to use the built-in wording shown as placeholder text.")}
       </p>
 
       <div className="flex items-center justify-end gap-2 mt-4">
         {dirty && (
           <Button variant="ghost" onClick={() => setDraft(saved)} disabled={update.isPending}>
-            Discard
+            {tr("Discard")}
           </Button>
         )}
         <Button
@@ -307,7 +308,7 @@ function EcommerceModeCard() {
           ) : (
             <Save className="h-4 w-4 mr-2" />
           )}
-          Save e-commerce settings
+          {tr("Save e-commerce settings")}
         </Button>
       </div>
     </Card>
@@ -315,6 +316,7 @@ function EcommerceModeCard() {
 }
 
 function HomeCarouselAutoscrollCard() {
+  const tr = useAdminText();
   const { data: autoscroll = DEFAULT_HOME_CAROUSEL_AUTOSCROLL } =
     useSiteSetting<HomeCarouselAutoscroll>(
       HOME_CAROUSEL_AUTOSCROLL_KEY,
@@ -327,7 +329,7 @@ function HomeCarouselAutoscrollCard() {
     update.mutate(
       { key: HOME_CAROUSEL_AUTOSCROLL_KEY, value: next },
       {
-        onSuccess: () => toast.success("Saved"),
+        onSuccess: () => toast.success(tr("Saved")),
         onError: (e: any) => toast.error(e?.message ?? "Failed to save"),
       },
     );
@@ -337,16 +339,16 @@ function HomeCarouselAutoscrollCard() {
     <Card className="p-5 mb-6">
       <div className="flex items-center gap-2 mb-3">
         <MoveHorizontal className="h-4 w-4 text-brand" />
-        <h2 className="font-semibold text-sm">Home page carousels — auto-scroll</h2>
+        <h2 className="font-semibold text-sm">{tr("Home page carousels — auto-scroll")}</h2>
       </div>
       <p className="text-xs text-muted-foreground mb-4">
-        Turn off to pause the auto-scrolling animation. Visitors can still scroll the cards manually.
+        {tr("Turn off to pause the auto-scrolling animation. Visitors can still scroll the cards manually.")}
       </p>
       <div className="grid gap-3 sm:grid-cols-2">
         <label className="flex items-center justify-between gap-3 rounded-lg border border-border bg-background/60 px-3 py-2.5">
           <div>
-            <Label className="cursor-pointer">Brands cards carousel</Label>
-            <p className="text-[11px] text-muted-foreground mt-0.5">Home page brand tiles marquee</p>
+            <Label className="cursor-pointer">{tr("Brands cards carousel")}</Label>
+            <p className="text-[11px] text-muted-foreground mt-0.5">{tr("Home page brand tiles marquee")}</p>
           </div>
           <Switch
             checked={!!autoscroll.brands}
@@ -356,8 +358,8 @@ function HomeCarouselAutoscrollCard() {
         </label>
         <label className="flex items-center justify-between gap-3 rounded-lg border border-border bg-background/60 px-3 py-2.5">
           <div>
-            <Label className="cursor-pointer">Category cards carousel</Label>
-            <p className="text-[11px] text-muted-foreground mt-0.5">Home page categories marquee</p>
+            <Label className="cursor-pointer">{tr("Category cards carousel")}</Label>
+            <p className="text-[11px] text-muted-foreground mt-0.5">{tr("Home page categories marquee")}</p>
           </div>
           <Switch
             checked={!!autoscroll.categories}
@@ -371,6 +373,7 @@ function HomeCarouselAutoscrollCard() {
 }
 
 function LoadingPageCard() {
+  const tr = useAdminText();
   const { data: enabled = true, isLoading } = useLoaderPageEnabled();
   const update = useUpdateSiteSetting();
 
@@ -378,7 +381,7 @@ function LoadingPageCard() {
     update.mutate(
       { key: LOADER_PAGE_ENABLED_KEY, value: v },
       {
-        onSuccess: () => toast.success("Saved"),
+        onSuccess: () => toast.success(tr("Saved")),
         onError: (e: any) => toast.error(e?.message ?? "Failed to save"),
       },
     );
@@ -391,9 +394,9 @@ function LoadingPageCard() {
           <PlayCircle className="h-5 w-5" />
         </div>
         <div className="min-w-0 flex-1">
-          <p className="font-semibold">Intro loading page</p>
+          <p className="font-semibold">{tr("Intro loading page")}</p>
           <p className="text-sm text-muted-foreground mt-0.5">
-            When off, visitors skip the intro loading page and go straight to the Curemed home page.
+            {tr("When off, visitors skip the intro loading page and go straight to the Curemed home page.")}
           </p>
         </div>
         <Switch
@@ -407,6 +410,7 @@ function LoadingPageCard() {
 }
 
 function PicsartEngineCard() {
+  const tr = useAdminText();
   const { data: enabled = true, isLoading } = usePicsartEngineEnabled();
   const update = useUpdateSiteSetting();
 
@@ -414,7 +418,7 @@ function PicsartEngineCard() {
     update.mutate(
       { key: PICSART_ENGINE_ENABLED_KEY, value: v },
       {
-        onSuccess: () => toast.success("Saved"),
+        onSuccess: () => toast.success(tr("Saved")),
         onError: (e: any) => toast.error(e?.message ?? "Failed to save"),
       },
     );
@@ -427,9 +431,9 @@ function PicsartEngineCard() {
           <Sparkles className="h-5 w-5" />
         </div>
         <div className="min-w-0 flex-1">
-          <p className="font-semibold">PICSART upscale engine</p>
+          <p className="font-semibold">{tr("PICSART upscale engine")}</p>
           <p className="text-sm text-muted-foreground mt-0.5">
-            Show the PICSART option in single and bulk upscale dialogs. When off, only the AI engine is available.
+            {tr("Show the PICSART option in single and bulk upscale dialogs. When off, only the AI engine is available.")}
           </p>
         </div>
         <Switch
@@ -443,6 +447,7 @@ function PicsartEngineCard() {
 }
 
 function ProductCardHoverCard() {
+  const tr = useAdminText();
   const { data: cfg = DEFAULT_PRODUCT_CARD_HOVER, isLoading } = useProductCardHover();
   const update = useUpdateSiteSetting();
   const [interval, setIntervalVal] = useState<string>(String(cfg.intervalSec ?? 1));
@@ -455,7 +460,7 @@ function ProductCardHoverCard() {
     update.mutate(
       { key: PRODUCT_CARD_HOVER_KEY, value: next },
       {
-        onSuccess: () => toast.success("Saved"),
+        onSuccess: () => toast.success(tr("Saved")),
         onError: (e: any) => toast.error(e?.message ?? "Failed to save"),
       },
     );
@@ -483,9 +488,9 @@ function ProductCardHoverCard() {
           <Images className="h-5 w-5" />
         </div>
         <div className="min-w-0 flex-1">
-          <p className="font-semibold">Product card hover animation</p>
+          <p className="font-semibold">{tr("Product card hover animation")}</p>
           <p className="text-sm text-muted-foreground mt-0.5">
-            Choose how product cards animate when a visitor hovers over them.
+            {tr("Choose how product cards animate when a visitor hovers over them.")}
           </p>
         </div>
       </div>
@@ -499,22 +504,22 @@ function ProductCardHoverCard() {
         <label className="flex items-start gap-3 rounded-lg border border-border bg-background/60 px-3 py-2.5 cursor-pointer">
           <RadioGroupItem value="swap" id="hover-swap" className="mt-0.5" />
           <div className="flex-1">
-            <Label htmlFor="hover-swap" className="cursor-pointer">First &amp; second image only</Label>
+            <Label htmlFor="hover-swap" className="cursor-pointer">{tr("First &amp; second image only")}</Label>
             <p className="text-[11px] text-muted-foreground mt-0.5">
-              On hover, fade from the main image to the second gallery image.
+              {tr("On hover, fade from the main image to the second gallery image.")}
             </p>
           </div>
         </label>
         <label className="flex items-start gap-3 rounded-lg border border-border bg-background/60 px-3 py-2.5 cursor-pointer">
           <RadioGroupItem value="loop" id="hover-loop" className="mt-0.5" />
           <div className="flex-1">
-            <Label htmlFor="hover-loop" className="cursor-pointer">Infinite loop through all images</Label>
+            <Label htmlFor="hover-loop" className="cursor-pointer">{tr("Infinite loop through all images")}</Label>
             <p className="text-[11px] text-muted-foreground mt-0.5">
-              While hovered, cycle through every product image and loop back to the first.
+              {tr("While hovered, cycle through every product image and loop back to the first.")}
             </p>
             {cfg.mode === "loop" && (
               <div className="mt-3 flex items-center gap-2">
-                <Label htmlFor="hover-interval" className="text-xs">Seconds between images</Label>
+                <Label htmlFor="hover-interval" className="text-xs">{tr("Seconds between images")}</Label>
                 <Input
                   id="hover-interval"
                   type="number"

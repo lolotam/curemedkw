@@ -1,3 +1,4 @@
+import { useAdminText } from "@/lib/adminText";
 // Shipa — the admin integrations page.
 //
 // What this page is
@@ -52,6 +53,7 @@ const SHIPA_OPERATIONS_TABS = [
 ] as const;
 
 export default function AdminIntegrations() {
+  const tr = useAdminText();
   const [tab, setTab] = useState<ShipaOperationsTab | "settings">("settings");
   const {
     settingsState,
@@ -110,7 +112,7 @@ export default function AdminIntegrations() {
         {(settingsFailed || errorMessage !== null) && (
           <Notice
             title={settingsFailed
-              ? "The Shipa configuration could not be read"
+              ? tr("The Shipa configuration could not be read")
               : conflict
               ? "Nothing was saved"
               : "The request could not be confirmed"}
@@ -119,7 +121,7 @@ export default function AdminIntegrations() {
             {settingsFailed && (
               <>
                 <p className="mt-2">
-                  Nothing is shown as configured, because nothing could be confirmed. Try again.
+                  {tr("Nothing is shown as configured, because nothing could be confirmed. Try again.")}
                 </p>
                 <Button
                   type="button"
@@ -129,7 +131,7 @@ export default function AdminIntegrations() {
                   onClick={() => void loadSettings()}
                   disabled={busy}
                 >
-                  <RefreshCw className="mr-2 h-4 w-4" /> Try again
+                  <RefreshCw className="mr-2 h-4 w-4" /> {tr("Try again")}
                 </Button>
               </>
             )}
@@ -141,7 +143,7 @@ export default function AdminIntegrations() {
                 className="mt-3"
                 onClick={() => setReloadDialogOpen(true)}
               >
-                Reload the stored configuration
+                {tr("Reload the stored configuration")}
               </Button>
             )}
           </Notice>
@@ -158,15 +160,13 @@ export default function AdminIntegrations() {
         )}
 
         {automaticAlreadyEnabled && !heartbeatCurrent && (
-          <Notice tone="warning" title="The scheduler receipt is not current">
-            Automatic dispatch stays enabled exactly as it is saved. Work that is already queued
-            keeps waiting and is dispatched once the scheduler runs again — nothing is cancelled and
-            nothing is silently switched off.
+          <Notice tone="warning" title={tr("The scheduler receipt is not current")}>
+            {tr("Automatic dispatch stays enabled exactly as it is saved. Work that is already queued keeps waiting and is dispatched once the scheduler runs again — nothing is cancelled and nothing is silently switched off.")}
           </Notice>
         )}
 
         <AdminGlassCard
-          title="Shipa delivery"
+          title={tr("Shipa delivery")}
           gradient="emerald-teal-cyan"
           action={<ShipaStatusBadges settings={saved} />}
         >
@@ -175,12 +175,12 @@ export default function AdminIntegrations() {
               settingsFailed
                 ? (
                   <p className="text-sm text-muted-foreground">
-                    Configuration is unavailable. Retry the read above.
+                    {tr("Configuration is unavailable. Retry the read above.")}
                   </p>
                 )
                 : (
                   <div className="flex items-center gap-2 text-sm text-muted-foreground">
-                    <Loader2 className="h-4 w-4 animate-spin" /> Loading the Shipa configuration…
+                    <Loader2 className="h-4 w-4 animate-spin" /> {tr("Loading the Shipa configuration…")}
                   </div>
                 )
             )
@@ -212,7 +212,7 @@ export default function AdminIntegrations() {
                 />
 
                 <section className="space-y-5 border-t border-border pt-6">
-                  <h3 className="text-sm font-semibold">Environment configuration</h3>
+                  <h3 className="text-sm font-semibold">{tr("Environment configuration")}</h3>
                   <ShipaEnvironmentPicker
                     environment={editorEnvironment}
                     busy={busy}
@@ -246,7 +246,7 @@ export default function AdminIntegrations() {
 
                 {editorCredential !== null && (
                   <section className="space-y-4 border-t border-border pt-6">
-                    <h3 className="text-sm font-semibold">API key</h3>
+                    <h3 className="text-sm font-semibold">{tr("API key")}</h3>
                     <ShipaCredentialPanel
                       environment={editorEnvironment}
                       credential={editorCredential}
@@ -262,7 +262,7 @@ export default function AdminIntegrations() {
                 )}
 
                 <section className="space-y-4 border-t border-border pt-6">
-                  <h3 className="text-sm font-semibold">Readiness and verification</h3>
+                  <h3 className="text-sm font-semibold">{tr("Readiness and verification")}</h3>
                   <ShipaReadinessPanel
                     state={readinessState.status}
                     readiness={readiness}
@@ -278,7 +278,7 @@ export default function AdminIntegrations() {
                     onRetry={() => void refreshReadiness()}
                   />
                   {readinessPending && (
-                    <p className="text-xs text-muted-foreground">Refreshing the readiness facts…</p>
+                    <p className="text-xs text-muted-foreground">{tr("Refreshing the readiness facts…")}</p>
                   )}
                 </section>
               </div>
@@ -300,8 +300,8 @@ export default function AdminIntegrations() {
 
   return (
     <AdminPageShell
-      title="Integrations"
-      subtitle="Monitor Shipa Sandbox shipments and manage delivery settings."
+      title={tr("Integrations")}
+      subtitle={tr("Monitor Shipa Sandbox shipments and manage delivery settings.")}
       eyebrow="Integrations"
       eyebrowIcon={Plug}
       gradient="emerald-teal-cyan"
@@ -315,19 +315,19 @@ export default function AdminIntegrations() {
           {pending === "reload"
             ? <Loader2 className="mr-2 h-4 w-4 animate-spin" />
             : <RefreshCw className="mr-2 h-4 w-4" />}
-          Reload
+          {tr("Reload")}
         </Button>
       )}
     >
       <Tabs value={tab} onValueChange={(value) => setTab(value as typeof tab)} className="space-y-5">
-        <TabsList aria-label="Shipa integration" className="h-auto w-full flex-wrap justify-start gap-1 p-1.5">
+        <TabsList aria-label={tr("Shipa integration")} className="h-auto w-full flex-wrap justify-start gap-1 p-1.5">
           {SHIPA_OPERATIONS_TABS.map(([value, label, Icon]) => (
             <TabsTrigger key={value} value={value} className="min-h-10 gap-2">
-              <Icon className="h-4 w-4" aria-hidden />{label}
+              <Icon className="h-4 w-4" aria-hidden />{tr(label)}
             </TabsTrigger>
           ))}
           <TabsTrigger value="settings" className="min-h-10 gap-2">
-            <Plug className="h-4 w-4" aria-hidden />Settings
+            <Plug className="h-4 w-4" aria-hidden />{tr("Settings")}
           </TabsTrigger>
         </TabsList>
         {tab !== "settings" && (

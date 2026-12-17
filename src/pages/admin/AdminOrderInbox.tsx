@@ -1,3 +1,4 @@
+import { useAdminText } from "@/lib/adminText";
 import { useEffect, useRef, useState } from "react";
 import { useInfiniteQuery, useQuery, useQueryClient } from "@tanstack/react-query";
 import { AlertCircle, FileText, Inbox, Mail, Mails, Pencil, RefreshCw, RotateCcw, Search, Send, ShieldAlert, Trash2 } from "lucide-react";
@@ -43,6 +44,7 @@ function toggleIds(current: Set<string>, ids: string[]) {
 }
 
 export default function AdminOrderInbox() {
+  const tr = useAdminText();
   const client = useQueryClient();
   const [input, setInput] = useState("");
   const [search, setSearch] = useState("");
@@ -197,45 +199,45 @@ export default function AdminOrderInbox() {
   return <div className="w-full min-w-0 space-y-4 p-3 sm:p-6 lg:p-8">
     <header className="flex flex-wrap items-end justify-between gap-3">
       <div>
-        <h1 className="text-2xl font-bold tracking-tight sm:text-3xl">Email</h1>
-        <p className="mt-1 text-sm text-muted-foreground">General mail and order conversations</p>
+        <h1 className="text-2xl font-bold tracking-tight sm:text-3xl">{tr("Email")}</h1>
+        <p className="mt-1 text-sm text-muted-foreground">{tr("General mail and order conversations")}</p>
       </div>
       <div className="flex flex-wrap gap-2">
         <Button variant="outline" size="sm" className="gap-2" disabled={refreshing} onClick={refresh}>
-          <RefreshCw aria-hidden="true" className={cn("size-4", refreshing && "animate-spin")} /> Refresh
+          <RefreshCw aria-hidden="true" className={cn("size-4", refreshing && "animate-spin")} /> {tr("Refresh")}
         </Button>
         <Button size="sm" className="gap-2" disabled={!enabled} onClick={() => {
           setComposer({ id: crypto.randomUUID(), payload: { mode: "compose", to: "", subject: "", body: "" } });
-        }}><Pencil aria-hidden="true" className="size-4" /> Compose</Button>
+        }}><Pencil aria-hidden="true" className="size-4" /> {tr("Compose")}</Button>
       </div>
     </header>
 
-    {page && !page.enabled && <p role="status" className="rounded-xl border bg-muted/35 px-4 py-3 text-sm">Sending is disabled. Existing email is available to view.</p>}
+    {page && !page.enabled && <p role="status" className="rounded-xl border bg-muted/35 px-4 py-3 text-sm">{tr("Sending is disabled. Existing email is available to view.")}</p>}
     {notice && <p role="status" className="rounded-lg border bg-muted/30 px-3 py-2 text-sm">{notice}</p>}
     {error && <p role="alert" className="rounded-lg border border-destructive/30 px-3 py-2 text-sm text-destructive">{error}</p>}
 
     <div className="overflow-hidden rounded-2xl border bg-card shadow-sm">
       <div className="flex flex-wrap items-center justify-between gap-3 border-b bg-muted/25 p-3 sm:p-4">
-        <nav aria-label="Mail folders" className="flex flex-wrap gap-1">
+        <nav aria-label={tr("Mail folders")} className="flex flex-wrap gap-1">
           {FOLDERS.map(({ value, label, icon: Icon }) => {
             const count = value === "unread" ? page?.unread : value === "held" ? page?.held : 0;
             return <Button key={value} type="button" size="sm" variant={folder === value ? "secondary" : "ghost"} className="gap-1.5 px-2 sm:px-3"
               aria-pressed={folder === value} disabled={busy} onClick={() => chooseFolder(value)}>
-              <Icon aria-hidden="true" className="size-4" /> {label}{!!count && <span className="text-xs tabular-nums text-muted-foreground"> ({count})</span>}
+              <Icon aria-hidden="true" className="size-4" /> {tr(label)}{!!count && <span className="text-xs tabular-nums text-muted-foreground"> ({count})</span>}
             </Button>;
           })}
         </nav>
         <div className="relative w-full sm:max-w-72">
           <Search aria-hidden="true" className="pointer-events-none absolute start-3 top-2.5 size-4 text-muted-foreground" />
-          <Input ref={searchInput} aria-label="Search email" placeholder={folder === "drafts" ? "Search drafts" : "Search email"} value={input} maxLength={200}
+          <Input ref={searchInput} aria-label={tr("Search email")} placeholder={folder === "drafts" ? tr("Search drafts") : tr("Search email")} value={input} maxLength={200}
             className="h-9 bg-background ps-9" onChange={(event) => { setInput(event.target.value); setChecked(EMPTY_IDS); }} />
         </div>
       </div>
 
-      {folder === "drafts" ? <section aria-label="Drafts" className="min-h-64">
-        {drafts.isPending && <p role="status" className="p-4 text-sm text-muted-foreground">Loading drafts…</p>}
-        {drafts.isError && <p role="alert" className="p-4 text-sm text-destructive">Could not load drafts. Use Refresh to try again.</p>}
-        {drafts.isSuccess && !filteredDrafts.length && <MailEmpty>{search ? "No drafts match your search." : "No saved drafts."}</MailEmpty>}
+      {folder === "drafts" ? <section aria-label={tr("Drafts")} className="min-h-64">
+        {drafts.isPending && <p role="status" className="p-4 text-sm text-muted-foreground">{tr("Loading drafts…")}</p>}
+        {drafts.isError && <p role="alert" className="p-4 text-sm text-destructive">{tr("Could not load drafts. Use Refresh to try again.")}</p>}
+        {drafts.isSuccess && !filteredDrafts.length && <MailEmpty>{search ? tr("No drafts match your search.") : tr("No saved drafts.")}</MailEmpty>}
         <ul className="divide-y">
           {filteredDrafts.map(({ draft, payload }) => <li key={draft.id} className="flex min-w-0 flex-wrap items-center gap-2 px-3 py-2 sm:px-4">
             <button type="button" className="min-w-0 flex-1 space-y-1 rounded-lg p-2 text-start text-sm hover:bg-muted/50"
@@ -243,32 +245,32 @@ export default function AdminOrderInbox() {
               <bdi className="block truncate font-medium">{payload.subject || "(No subject)"}</bdi>
               <span className="block truncate text-xs text-muted-foreground"><bdi>{payload.to || (payload.mode === "reply" ? "Reply draft" : "No recipient")}</bdi> · <MailTime value={draft.updated_at} /></span>
             </button>
-            {deleteDraftId === draft.id ? <div className="flex flex-wrap items-center gap-2" role="group" aria-label="Confirm draft deletion">
-              <Button variant="destructive" size="sm" disabled={busy} onClick={() => void deleteDraft(draft.id)}>Delete draft</Button>
-              <Button variant="ghost" size="sm" disabled={busy} onClick={() => setDeleteDraftId(null)}>Cancel</Button>
+            {deleteDraftId === draft.id ? <div className="flex flex-wrap items-center gap-2" role="group" aria-label={tr("Confirm draft deletion")}>
+              <Button variant="destructive" size="sm" disabled={busy} onClick={() => void deleteDraft(draft.id)}>{tr("Delete draft")}</Button>
+              <Button variant="ghost" size="sm" disabled={busy} onClick={() => setDeleteDraftId(null)}>{tr("Cancel")}</Button>
             </div> : <Button variant="ghost" size="icon" disabled={busy} aria-label={"Delete draft " + (payload.subject || "(No subject)")}
               onClick={() => setDeleteDraftId(draft.id)}><Trash2 aria-hidden="true" className="size-4" /></Button>}
           </li>)}
         </ul>
       </section> : <div className="grid min-w-0 lg:h-[clamp(30rem,67dvh,58rem)] lg:grid-cols-[minmax(15rem,20rem)_minmax(0,1fr)] lg:grid-rows-[minmax(0,1fr)]">
-        <section aria-label="Conversations" className={cn("min-w-0 flex-col lg:border-e", selected ? "hidden lg:flex" : "flex")}>
+        <section aria-label={tr("Conversations")} className={cn("min-w-0 flex-col lg:border-e", selected ? "hidden lg:flex" : "flex")}>
           {threads.length > 0 && <div className="flex min-h-12 flex-wrap items-center gap-2 border-b px-4 py-2 text-sm">
             <label className="flex items-center gap-2 text-muted-foreground">
               <input type="checkbox" className="size-4 accent-primary" disabled={busy || !threadMessageIds.length} checked={allChecked}
                 onChange={() => setChecked(toggleIds(checked, threadMessageIds))} />
-              Select loaded
+              {tr("Select loaded")}
             </label>
             {checked.size > 0 && <Button variant="outline" size="sm" className="gap-2" disabled={busy || checked.size > 100}
               onClick={() => void mailAction([...checked])}>
               {trash ? <RotateCcw aria-hidden="true" className="size-4" /> : <Trash2 aria-hidden="true" className="size-4" />}
-              {trash ? "Restore" : "Trash"} {checked.size} selected
+              {trash ? tr("Restore") : tr("Trash")} {checked.size} {tr("selected")}
             </Button>}
-            {checked.size > 100 && <p role="status" className="w-full text-xs text-muted-foreground">Select up to 100 messages per action.</p>}
+            {checked.size > 100 && <p role="status" className="w-full text-xs text-muted-foreground">{tr("Select up to 100 messages per action.")}</p>}
           </div>}
           <div className="min-h-0 overflow-y-auto">
-            {list.isPending && <p role="status" className="p-4 text-sm text-muted-foreground">Loading conversations…</p>}
-            {list.isError && <p role="alert" className="p-4 text-sm text-destructive">Could not load conversations. Use Refresh to try again.</p>}
-            {list.isSuccess && !threads.length && <MailEmpty>{search ? "No conversations match your search." : "No conversations in this folder."}</MailEmpty>}
+            {list.isPending && <p role="status" className="p-4 text-sm text-muted-foreground">{tr("Loading conversations…")}</p>}
+            {list.isError && <p role="alert" className="p-4 text-sm text-destructive">{tr("Could not load conversations. Use Refresh to try again.")}</p>}
+            {list.isSuccess && !threads.length && <MailEmpty>{search ? tr("No conversations match your search.") : tr("No conversations in this folder.")}</MailEmpty>}
             <ul className="divide-y">
               {threads.map((entry) => {
                 const ids = entry.message_ids ?? [];
@@ -285,7 +287,7 @@ export default function AdminOrderInbox() {
                     </span>
                     <bdi className={cn("block truncate", entry.unread ? "font-bold" : "font-medium")}>{entry.subject || "(No subject)"}</bdi>
                     <span className="flex flex-wrap items-center gap-1.5">
-                      {entry.unread && <span className="flex items-center gap-1 text-xs font-medium text-primary"><span aria-hidden="true" className="size-1.5 rounded-full bg-current" />Unread</span>}
+                      {entry.unread && <span className="flex items-center gap-1 text-xs font-medium text-primary"><span aria-hidden="true" className="size-1.5 rounded-full bg-current" />{tr("Unread")}</span>}
                       {entry.order_number && <span className="text-xs text-muted-foreground"><bdi>#{entry.order_number}</bdi></span>}
                       {entry.status !== "received" && entry.status !== "sent" && <MailStatus status={entry.status} />}
                     </span>
@@ -294,7 +296,7 @@ export default function AdminOrderInbox() {
               })}
             </ul>
             {list.hasNextPage && <Button variant="ghost" className="m-2" disabled={list.isFetching}
-              onClick={() => void list.fetchNextPage()}>{list.isFetchingNextPage ? "Loading…" : "Load more"}</Button>}
+              onClick={() => void list.fetchNextPage()}>{list.isFetchingNextPage ? tr("Loading…") : tr("Load more")}</Button>}
           </div>
         </section>
         {selected ? <MailThread key={selected} detail={detail} held={held} loading={open.isPending} error={open.isError} trash={trash}
@@ -306,10 +308,10 @@ export default function AdminOrderInbox() {
             setComposer({ id: crypto.randomUUID(), payload: { mode: "reply", threadId: thread.id, to: "", subject: thread.subject, body: "" } });
           }}
           onForward={(message) => setComposer(forwardSeed(thread?.subject || message.subject, message, detail?.email ?? ""))} />
-          : <div className="hidden place-items-center bg-muted/15 lg:grid"><MailEmpty>Select a conversation to read its messages.</MailEmpty></div>}
+          : <div className="hidden place-items-center bg-muted/15 lg:grid"><MailEmpty>{tr("Select a conversation to read its messages.")}</MailEmpty></div>}
       </div>}
     </div>
-    {!!thread?.unread && readError === JSON.stringify([selected, thread.last_id]) && <p role="status" className="text-sm text-muted-foreground">Could not mark this conversation as read. Refresh to retry.</p>}
+    {!!thread?.unread && readError === JSON.stringify([selected, thread.last_id]) && <p role="status" className="text-sm text-muted-foreground">{tr("Could not mark this conversation as read. Refresh to retry.")}</p>}
     {composer && <MailComposer key={composer.id} seed={composer} enabled={enabled} onClose={() => setComposer(null)} notify={setNotice} />}
   </div>;
 }

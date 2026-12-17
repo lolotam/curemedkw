@@ -1,3 +1,4 @@
+import { useAdminText } from "@/lib/adminText";
 import * as React from "react";
 import { Card } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
@@ -34,20 +35,21 @@ import {
 import { BRAND_LIST } from "@/lib/brands";
 
 export default function AdminBranding() {
+  const tr = useAdminText();
   return (
     <div className="p-6 md:p-10 max-w-4xl mx-auto space-y-6">
       <AdminPageHeader
         eyebrow="Branding"
         eyebrowIcon={Palette}
-        title="Branding"
-        subtitle="Paste a URL for your site logo and favicon. Changes apply immediately across the site."
+        title={tr("Branding")}
+        subtitle={tr("Paste a URL for your site logo and favicon. Changes apply immediately across the site.")}
         gradient="sky-violet-pink"
       />
 
 
       <BrandingField
-        title="Site logo"
-        description="Used in the site header, footer (main page), and admin login. Recommended: PNG or SVG with transparent background, at least 200px tall."
+        title={tr("Site logo")}
+        description={tr("Used in the site header, footer (main page), and admin login. Recommended: PNG or SVG with transparent background, at least 200px tall.")}
         settingKey={BRANDING_LOGO_KEY}
         useValue={useBrandingLogo}
         previewClassName="h-20 w-auto max-w-[260px] object-contain"
@@ -58,8 +60,8 @@ export default function AdminBranding() {
       <RemoveWhiteBgToggle />
 
       <BrandingField
-        title="Favicon"
-        description="Shown in the browser tab. Recommended: square PNG, ICO, or SVG (32×32 or larger)."
+        title={tr("Favicon")}
+        description={tr("Shown in the browser tab. Recommended: square PNG, ICO, or SVG (32×32 or larger).")}
         settingKey={BRANDING_FAVICON_KEY}
         useValue={useBrandingFavicon}
         previewClassName="h-8 w-8 object-contain"
@@ -73,12 +75,11 @@ export default function AdminBranding() {
       <LoaderBarControl />
 
       <div className="pt-4">
-        <h2 className="text-xl font-bold">Per-brand page logos</h2>
+        <h2 className="text-xl font-bold">{tr("Per-brand page logos")}</h2>
         <p className="text-sm text-muted-foreground mt-1">
-          Each brand has two logos: a <strong>Header logo</strong> shown in the header on that
-          brand's pages (e.g. <span className="font-mono">/flexitol</span>), and a{" "}
-          <strong>Card logo</strong> shown inside the brand tile in the "Our brands" carousel on{" "}
-          <span className="font-mono">/curemed</span>. Leave empty to use the built-in defaults.
+          {tr("Each brand has two logos: a")} <strong>{tr("Header logo")}</strong> {tr("shown in the header on that brand's pages (e.g.")} <span className="font-mono">/flexitol</span>{tr("), and a")}{" "}
+          <strong>{tr("Card logo")}</strong> {tr("shown inside the brand tile in the \"Our brands\" carousel on")}{" "}
+          <span className="font-mono">/curemed</span>{tr(". Leave empty to use the built-in defaults.")}
         </p>
       </div>
 
@@ -86,7 +87,7 @@ export default function AdminBranding() {
         <div key={b.key} className="space-y-3">
           <h3 className="text-base font-semibold pl-1">{b.name}</h3>
           <BrandingField
-            title="Header logo"
+            title={tr("Header logo")}
             description={`Shown in the site header on /${b.slug} and its sub-pages.`}
             settingKey={BRANDING_BRAND_LOGO_KEY(b.key)}
             useValue={() => useBrandingBrandLogo(b.key)}
@@ -95,7 +96,7 @@ export default function AdminBranding() {
             uploadPrefix={`brand-${b.key}-header`}
           />
           <BrandingField
-            title="Card logo"
+            title={tr("Card logo")}
             description={`Shown inside the ${b.name} tile in the "Our brands" carousel on /curemed.`}
             settingKey={BRANDING_BRAND_CARD_LOGO_KEY(b.key)}
             useValue={() => useBrandingBrandCardLogo(b.key)}
@@ -120,6 +121,7 @@ interface FieldProps {
 }
 
 function BrandingField({ title, description, settingKey, useValue, previewClassName, showTransparencyCheck, uploadPrefix }: FieldProps) {
+  const tr = useAdminText();
   const { data: saved, isLoading } = useValue();
   const update = useUpdateSiteSetting();
   const [draft, setDraft] = React.useState("");
@@ -163,7 +165,7 @@ function BrandingField({ title, description, settingKey, useValue, previewClassN
       setTouched(false);
       toast.success(`${title} updated`);
     } catch (e: any) {
-      toast.error("Save failed", { description: e?.message ?? "Unknown error" });
+      toast.error(tr("Save failed"), { description: e?.message ?? "Unknown error" });
     }
   };
 
@@ -175,7 +177,7 @@ function BrandingField({ title, description, settingKey, useValue, previewClassN
       setTouched(false);
       toast.success(`${title} reset to default`);
     } catch (e: any) {
-      toast.error("Reset failed", { description: e?.message ?? "Unknown error" });
+      toast.error(tr("Reset failed"), { description: e?.message ?? "Unknown error" });
     }
   };
 
@@ -184,12 +186,12 @@ function BrandingField({ title, description, settingKey, useValue, previewClassN
     e.target.value = ""; // allow re-picking the same file
     if (!file) return;
     if (!file.type.startsWith("image/")) {
-      toast.error("Invalid file", { description: "Please pick an image (PNG, SVG, WebP, JPEG, ICO)." });
+      toast.error(tr("Invalid file"), { description: tr("Please pick an image (PNG, SVG, WebP, JPEG, ICO).") });
       return;
     }
     const MAX = 4 * 1024 * 1024;
     if (file.size > MAX) {
-      toast.error("File too large", { description: "Maximum size is 4 MB." });
+      toast.error(tr("File too large"), { description: tr("Maximum size is 4 MB.") });
       return;
     }
     setUploading(true);
@@ -200,7 +202,7 @@ function BrandingField({ title, description, settingKey, useValue, previewClassN
       setTouched(false);
       toast.success(`${title} uploaded and saved`);
     } catch (err: any) {
-      toast.error("Upload failed", { description: err?.message ?? "Unknown error" });
+      toast.error(tr("Upload failed"), { description: err?.message ?? "Unknown error" });
     } finally {
       setUploading(false);
     }
@@ -215,7 +217,7 @@ function BrandingField({ title, description, settingKey, useValue, previewClassN
 
       <div className="space-y-4">
         <div className="space-y-2">
-          <Label className="text-xs">Image URL</Label>
+          <Label className="text-xs">{tr("Image URL")}</Label>
           <div className="flex gap-2">
             <Input
               value={draft}
@@ -240,11 +242,11 @@ function BrandingField({ title, description, settingKey, useValue, previewClassN
               className="gap-1 shrink-0"
             >
               {uploading ? <Loader2 className="h-4 w-4 animate-spin" /> : <Upload className="h-4 w-4" />}
-              Upload
+              {tr("Upload")}
             </Button>
           </div>
           <p className="text-[11px] text-muted-foreground">
-            Paste a URL above, or upload a file (PNG / SVG / WebP / JPEG / ICO, max 4 MB). Uploads are saved automatically.
+            {tr("Paste a URL above, or upload a file (PNG / SVG / WebP / JPEG / ICO, max 4 MB). Uploads are saved automatically.")}
           </p>
           {!looksValid && (
             <p className="text-[11px] text-amber-600 inline-flex items-center gap-1">
@@ -255,40 +257,38 @@ function BrandingField({ title, description, settingKey, useValue, previewClassN
           {showTransparencyCheck && trimmed && contentType && (
             <p className={`text-[11px] inline-flex items-center gap-1 ${isJpeg ? "text-amber-600" : "text-muted-foreground"}`}>
               {isJpeg ? <XCircle className="h-3 w-3" /> : <CheckCircle2 className="h-3 w-3" />}
-              Server returns <span className="font-mono">{contentType}</span>
+              {tr("Server returns")} <span className="font-mono">{contentType}</span>
               {isJpeg && " — JPEG cannot be transparent. Re-upload as PNG/SVG."}
               {!isJpeg && isTransparentCapable && " — format supports transparency."}
             </p>
           )}
           {probing && (
             <p className="text-[11px] text-muted-foreground inline-flex items-center gap-1">
-              <Loader2 className="h-3 w-3 animate-spin" /> Checking image format…
+              <Loader2 className="h-3 w-3 animate-spin" /> {tr("Checking image format…")}
             </p>
           )}
           {saved && (
             <p className="text-[11px] text-muted-foreground break-all">
-              Currently saved: <span className="font-mono">{saved}</span>
+              {tr("Currently saved:")} <span className="font-mono">{saved}</span>
             </p>
           )}
         </div>
 
         {showTransparencyCheck ? (
           <div className="space-y-2">
-            <Label className="text-xs">Transparency check</Label>
+            <Label className="text-xs">{tr("Transparency check")}</Label>
             <div className="grid grid-cols-2 gap-3">
-              <PreviewTile label="Checkerboard (true transparency)" tileClass="checkerboard-bg">
-                {trimmed ? <img src={trimmed} alt="Preview" className={previewClassName} /> : <EmptyHint />}
+              <PreviewTile label={tr("Checkerboard (true transparency)")} tileClass="checkerboard-bg">
+                {trimmed ? <img src={trimmed} alt={tr("Preview")} className={previewClassName} /> : <EmptyHint />}
               </PreviewTile>
-              <PreviewTile label="Dark surface" tileClass="bg-slate-900">
-                {trimmed ? <img src={trimmed} alt="Preview" className={previewClassName} /> : <EmptyHint dark />}
+              <PreviewTile label={tr("Dark surface")} tileClass="bg-slate-900">
+                {trimmed ? <img src={trimmed} alt={tr("Preview")} className={previewClassName} /> : <EmptyHint dark />}
               </PreviewTile>
             </div>
             <p className="text-[11px] text-muted-foreground inline-flex items-start gap-1.5 pt-1">
               <Info className="h-3 w-3 mt-0.5 shrink-0" />
               <span>
-                If you see a <strong>white box</strong> behind the logo on either tile, the PNG itself
-                is not transparent — re-export it from your design tool with a transparent background,
-                or enable the workaround below.
+                {tr("If you see a")} <strong>{tr("white box")}</strong> {tr("behind the logo on either tile, the PNG itself is not transparent — re-export it from your design tool with a transparent background, or enable the workaround below.")}
               </span>
             </p>
           </div>
@@ -297,12 +297,12 @@ function BrandingField({ title, description, settingKey, useValue, previewClassN
             {trimmed ? (
               <img
                 src={trimmed}
-                alt="Preview"
+                alt={tr("Preview")}
                 className={previewClassName}
                 onError={(e) => { (e.currentTarget as HTMLImageElement).style.opacity = "0.3"; }}
               />
             ) : (
-              <span className="text-[11px] text-muted-foreground">No image</span>
+              <span className="text-[11px] text-muted-foreground">{tr("No image")}</span>
             )}
           </div>
         )}
@@ -317,7 +317,7 @@ function BrandingField({ title, description, settingKey, useValue, previewClassN
           disabled={update.isPending || (!saved && !draft)}
           className="gap-1"
         >
-          <RotateCcw className="h-4 w-4" /> Reset to default
+          <RotateCcw className="h-4 w-4" /> {tr("Reset to default")}
         </Button>
         <Button
           type="button"
@@ -327,7 +327,7 @@ function BrandingField({ title, description, settingKey, useValue, previewClassN
           className="gap-1"
         >
           {update.isPending ? <Loader2 className="h-4 w-4 animate-spin" /> : <Save className="h-4 w-4" />}
-          Save
+          {tr("Save")}
         </Button>
       </div>
     </Card>
@@ -335,6 +335,7 @@ function BrandingField({ title, description, settingKey, useValue, previewClassN
 }
 
 function LoaderBarControl() {
+  const tr = useAdminText();
   const { data: saved } = useLoaderBarSettings();
   const update = useUpdateSiteSetting();
   const initial = saved ?? LOADER_BAR_DEFAULTS;
@@ -351,7 +352,7 @@ function LoaderBarControl() {
       {
         onSuccess: () => {
           setTouched(false);
-          toast.success("Loader bar updated");
+          toast.success(tr("Loader bar updated"));
         },
         onError: (e: any) => toast.error(e?.message || "Failed to update"),
       },
@@ -372,19 +373,17 @@ function LoaderBarControl() {
   return (
     <Card className="p-5 space-y-5">
       <div>
-        <h3 className="text-base font-semibold">Loading page — gradient progress bar</h3>
+        <h3 className="text-base font-semibold">{tr("Loading page — gradient progress bar")}</h3>
         <p className="text-sm text-muted-foreground mt-1 max-w-xl">
-          Controls the duration, position and width of the loading bar shown on top of the
-          intro video. Same logic as the H1 / H2 / CTA position controls in the hero slides:
-          X and Y are percentages of the screen, with 50% being centered.
+          {tr("Controls the duration, position and width of the loading bar shown on top of the intro video. Same logic as the H1 / H2 / CTA position controls in the hero slides: X and Y are percentages of the screen, with 50% being centered.")}
         </p>
       </div>
 
       <div className="flex items-center justify-between rounded-md border border-border p-3">
         <div>
-          <Label className="text-sm font-medium">Show progress bar</Label>
+          <Label className="text-sm font-medium">{tr("Show progress bar")}</Label>
           <p className="text-xs text-muted-foreground mt-0.5">
-            Toggle off to hide the gradient bar on the loading splash.
+            {tr("Toggle off to hide the gradient bar on the loading splash.")}
           </p>
         </div>
         <Switch
@@ -401,7 +400,7 @@ function LoaderBarControl() {
 
       <fieldset disabled={cfg.visible === false} className={cfg.visible === false ? "opacity-50 space-y-5" : "space-y-5"}>
       <SliderRow
-        label="Animation duration"
+        label={tr("Animation duration")}
         valueLabel={`${(cfg.durationMs / 1000).toFixed(1)} s`}
         min={1000}
         max={8000}
@@ -411,7 +410,7 @@ function LoaderBarControl() {
         onCommit={(v) => commit({ ...cfg, durationMs: v })}
       />
       <SliderRow
-        label="Horizontal position (X)"
+        label={tr("Horizontal position (X)")}
         valueLabel={`${cfg.positionX}%`}
         min={0}
         max={100}
@@ -421,7 +420,7 @@ function LoaderBarControl() {
         onCommit={(v) => commit({ ...cfg, positionX: v })}
       />
       <SliderRow
-        label="Vertical position (Y)"
+        label={tr("Vertical position (Y)")}
         valueLabel={`${cfg.positionY}%`}
         min={0}
         max={100}
@@ -431,7 +430,7 @@ function LoaderBarControl() {
         onCommit={(v) => commit({ ...cfg, positionY: v })}
       />
       <SliderRow
-        label="Bar width"
+        label={tr("Bar width")}
         valueLabel={`${cfg.widthPx} px`}
         min={120}
         max={600}
@@ -442,7 +441,7 @@ function LoaderBarControl() {
       />
 
       <div className="space-y-1.5">
-        <Label className="text-xs">Position preview</Label>
+        <Label className="text-xs">{tr("Position preview")}</Label>
         <div className="relative w-full aspect-video rounded-lg bg-slate-900 overflow-hidden border border-border">
           <div
             className="absolute -translate-x-1/2 -translate-y-1/2"
@@ -459,7 +458,7 @@ function LoaderBarControl() {
 
       <div className="flex items-center gap-2">
         <Button variant="outline" size="sm" onClick={reset} disabled={update.isPending}>
-          <RotateCcw className="h-3.5 w-3.5 mr-1.5" /> Reset to defaults
+          <RotateCcw className="h-3.5 w-3.5 mr-1.5" /> {tr("Reset to defaults")}
         </Button>
         {update.isPending && <Loader2 className="h-4 w-4 animate-spin text-muted-foreground" />}
       </div>
@@ -516,10 +515,12 @@ function PreviewTile({ label, tileClass, children }: { label: string; tileClass:
 }
 
 function EmptyHint({ dark }: { dark?: boolean }) {
-  return <span className={`text-[11px] ${dark ? "text-slate-400" : "text-muted-foreground"}`}>No image</span>;
+  const tr = useAdminText();
+  return <span className={`text-[11px] ${dark ? "text-slate-400" : "text-muted-foreground"}`}>{tr("No image")}</span>;
 }
 
 function RemoveWhiteBgToggle() {
+  const tr = useAdminText();
   const { data: enabled = false } = useBrandingLogoRemoveBg();
   const update = useUpdateSiteSetting();
 
@@ -528,7 +529,7 @@ function RemoveWhiteBgToggle() {
       await update.mutateAsync({ key: BRANDING_LOGO_REMOVE_BG_KEY, value: next });
       toast.success(next ? "White background removal enabled" : "White background removal disabled");
     } catch (e: any) {
-      toast.error("Update failed", { description: e?.message ?? "Unknown error" });
+      toast.error(tr("Update failed"), { description: e?.message ?? "Unknown error" });
     }
   };
 
@@ -536,12 +537,9 @@ function RemoveWhiteBgToggle() {
     <Card className="p-5">
       <div className="flex items-start justify-between gap-4">
         <div className="space-y-1">
-          <h3 className="text-sm font-semibold">Workaround: remove white background from logo</h3>
+          <h3 className="text-sm font-semibold">{tr("Workaround: remove white background from logo")}</h3>
           <p className="text-xs text-muted-foreground max-w-prose">
-            If your logo file has a white background baked in (not truly transparent), enable this to
-            visually drop the white using a CSS blend mode. <strong>Tradeoff:</strong> very light parts of
-            the logo may also disappear and colored logos can look washed out. The proper fix is to
-            re-export the logo as a true transparent PNG or SVG.
+            {tr("If your logo file has a white background baked in (not truly transparent), enable this to visually drop the white using a CSS blend mode.")} <strong>{tr("Tradeoff:")}</strong> {tr("very light parts of the logo may also disappear and colored logos can look washed out. The proper fix is to re-export the logo as a true transparent PNG or SVG.")}
           </p>
         </div>
         <Switch checked={!!enabled} onCheckedChange={onToggle} disabled={update.isPending} />
@@ -551,6 +549,7 @@ function RemoveWhiteBgToggle() {
 }
 
 function FeaturedGlassOpacityControl() {
+  const tr = useAdminText();
   const { data: saved = 70 } = useFeaturedGlassOpacity();
   const update = useUpdateSiteSetting();
   const [value, setValue] = React.useState<number>(saved);
@@ -566,7 +565,7 @@ function FeaturedGlassOpacityControl() {
       {
         onSuccess: () => {
           setTouched(false);
-          toast.success("Opacity updated");
+          toast.success(tr("Opacity updated"));
         },
         onError: (e: any) => toast.error(e?.message || "Failed to update"),
       },
@@ -577,11 +576,9 @@ function FeaturedGlassOpacityControl() {
     <Card className="p-5 space-y-4">
       <div className="flex items-start justify-between gap-4 flex-wrap">
         <div>
-          <h3 className="text-base font-semibold">Featured card — glass strip opacity</h3>
+          <h3 className="text-base font-semibold">{tr("Featured card — glass strip opacity")}</h3>
           <p className="text-sm text-muted-foreground mt-1 max-w-xl">
-            Controls the background transparency of the frosted info strip on featured product
-            cards. Lower values reveal more of the product image. Text and price stay fully
-            readable.
+            {tr("Controls the background transparency of the frosted info strip on featured product cards. Lower values reveal more of the product image. Text and price stay fully readable.")}
           </p>
         </div>
         <div className="text-2xl font-bold tabular-nums text-brand">{value}%</div>
@@ -610,7 +607,7 @@ function FeaturedGlassOpacityControl() {
           }}
           disabled={update.isPending}
         >
-          <RotateCcw className="h-3.5 w-3.5 mr-1.5" /> Reset to 70%
+          <RotateCcw className="h-3.5 w-3.5 mr-1.5" /> {tr("Reset to 70%")}
         </Button>
         {update.isPending && <Loader2 className="h-4 w-4 animate-spin text-muted-foreground" />}
       </div>
@@ -620,6 +617,7 @@ function FeaturedGlassOpacityControl() {
 
 
 function LoaderVideoControl() {
+  const tr = useAdminText();
   const { data: saved, isLoading } = useLoaderVideoUrl();
   const update = useUpdateSiteSetting();
   const [draft, setDraft] = React.useState("");
@@ -640,21 +638,21 @@ function LoaderVideoControl() {
     try {
       await update.mutateAsync({ key: LOADER_VIDEO_KEY, value: trimmed });
       setTouched(false);
-      toast.success("Preloader video updated");
+      toast.success(tr("Preloader video updated"));
     } catch (e: any) {
-      toast.error("Save failed", { description: e?.message ?? "Unknown error" });
+      toast.error(tr("Save failed"), { description: e?.message ?? "Unknown error" });
     }
   };
 
   const handleReset = async () => {
-    if (!confirm("Reset preloader video to the default?")) return;
+    if (!confirm(tr("Reset preloader video to the default?"))) return;
     try {
       await update.mutateAsync({ key: LOADER_VIDEO_KEY, value: "" });
       setDraft("");
       setTouched(false);
-      toast.success("Preloader video reset to default");
+      toast.success(tr("Preloader video reset to default"));
     } catch (e: any) {
-      toast.error("Reset failed", { description: e?.message ?? "Unknown error" });
+      toast.error(tr("Reset failed"), { description: e?.message ?? "Unknown error" });
     }
   };
 
@@ -663,12 +661,12 @@ function LoaderVideoControl() {
     e.target.value = "";
     if (!file) return;
     if (!file.type.startsWith("video/")) {
-      toast.error("Invalid file", { description: "Please pick a video (MP4, WebM, MOV)." });
+      toast.error(tr("Invalid file"), { description: tr("Please pick a video (MP4, WebM, MOV).") });
       return;
     }
     const MAX = 30 * 1024 * 1024;
     if (file.size > MAX) {
-      toast.error("File too large", { description: "Maximum size is 30 MB." });
+      toast.error(tr("File too large"), { description: tr("Maximum size is 30 MB.") });
       return;
     }
     setUploading(true);
@@ -677,9 +675,9 @@ function LoaderVideoControl() {
       await update.mutateAsync({ key: LOADER_VIDEO_KEY, value: url });
       setDraft(url);
       setTouched(false);
-      toast.success("Preloader video uploaded and saved");
+      toast.success(tr("Preloader video uploaded and saved"));
     } catch (err: any) {
-      toast.error("Upload failed", { description: err?.message ?? "Unknown error" });
+      toast.error(tr("Upload failed"), { description: err?.message ?? "Unknown error" });
     } finally {
       setUploading(false);
     }
@@ -688,15 +686,14 @@ function LoaderVideoControl() {
   return (
     <Card className="p-5 space-y-4">
       <div>
-        <h2 className="text-lg font-semibold">Preloading page video</h2>
+        <h2 className="text-lg font-semibold">{tr("Preloading page video")}</h2>
         <p className="text-sm text-muted-foreground mt-0.5">
-          Shown on the splash/loading screen before the home page. Upload an MP4/WebM (max 30 MB)
-          or paste a video URL. Saves immediately to the live database.
+          {tr("Shown on the splash/loading screen before the home page. Upload an MP4/WebM (max 30 MB) or paste a video URL. Saves immediately to the live database.")}
         </p>
       </div>
 
       <div className="space-y-2">
-        <Label className="text-xs">Video URL</Label>
+        <Label className="text-xs">{tr("Video URL")}</Label>
         <div className="flex gap-2">
           <Input
             value={draft}
@@ -720,11 +717,11 @@ function LoaderVideoControl() {
             className="gap-1 shrink-0"
           >
             {uploading ? <Loader2 className="h-4 w-4 animate-spin" /> : <Upload className="h-4 w-4" />}
-            Upload
+            {tr("Upload")}
           </Button>
         </div>
         <p className="text-[11px] text-muted-foreground">
-          Paste a URL above, or upload a file (MP4 / WebM / MOV, max 30 MB). Uploads are saved automatically.
+          {tr("Paste a URL above, or upload a file (MP4 / WebM / MOV, max 30 MB). Uploads are saved automatically.")}
         </p>
         {!looksValid && (
           <p className="text-[11px] text-amber-600 inline-flex items-center gap-1">
@@ -735,7 +732,7 @@ function LoaderVideoControl() {
       </div>
 
       <div className="space-y-2">
-        <Label className="text-xs">Live preview</Label>
+        <Label className="text-xs">{tr("Live preview")}</Label>
         <video
           key={previewUrl}
           src={previewUrl}
@@ -754,7 +751,7 @@ function LoaderVideoControl() {
           className="gap-1"
         >
           {update.isPending ? <Loader2 className="h-4 w-4 animate-spin" /> : <Save className="h-4 w-4" />}
-          Save URL
+          {tr("Save URL")}
         </Button>
         <Button
           type="button"
@@ -763,7 +760,7 @@ function LoaderVideoControl() {
           onClick={handleReset}
           disabled={update.isPending || uploading}
         >
-          <RotateCcw className="h-3.5 w-3.5 mr-1.5" /> Reset to default
+          <RotateCcw className="h-3.5 w-3.5 mr-1.5" /> {tr("Reset to default")}
         </Button>
       </div>
     </Card>
