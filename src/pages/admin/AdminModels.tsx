@@ -130,14 +130,14 @@ export default function AdminModels() {
       </Card>
 
       <Tabs defaultValue="chat" className="w-full">
-        <TabsList className="grid w-full max-w-lg grid-cols-3 mb-6">
-          <TabsTrigger value="chat" className="gap-1.5">
+        <TabsList className="mb-6 grid h-auto w-full max-w-lg grid-cols-3">
+          <TabsTrigger value="chat" className="min-w-0 flex-wrap gap-1.5 whitespace-normal px-1 sm:px-3">
             <MessageSquare className="h-3.5 w-3.5" /> {tr("Chat Models")}
           </TabsTrigger>
-          <TabsTrigger value="image" className="gap-1.5">
+          <TabsTrigger value="image" className="min-w-0 flex-wrap gap-1.5 whitespace-normal px-1 sm:px-3">
             <ImageIcon className="h-3.5 w-3.5" /> {tr("Image Models")}
           </TabsTrigger>
-          <TabsTrigger value="prompts" className="gap-1.5">
+          <TabsTrigger value="prompts" className="min-w-0 flex-wrap gap-1.5 whitespace-normal px-1 sm:px-3">
             <FileText className="h-3.5 w-3.5" /> {tr("Prompt Templates")}
           </TabsTrigger>
         </TabsList>

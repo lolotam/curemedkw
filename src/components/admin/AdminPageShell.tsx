@@ -1,3 +1,4 @@
+import { useAdminText } from "@/lib/adminText";
 import { ReactNode } from "react";
 import { Sparkles, type LucideIcon } from "lucide-react";
 import { cn } from "@/lib/utils";
@@ -53,6 +54,7 @@ export function AdminPageShell({
   maxWidthClass = "w-full max-w-none",
   children,
 }: AdminPageShellProps) {
+  const tr = useAdminText();
   return (
     <div className="relative min-h-screen overflow-hidden">
       {/* Animated gradient backdrop — identical to AdminOverview */}
@@ -67,7 +69,7 @@ export function AdminPageShell({
         <div className="mb-8 flex flex-wrap items-end justify-between gap-4 animate-fade-in">
           <div className="min-w-0">
             <span className="inline-flex items-center gap-2 rounded-full border border-border/60 bg-background/70 px-3 py-1 text-[10px] font-semibold uppercase tracking-[0.2em] text-brand backdrop-blur-md shadow-sm">
-              <EyebrowIcon className="h-3 w-3" /> {eyebrow}
+              <EyebrowIcon className="h-3 w-3" /> {typeof eyebrow === "string" ? tr(eyebrow) : eyebrow}
             </span>
             <h1 className="mt-4 text-4xl md:text-5xl font-bold tracking-tight">
               <span className={cn("bg-gradient-to-r bg-clip-text text-transparent", GRADIENT_CLASS[gradient])}>
@@ -76,7 +78,7 @@ export function AdminPageShell({
             </h1>
             {subtitle && <p className="text-muted-foreground mt-2 text-base">{subtitle}</p>}
           </div>
-          {actions && <div className="flex items-center gap-2 shrink-0">{actions}</div>}
+          {actions && <div className="flex w-full min-w-0 max-w-full flex-wrap items-center gap-2 sm:w-auto">{actions}</div>}
         </div>
 
         {children}

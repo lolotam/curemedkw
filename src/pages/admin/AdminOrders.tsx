@@ -91,17 +91,17 @@ export default function AdminOrders() {
         gradient="emerald-teal-cyan"
         actions={
           <>
-            <div className="relative">
-              <Search className="absolute left-2.5 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
+            <div className="relative w-full sm:w-56">
+              <Search className="absolute start-2.5 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
               <Input
                 placeholder={tr("Search…")}
                 value={search}
                 onChange={(e) => setSearch(e.target.value)}
-                className="pl-8 w-56"
+                className="ps-8 w-full"
               />
             </div>
             <Select value={statusFilter} onValueChange={(v) => setStatusFilter(v as OrderStatus | "all")}>
-              <SelectTrigger className="w-44">
+              <SelectTrigger className="min-w-0 w-full sm:w-44">
                 <SelectValue placeholder={tr("Status")} />
               </SelectTrigger>
               <SelectContent>
@@ -112,7 +112,7 @@ export default function AdminOrders() {
               </SelectContent>
             </Select>
             <Select value={payFilter} onValueChange={(v) => setPayFilter(v as PaymentStatus | "all")}>
-              <SelectTrigger className="w-44">
+              <SelectTrigger className="min-w-0 w-full sm:w-44">
                 <SelectValue placeholder={tr("Payment")} />
               </SelectTrigger>
               <SelectContent>

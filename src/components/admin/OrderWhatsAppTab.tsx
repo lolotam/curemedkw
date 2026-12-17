@@ -133,8 +133,8 @@ export function OrderWhatsAppTab() {
             <div key={kind} className="rounded-xl border border-border p-4 space-y-3">
               <div className="flex items-center justify-between gap-3">
                 <div>
-                  <Label htmlFor={`order-whatsapp-${kind}`}>{KIND_LABELS[kind].title}</Label>
-                  <p className="text-xs text-muted-foreground">{KIND_LABELS[kind].hint}</p>
+                  <Label htmlFor={`order-whatsapp-${kind}`}>{tr(KIND_LABELS[kind].title)}</Label>
+                  <p className="text-xs text-muted-foreground">{tr(KIND_LABELS[kind].hint)}</p>
                 </div>
                 <Switch id={`order-whatsapp-${kind}`} checked={draft[`${kind}_enabled`]}
                   onCheckedChange={(v) => setDraft({ ...draft, [`${kind}_enabled`]: v })} />
@@ -155,9 +155,9 @@ export function OrderWhatsAppTab() {
         <SectionCard title={tr("Templates")} description={tr("Plain text. Leave a template empty to use the built-in default.")}>
           <div className="flex flex-wrap items-center gap-3">
             <Tabs value={kindTab} onValueChange={(v) => setKindTab(v as OrderWhatsAppKind)}>
-              <TabsList>
+              <TabsList className="h-auto max-w-full flex-wrap justify-start">
                 {(["confirmation", "delivery", "follow_up"] as const).map((kind) => (
-                  <TabsTrigger key={kind} value={kind}>{KIND_LABELS[kind].title}</TabsTrigger>
+                  <TabsTrigger key={kind} value={kind}>{tr(KIND_LABELS[kind].title)}</TabsTrigger>
                 ))}
               </TabsList>
             </Tabs>
@@ -206,7 +206,7 @@ function MessageLog({ query }: { query: ReturnType<typeof useOrderWhatsAppLog> }
           {query.data.map((row) => (
             <tr key={row.id} className="border-b border-border/60">
               <td className="py-2 pr-4 whitespace-nowrap text-xs text-muted-foreground">{new Date(row.updated_at).toLocaleString()}</td>
-              <td className="py-2 pr-4">{KIND_LABELS[row.kind].title}</td>
+              <td className="py-2 pr-4">{tr(KIND_LABELS[row.kind].title)}</td>
               <td className="py-2 pr-4 uppercase text-xs">{row.language ?? "—"}</td>
               <td className="py-2 pr-4 break-all" dir="ltr">{row.recipient ? `+${row.recipient}` : "—"}</td>
               <td className="py-2 pr-4">
