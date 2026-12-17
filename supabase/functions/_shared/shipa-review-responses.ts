@@ -5,7 +5,7 @@
 // The boundary between a database answer and a caller. It turns the three
 // answers of the review path into typed, safe documents:
 //
-//   shipa_check_integrity — the four-key diagnostic document
+//   shipa_check_integrity — the diagnostic document with an optional destination
 //   shipa_request_manual  — the existing eleven-key dispatch summary
 //   shipa_read_shipment   — the eleven-key summary plus seven safe members
 //
@@ -31,7 +31,12 @@
 
 import { isPlainRecord } from "./integration-credential-contract.ts";
 import {
+  SHIPA_MAX_ADDRESS_LENGTH,
+  SHIPA_MAX_CITY_LENGTH,
+} from "./shipa-contract.ts";
+import {
   hasExactKeys,
+  isBoundedText,
   readHex64,
   readNullableReference,
   readRevision,
@@ -55,13 +60,15 @@ import type { ShipaEnvironment } from "./shipa-settings.ts";
 // The exact key sets
 // ---------------------------------------------------------------------------
 
-/** The four members of the integrity document. */
+/** The required members of the integrity document. */
 const INTEGRITY_KEYS = [
   "accepted",
   "reasons",
   "input_fingerprint",
   "settings_revision",
 ];
+const INTEGRITY_WITH_DESTINATION_KEYS = [...INTEGRITY_KEYS, "destination"];
+const INTEGRITY_DESTINATION_KEYS = ["city", "address"];
 
 /** The eleven members of the existing safe dispatch summary. */
 const SUMMARY_KEYS = [
@@ -121,16 +128,16 @@ const NOT_ELIGIBLE_REASONS: readonly string[] = [
 /**
  * Parses the integrity document into the safe projection.
  *
- * The document has exactly four members. An unknown reason, a duplicated
- * reason, an accepted document that still carries reasons and a rejected
- * document without reasons are all refused: the diagnostic answer must be
- * internally consistent before a caller may act on it.
+ * An unknown or duplicated reason, an accepted document with reasons, and a
+ * rejected document without reasons or with a destination despite blocking issues are refused.
  */
 export function parseShipaReviewIntegrityResult(
   raw: unknown,
 ): ShipaReviewIntegrityResult {
   if (!isPlainRecord(raw)) throw invalidReviewResponse();
-  if (!hasExactKeys(raw, INTEGRITY_KEYS)) throw invalidReviewResponse();
+  const hasDestination = Object.hasOwn(raw, "destination");
+  const keys = hasDestination ? INTEGRITY_WITH_DESTINATION_KEYS : INTEGRITY_KEYS;
+  if (!hasExactKeys(raw, keys)) throw invalidReviewResponse();
   const accepted = raw["accepted"];
   if (typeof accepted !== "boolean") throw invalidReviewResponse();
   const reasons = parseReasons(raw["reasons"]);
@@ -140,7 +147,28 @@ export function parseShipaReviewIntegrityResult(
   const settingsRevision = readRevision(raw["settings_revision"], 0);
   if (settingsRevision === null) throw invalidReviewResponse();
   if (accepted !== (reasons.length === 0)) throw invalidReviewResponse();
-  return { accepted, reasons, inputFingerprint, settingsRevision };
+  const result = { accepted, reasons, inputFingerprint, settingsRevision };
+  if (!hasDestination) return result;
+  if (reasons.some((reason) =>
+    !["catalog_price_mismatch", "coupon_requires_review", "discount_mismatch"].includes(reason)
+  )) throw invalidReviewResponse();
+
+  const destination = raw["destination"];
+  if (
+    !isPlainRecord(destination) ||
+    !hasExactKeys(destination, INTEGRITY_DESTINATION_KEYS)
+  ) {
+    throw invalidReviewResponse();
+  }
+  const { city, address } = destination;
+  if (
+    typeof city !== "string" || !isBoundedText(city, SHIPA_MAX_CITY_LENGTH) ||
+    !city.trim() || typeof address !== "string" ||
+    !isBoundedText(address, SHIPA_MAX_ADDRESS_LENGTH) || !address.trim()
+  ) {
+    throw invalidReviewResponse();
+  }
+  return { ...result, destination: { city, address } };
 }
 
 /**

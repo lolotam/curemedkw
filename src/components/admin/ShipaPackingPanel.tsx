@@ -70,7 +70,8 @@ export function ShipaPackingPanel({ order, initiallyOpen }: { order: Order; init
     .every((value) => Number.isFinite(value) && value > 0);
   const eligible = canReviewPacking(order);
   const currentPreview = preview?.updatedAt === order.updatedAt ? preview?.result : undefined;
-  const reviewable = currentPreview?.reasons.every((item) => pricingReasons.has(item)) ?? false;
+  const destination = currentPreview?.destination;
+  const reviewable = !!destination && (currentPreview?.reasons.every((item) => pricingReasons.has(item)) ?? false);
   const ready = eligible && validParcel && currentPreview && reviewable &&
     packed && acknowledgePricing && reason.trim() !== "";
 
@@ -183,8 +184,8 @@ export function ShipaPackingPanel({ order, initiallyOpen }: { order: Order; init
       ) : (
         <>
           <p className="break-words text-sm">
-            <span className="font-medium">{tr("Destination")}</span>{" "}
-            {[order.customerName, order.customerPhone, order.governorate, order.city, order.area,
+            <span className="font-medium">{tr("Order destination")}</span>{" "}
+            {[order.customerName, order.customerPhone, ...new Set([order.governorate, order.city, order.area]),
               order.block && `Block ${order.block}`, order.street && `Street ${order.street}`,
               order.building && `Building ${order.building}`, order.addressLine].filter(Boolean).join(", ")}
           </p>
@@ -213,6 +214,13 @@ export function ShipaPackingPanel({ order, initiallyOpen }: { order: Order; init
                   {currentPreview.reasons.map((item) => <li key={item}>{packingReasonLabels[item]}</li>)}
                 </ul>
               )}
+              {destination && (
+                <div>
+                  <p className="font-medium">{tr("Shipa preview destination")}</p>
+                  <p dir="auto" className="break-words">{destination.city}</p>
+                  <p dir="auto" className="break-words">{destination.address}</p>
+                </div>
+              )}
               {reviewable && (
                 <fieldset disabled={!!busy} className="space-y-3">
                   <div className="space-y-1.5">
@@ -239,7 +247,7 @@ export function ShipaPackingPanel({ order, initiallyOpen }: { order: Order; init
           )}
         </>
       )}
-      {status && <p role="status" className="text-sm">{status}</p>}
+      {status && <p role="status" className="text-sm">{tr(status)}</p>}
     </section>
   );
 }

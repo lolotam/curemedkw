@@ -421,9 +421,70 @@ Deno.test("previews without a key read and without a provider request", async ()
   assertEquals(response.status, 200);
   const body = await readSuccess(response);
   assertEquals(body.success, true);
+  assertEquals(Object.hasOwn(body.data, "destination"), false);
   assertEquals(harness.client.calledFunctions(), ["shipa_check_integrity"]);
   assertEquals(harness.keyReader.callCount(), 0, "no key read");
   assertEquals(harness.provider.requests.length, 0, "no provider request");
+});
+
+Deno.test("exposes only the validated preview destination to an administrator", async () => {
+  const harness = await createHarness();
+  queueSession(harness.client);
+  const destination = { city: "حولي", address: "قطعة ٢، شارع ١" };
+  const integrity = createTestIntegrityDocument({ extra: { destination } });
+  harness.client.respond("shipa_check_integrity", { data: integrity });
+
+  const response = await harness.handler(createAdminRequest(previewBody()));
+
+  assertEquals(response.status, 200);
+  assertEquals(await readSuccess(response), {
+    success: true,
+    data: {
+      accepted: true,
+      reasons: [],
+      inputFingerprint: integrity.input_fingerprint,
+      settingsRevision: integrity.settings_revision,
+      destination,
+    },
+  });
+  assertEquals(harness.client.calledFunctions(), ["shipa_check_integrity"]);
+});
+
+Deno.test("refuses preview destination data with extra PII", async () => {
+  const harness = await createHarness();
+  queueSession(harness.client);
+  harness.client.respond("shipa_check_integrity", {
+    data: createTestIntegrityDocument({
+      extra: {
+        destination: {
+          city: "synthetic-city",
+          address: "synthetic-address",
+          contactName: "synthetic-contact",
+        },
+      },
+    }),
+  });
+
+  const response = await harness.handler(createAdminRequest(previewBody()));
+
+  assertEquals(response.status, 502);
+  const body = await readError(response);
+  assertEquals(body.error.code, "invalid_response");
+  assert(!JSON.stringify(body).includes("synthetic-"));
+});
+
+Deno.test("refuses shipment previews before calling SQL without administrator access", async () => {
+  const harness = await createHarness();
+  const unauthenticated = await harness.handler(
+    createAdminRequest(previewBody(), { token: null }),
+  );
+  assertEquals(unauthenticated.status, 401);
+
+  harness.client.queueUser({ user: { id: ADMIN_ID } });
+  harness.client.queueRole({ data: null });
+  const unauthorized = await harness.handler(createAdminRequest(previewBody()));
+  assertEquals(unauthorized.status, 403);
+  assertEquals(harness.client.calls.length, 0);
 });
 
 Deno.test("reads a shipment without a key read and without a provider request", async () => {

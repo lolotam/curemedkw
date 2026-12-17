@@ -48,7 +48,7 @@ BEGIN
   IF v_summary->>'accepted' IS DISTINCT FROM 'true' OR v_summary->'reasons'<>'[]'::jsonb
     OR v_summary->>'input_fingerprint' IS DISTINCT FROM v_second->>'input_fingerprint'
     OR v_summary->>'input_fingerprint' !~ '^[a-f0-9]{64}$'
-    OR v_summary-ARRAY['accepted','reasons','input_fingerprint','settings_revision']<>'{}'::jsonb THEN
+    OR v_summary-ARRAY['accepted','reasons','input_fingerprint','settings_revision','destination']<>'{}'::jsonb THEN
     RAISE EXCEPTION 'Valid stable input failed or leaked raw snapshots';
   END IF;
   INSERT INTO pg_temp.shipa_integrity_receipts VALUES('baseline',v_summary);
@@ -72,6 +72,60 @@ END
 $valid$;
 RESET ROLE;
 
+SAVEPOINT before_address;
+DO $address$
+DECLARE
+  ordered public.orders; config jsonb; delivery jsonb; preview jsonb; payload jsonb; corrected jsonb;
+BEGIN
+  UPDATE public.orders SET area='Salmiya',block=' 4 ',street='7',building='12',
+    address_line='Floor 3',notes='Private note'
+    WHERE id='81000000-0000-4000-8000-000000000002' RETURNING * INTO ordered;
+  SELECT configuration->'sandbox' INTO config FROM public.integrations WHERE provider='shipa';
+  preview:=public.shipa_check_integrity(ordered.id,'{"environment":"sandbox"}');
+  delivery:=private.shipa_delivery_snapshot(ordered,config,'{}');
+  payload:=private.shipa_submission_payload(private.shipa_submission_draft(ordered,config,delivery,'CM-SAMPLE'));
+  IF private.shipa_automatic_integrity(ordered.id,'sandbox') ? 'destination'
+    OR preview->'destination' IS DISTINCT FROM '{"city":"Salmiya","address":"Block 4, Street 7, Building 12, Floor 3"}'::jsonb
+    OR payload#>>'{destination,city}' IS DISTINCT FROM preview#>>'{destination,city}'
+    OR payload#>>'{destination,address}' IS DISTINCT FROM preview#>>'{destination,address}'
+    OR payload#>>'{origin,address}' IS DISTINCT FROM 'Synthetic office address'
+    OR payload::text LIKE '%Private note%' THEN RAISE EXCEPTION 'Delivery mapping mismatch'; END IF;
+  corrected:=public.shipa_check_integrity(ordered.id,
+    '{"environment":"sandbox","overrides":{"destination":{"city":"Bayan","addressLine":"Alternate address"}}}');
+  IF corrected->'destination' IS DISTINCT FROM '{"city":"Bayan","address":"Alternate address"}'::jsonb
+    OR corrected->>'input_fingerprint'=preview->>'input_fingerprint' THEN RAISE EXCEPTION 'Correction conflict'; END IF;
+  UPDATE public.orders SET address_line='' WHERE id=ordered.id;
+  corrected:=public.shipa_check_integrity(ordered.id,'{"environment":"sandbox"}');
+  IF corrected#>>'{destination,address}' IS DISTINCT FROM 'Block 4, Street 7, Building 12'
+    OR corrected->>'input_fingerprint'=preview->>'input_fingerprint' THEN RAISE EXCEPTION 'Empty details'; END IF;
+  UPDATE public.orders SET address_line=repeat('x',990) WHERE id=ordered.id;
+  corrected:=public.shipa_check_integrity(ordered.id,'{"environment":"sandbox"}');
+  IF corrected ? 'destination' OR NOT (corrected->'reasons' ? 'destination_incomplete') THEN
+    RAISE EXCEPTION 'Overlong address should be refused'; END IF;
+  FOREACH delivery IN ARRAY ARRAY[
+    jsonb_build_object('addressLine',E'Floor 1\nFlat 2'),
+    jsonb_build_object('addressLine',repeat('a',990)||repeat(chr(128230),6)),
+    jsonb_build_object('city',repeat('a',119)||chr(128230)),
+    jsonb_build_object('city','A'||chr(127)),
+    jsonb_build_object('city',chr(160))
+  ] LOOP
+    corrected:=public.shipa_check_integrity(ordered.id,jsonb_build_object('environment','sandbox',
+      'overrides',jsonb_build_object('destination',jsonb_build_object('addressLine','Flat 2')||delivery)));
+    IF corrected ? 'destination' OR corrected->>'accepted' IS DISTINCT FROM 'false'
+       OR NOT (corrected->'reasons' ? 'destination_incomplete') THEN
+      RAISE EXCEPTION 'Invalid text escaped the destination guard';
+    END IF;
+  END LOOP;
+  corrected:=public.shipa_check_integrity(ordered.id,jsonb_build_object('environment','sandbox',
+    'overrides',jsonb_build_object('destination',jsonb_build_object(
+      'city',repeat(chr(128230),60),'addressLine',repeat('a',990)||repeat(chr(128230),5)))));
+  IF corrected->>'accepted' IS DISTINCT FROM 'true' OR NOT (corrected ? 'destination') THEN
+    RAISE EXCEPTION 'Exact UTF-16 boundaries refused';
+  END IF;
+END
+$address$;
+ROLLBACK TO before_address;
+
 UPDATE public.products SET price=12 WHERE id='81000000-0000-4000-8000-000000000001';
 SET LOCAL ROLE service_role;
 DO $catalog$
@@ -79,6 +133,7 @@ DECLARE v_summary jsonb;
 BEGIN
   v_summary:=public.shipa_check_integrity('81000000-0000-4000-8000-000000000002','{"environment":"sandbox"}');
   IF v_summary->>'accepted'<>'false' OR NOT (v_summary->'reasons' ? 'catalog_price_mismatch')
+    OR NOT (v_summary ? 'destination')
     OR v_summary->>'input_fingerprint'=(SELECT summary->>'input_fingerprint' FROM pg_temp.shipa_integrity_receipts WHERE label='baseline') THEN
     RAISE EXCEPTION 'Catalog change preserved an old review or repriced the order';
   END IF;

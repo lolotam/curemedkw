@@ -226,6 +226,11 @@ export interface ShipaReviewIntegrityResult {
   readonly reasons: readonly ShipaReviewReason[];
   readonly inputFingerprint: string;
   readonly settingsRevision: number;
+  /** Present only when a reviewable preview supplies a destination. */
+  readonly destination?: {
+    readonly city: string;
+    readonly address: string;
+  };
 }
 
 /** Where a shipment intent came from. */

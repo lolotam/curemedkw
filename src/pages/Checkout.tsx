@@ -216,6 +216,7 @@ export default function Checkout() {
   );
   const govOptions = selectedCountry?.governorates ?? [];
   const areaOptions = selectedGov?.areas ?? [];
+  const isKuwait = selectedCountry?.code === "KW";
 
   const onCountryChange = (val: string) =>
     setForm((f) => ({ ...f, country: val, governorate: "", area: "" }));
@@ -279,6 +280,14 @@ export default function Checkout() {
       toast.error(t("checkout.error.country"));
       return;
     }
+    if (isKuwait && !areaOptions.some((area) => area.en === form.area)) {
+      toast.error(t("checkout.error.kuwaitArea"));
+      return;
+    }
+    if (isKuwait && !form.building.trim()) {
+      toast.error(t("checkout.error.kuwaitBuilding"));
+      return;
+    }
     if (!form.area || !form.block.trim() || !form.street.trim()) {
       toast.error(t("checkout.error.address"));
       return;
@@ -298,7 +307,7 @@ export default function Checkout() {
         country: form.country,
         governorate: form.governorate,
         // Keep `city` populated for backwards-compatible admin views.
-        city: form.governorate,
+        city: isKuwait ? form.area : form.governorate,
         area: form.area,
         block: form.block,
         street: form.street,
@@ -501,10 +510,12 @@ export default function Checkout() {
                     />
                   </div>
                   <div className="sm:col-span-2">
-                    <Label>{t("checkout.building")}</Label>
+                    <Label htmlFor="checkout-building">{t("checkout.building")}{isKuwait && " *"}</Label>
                     <Input
+                      id="checkout-building"
                       value={form.building}
                       onChange={(e) => set("building", e.target.value)}
+                      required={isKuwait}
                       className="mt-1.5 h-11 rounded-xl bg-background/70 backdrop-blur focus-visible:ring-emerald-500"
                     />
                   </div>

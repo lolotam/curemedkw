@@ -47,6 +47,33 @@ BEGIN
 END
 $paid_intents$;
 RESET ROLE;
+-- Simulate previously queued orders after the address renderer changes.
+SAVEPOINT blocked_batch;
+DO $blocked_batch$
+DECLARE batch jsonb; candidate jsonb; sid uuid; result jsonb;
+BEGIN
+  batch:=public.shipa_select_dispatch_candidates();
+  IF jsonb_array_length(batch)<>3 THEN RAISE EXCEPTION 'Expected a full dispatch batch'; END IF;
+  FOR candidate IN SELECT jsonb_array_elements(batch) LOOP
+    sid:=(candidate->>'shipment_id')::uuid;
+    UPDATE public.orders SET block='1',street='2',building='3',
+      address_line=repeat('a',960)||repeat(chr(128230),6)
+      WHERE id=(SELECT order_id FROM public.shipments WHERE id=sid);
+    result:=public.shipa_prepare_submission(sid);
+    IF result->>'ready' IS DISTINCT FROM 'false' OR NOT EXISTS(
+      SELECT 1 FROM public.shipments WHERE id=sid AND state='needs_review'
+        AND attempt_count=0 AND attempt_token IS NULL) THEN
+      RAISE EXCEPTION 'Unsendable address did not leave the automatic queue';
+    END IF;
+  END LOOP;
+  candidate:=public.shipa_select_dispatch_candidates()->0;
+  IF candidate IS NULL OR batch @> jsonb_build_array(candidate)
+    OR public.shipa_prepare_submission((candidate->>'shipment_id')::uuid)->>'ready' IS DISTINCT FROM 'true' THEN
+    RAISE EXCEPTION 'Later dispatch work was blocked';
+  END IF;
+END
+$blocked_batch$;
+ROLLBACK TO blocked_batch;
 DO $preparation_and_privileges$
 DECLARE signature text;
 BEGIN
@@ -232,6 +259,21 @@ BEGIN
 END
 $explicit_price_review$;
 RESET ROLE;
+SAVEPOINT address_change;
+UPDATE public.orders SET building='42' WHERE id=md5('submission-order:manual')::uuid;
+SET LOCAL ROLE service_role;
+DO $address_changed_after_review$
+DECLARE prepared jsonb; summary jsonb;
+BEGIN
+  SELECT document INTO STRICT prepared FROM pg_temp.submission_receipts WHERE label='reviewed-manual';
+  summary:=public.shipa_begin_submission((prepared->>'shipment_id')::uuid,gen_random_uuid(),
+    prepared-ARRAY['ready','shipment_id','integration_id','environment','draft']);
+  IF summary->>'ready' IS DISTINCT FROM 'false' THEN
+    RAISE EXCEPTION 'Changed building reused the previous manual review';
+  END IF;
+END
+$address_changed_after_review$;
+ROLLBACK TO address_change;
 UPDATE public.products SET price=12 WHERE id=md5('submission-product:manual-stale')::uuid;
 SET LOCAL ROLE service_role;
 DO $manual_review_is_fingerprint_bound$

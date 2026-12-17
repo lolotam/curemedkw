@@ -2,6 +2,7 @@ import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/re
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import AdminOrders from "@/pages/admin/AdminOrders";
 import type { Order } from "@/lib/db";
+import { I18nProvider } from "@/lib/i18n";
 import { ShipaPackingPanel } from "./ShipaPackingPanel";
 import { setPackingReceipt } from "./ShipaPackingApi";
 
@@ -29,7 +30,9 @@ const order: Order = {
   paymentStatus: "paid", orderStatus: "processing", createdAt: "2026-11-01T00:00:00Z",
   updatedAt: "2026-11-01T00:00:00Z", items: [],
 };
-const preview = { accepted: true, reasons: [], inputFingerprint: fingerprint, settingsRevision: 8 };
+const previewMetadata = { inputFingerprint: fingerprint, settingsRevision: 8 };
+const destination = { city: "Salmiya", address: "Salmiya, Block 4, Street 6, Building 27" };
+const preview = { ...previewMetadata, accepted: true, reasons: [], destination };
 const shipment = { shipmentId, orderId, environment: "sandbox", state: "queued" };
 const created = {
   shipment,
@@ -72,6 +75,9 @@ beforeEach(() => {
 afterEach(() => {
   cleanup();
   setPackingReceipt(orderId, null);
+  localStorage.removeItem("curemed.lang");
+  document.documentElement.lang = "en";
+  document.documentElement.dir = "ltr";
 });
 
 describe("Ready for Pickup", () => {
@@ -85,6 +91,9 @@ describe("Ready for Pickup", () => {
     expect(dialog).toHaveTextContent("Sandbox buyer");
 
     await review();
+    expect(screen.getByText("Shipa preview destination")).toBeVisible();
+    expect(screen.getByText(destination.city)).toBeVisible();
+    expect(screen.getByText(destination.address)).toBeVisible();
     expect(screen.getByRole("button", { name: "Create sandbox shipment" })).toBeDisabled();
     const submit = confirm();
     fireEvent.click(submit);
@@ -107,27 +116,69 @@ describe("Ready for Pickup", () => {
 
   it("requires a fresh preview after measurements change and blocks delivery findings", async () => {
     mocks.invoke.mockResolvedValueOnce(success(preview)).mockResolvedValueOnce(success({
-      ...preview, accepted: false, reasons: ["destination_incomplete"],
+      ...previewMetadata, accepted: false, reasons: ["destination_incomplete"],
     }));
     panel();
     await review();
     confirm();
     fireEvent.change(screen.getByLabelText("Weight (kg)"), { target: { value: "2" } });
     expect(screen.queryByRole("button", { name: "Create sandbox shipment" })).toBeNull();
+    expect(screen.queryByText(destination.address)).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Review parcel" }));
     expect(await screen.findByText(/order destination is incomplete/)).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Create sandbox shipment" })).toBeNull();
     expect(mocks.invoke).toHaveBeenCalledTimes(2);
   });
 
-  it("allows a pricing-only finding with explicit acknowledgement", async () => {
+  it("allows pricing acknowledgement with a reviewed destination", async () => {
     mocks.invoke.mockResolvedValueOnce(success({
-      ...preview, accepted: false, reasons: ["catalog_price_mismatch", "coupon_requires_review"],
+      ...previewMetadata, accepted: false, reasons: ["catalog_price_mismatch"], destination,
     }));
     panel();
     await review();
-    expect(screen.getByText("A paid item price differs from the catalog.")).toBeInTheDocument();
+    expect(screen.getByText(destination.address)).toBeVisible();
     expect(confirm()).toBeEnabled();
+  });
+
+  it("shows pricing findings but blocks creation without a preview destination", async () => {
+    mocks.invoke.mockResolvedValueOnce(success({
+      ...previewMetadata, accepted: false, reasons: ["catalog_price_mismatch", "coupon_requires_review"],
+    }));
+    panel();
+    enterParcel();
+    fireEvent.click(screen.getByRole("button", { name: "Review parcel" }));
+    expect(await screen.findByText("A paid item price differs from the catalog.")).toBeVisible();
+    expect(screen.queryByRole("button", { name: "Create sandbox shipment" })).toBeNull();
+    expect(mocks.invoke).toHaveBeenCalledOnce();
+  });
+
+  it.each([
+    ["missing", undefined],
+    ["null", null],
+    ["missing an address", { city: destination.city }],
+    ["a blank city", { ...destination, city: " " }],
+    ["a blank address", { ...destination, address: " " }],
+    ["a non-string address", { ...destination, address: 12 }],
+    ["an unexpected field", { ...destination, country: "Kuwait" }],
+  ])("blocks an accepted preview with destination %s", async (_description, invalidDestination) => {
+    mocks.invoke.mockResolvedValueOnce(success({ ...preview, destination: invalidDestination }));
+    panel();
+    enterParcel();
+    fireEvent.click(screen.getByRole("button", { name: "Review parcel" }));
+    expect(await screen.findByText(/could not review the parcel/)).toBeVisible();
+    expect(screen.queryByRole("button", { name: "Create sandbox shipment" })).toBeNull();
+    expect(mocks.invoke).toHaveBeenCalledOnce();
+  });
+
+  it("localizes the preview label in Arabic and preserves the returned destination", async () => {
+    localStorage.setItem("curemed.lang", "ar");
+    mocks.invoke.mockResolvedValueOnce(success(preview));
+    render(<I18nProvider><ShipaPackingPanel order={order} initiallyOpen /></I18nProvider>);
+    enterParcel();
+    fireEvent.click(screen.getByRole("button", { name: "مراجعة الطرد" }));
+    expect(await screen.findByText("الوجهة في معاينة شيبا")).toBeVisible();
+    expect(screen.getByText(destination.city)).toBeVisible();
+    expect(screen.getByText(destination.address)).toBeVisible();
   });
 
   it("invalidates the review after a definite conflict with no intent receipt", async () => {

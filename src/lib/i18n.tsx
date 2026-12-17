@@ -195,6 +195,8 @@ export const TRANSLATIONS: Dict = {
   "checkout.success": { en: "Order placed successfully!", ar: "تم تقديم الطلب بنجاح!" },
   "checkout.error.required": { en: "Please fill in all required fields.", ar: "يرجى تعبئة الحقول المطلوبة." },
   "checkout.error.address": { en: "Please complete your delivery address.", ar: "يرجى إكمال عنوان التوصيل." },
+  "checkout.error.kuwaitArea": { en: "Please select an area in your chosen governorate.", ar: "يرجى اختيار منطقة تابعة للمحافظة المحددة." },
+  "checkout.error.kuwaitBuilding": { en: "Please enter your building or house number.", ar: "يرجى إدخال رقم المبنى أو المنزل." },
   "checkout.error.country": { en: "Please select country and governorate.", ar: "يرجى اختيار الدولة والمحافظة." },
   "checkout.editCart": { en: "Edit your cart", ar: "تعديل سلتك" },
   "checkout.continueShopping": { en: "Continue shopping", ar: "متابعة التسوق" },
