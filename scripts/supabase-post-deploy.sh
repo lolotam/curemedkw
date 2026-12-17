@@ -358,64 +358,176 @@ import sys
 from pathlib import Path
 
 path = Path(sys.argv[1])
-lines = path.read_text(encoding="utf-8").splitlines(keepends=True)
+original = path.read_bytes().decode("utf-8")
+lines = original.splitlines(keepends=True)
+newline = "\r\n" if "\r\n" in original else "\n"
 origins = json.loads(os.environ["ALLOWED_ORIGINS_JSON"])
 if not isinstance(origins, list) or not origins or not all(isinstance(origin, str) for origin in origins):
     raise SystemExit("manifest app.allowedOrigins must be a non-empty string array")
 
-service_pattern = re.compile(r"^(\s*)-\s+name:\s*['\"]?functions-v1['\"]?\s*(?:#.*)?$")
-service_match = next(
-    ((index, service_pattern.match(line)) for index, line in enumerate(lines)
-     if service_pattern.match(line)),
-    None,
+
+def unsupported(detail):
+    raise SystemExit(f"unsupported functions-v1 Kong CORS config: {detail}")
+
+
+def content(index):
+    return lines[index].rstrip("\r\n").lstrip(" ")
+
+
+def indent(index):
+    return len(lines[index]) - len(lines[index].lstrip(" "))
+
+
+def is_item(index):
+    return re.match(r"^-(?:[ \t]|$)", content(index)) is not None
+
+
+def block(index, limit, indentless_items=False):
+    for child in range(index + 1, limit):
+        if not content(child) or content(child).startswith("#"):
+            continue
+        if indent(child) < indent(index):
+            break
+        if indent(child) == indent(index) and not (indentless_items and is_item(child)):
+            break
+        yield child
+
+
+def matches_key(index, key):
+    return re.match(rf"""^(?:{key}|'{key}'|"{key}")[ \t]*:""", content(index))
+
+
+def check_mapping_fields(indices):
+    if any(not re.match(r"""^(?:[\w-]+|'[\w-]+'|"[\w-]+")[ \t]*:""", content(index))
+           for index in indices):
+        unsupported("complex or merged plugin/config field")
+
+
+def single(indices, description, required=True):
+    found = list(indices)
+    if len(found) > 1 or (required and not found):
+        unsupported(f"expected one {description}")
+    return found[0] if found else None
+
+
+def direct_children(index, limit, child_indent):
+    return [child for child in block(index, limit) if indent(child) == child_indent]
+
+
+def named_item(index, name):
+    return re.fullmatch(rf"""-[ ]+name:[ \t]+(?:{name}|'{name}'|"{name}")(?:[ \t]+#.*)?[ \t]*""",
+                        content(index))
+
+
+def value(index):
+    return content(index).split(":", 1)[1]
+
+
+def empty_value(index):
+    return re.fullmatch(r"(?:[ \t]+#.*)?[ \t]*", value(index)) is not None
+
+
+def insert_after(index, entries):
+    if not lines[index].endswith(("\r", "\n")):
+        lines[index] += newline
+    lines[index + 1:index + 1] = [entry + newline for entry in entries]
+
+
+services = single(
+    (index for index in range(len(lines)) if indent(index) == 0 and matches_key(index, "services")),
+    "top-level services field",
 )
-if service_match is None:
-    raise SystemExit("functions-v1 service not found in kong.yml")
-
-service_start, match = service_match
-service_indent = len(match.group(1))
-service_end = len(lines)
-next_service = re.compile(rf"^\s{{{service_indent}}}-\s+name:")
-for index in range(service_start + 1, len(lines)):
-    if next_service.match(lines[index]):
-        service_end = index
-        break
-
-if any("preflight_continue:" in line for line in lines[service_start:service_end]):
-    print("unchanged")
-    raise SystemExit(0)
-
-cors_pattern = re.compile(r"^(\s*)-\s+name:\s*['\"]?cors['\"]?\s*(?:#.*)?$")
-cors_match = next(
-    ((index, cors_pattern.match(lines[index])) for index in range(service_start, service_end)
-     if cors_pattern.match(lines[index])),
-    None,
+if not empty_value(services):
+    unsupported("services must be a block list")
+service_items = list(block(services, len(lines), indentless_items=True))
+service_item_indent = min((indent(index) for index in service_items), default=0)
+service = single(
+    (index for index in service_items if indent(index) == service_item_indent
+     and named_item(index, "functions-v1")),
+    "functions-v1 service",
 )
-if cors_match is None:
-    raise SystemExit("bare cors plugin not found in functions-v1 service")
+service_fields = direct_children(service, len(lines), service_item_indent + content(service).index("name"))
+plugins = single((index for index in service_fields if matches_key(index, "plugins")), "plugins field")
+if not empty_value(plugins):
+    unsupported("plugins must be a block list")
+plugin_items = list(block(plugins, len(lines), indentless_items=True))
+plugin_item_indent = min((indent(index) for index in plugin_items), default=0)
+cors = single(
+    (index for index in plugin_items if indent(index) == plugin_item_indent and named_item(index, "cors")),
+    "cors plugin",
+)
+property_indent = plugin_item_indent + content(cors).index("name")
+plugin_fields = direct_children(cors, len(lines), property_indent)
+check_mapping_fields(index for index in plugin_fields if not is_item(index))
+config = single((index for index in plugin_fields if matches_key(index, "config")), "config field",
+                required=False)
+required_headers = ("Content-Length", "X-Image-Type")
+default_headers = f"exposed_headers: [{', '.join(required_headers)}]"
 
-cors_index, match = cors_match
-indent = match.group(1)
-config_indent = indent + "  "
-field_indent = config_indent + "  "
-headers = [
-    "Authorization", "apikey", "content-type", "x-client-info",
-    "x-supabase-auth", "myfatoorah-signature", "Idempotency-Key", "Accept",
-]
-replacement = [
-    f"{indent}- name: cors\n",
-    f"{config_indent}config:\n",
-    f"{field_indent}origins: {json.dumps(origins, ensure_ascii=False)}\n",
-    f"{field_indent}methods: [GET, POST, OPTIONS]\n",
-    f"{field_indent}headers: {json.dumps(headers)}\n",
-    f"{field_indent}exposed_headers: [Content-Length]\n",
-    f"{field_indent}credentials: false\n",
-    f"{field_indent}max_age: 86400\n",
-    f"{field_indent}preflight_continue: false\n",
-]
-lines[cors_index:cors_index + 1] = replacement
-path.write_text("".join(lines), encoding="utf-8")
-print("changed")
+if config is None:
+    headers = [
+        "Authorization", "apikey", "content-type", "x-client-info",
+        "x-supabase-auth", "myfatoorah-signature", "Idempotency-Key", "Accept",
+    ]
+    field_prefix = " " * (property_indent + 2)
+    insert_after(cors, [" " * property_indent + "config:"] + [
+        field_prefix + entry for entry in (
+            f"origins: {json.dumps(origins, ensure_ascii=False)}",
+            "methods: [GET, POST, OPTIONS]",
+            f"headers: {json.dumps(headers)}",
+            default_headers,
+            "credentials: false",
+            "max_age: 86400",
+            "preflight_continue: false",
+        )
+    ])
+else:
+    if not empty_value(config):
+        unsupported("config must be a block mapping")
+    config_body = list(block(config, len(lines)))
+    field_indent = min((indent(index) for index in config_body), default=property_indent + 2)
+    fields = [index for index in config_body if indent(index) == field_indent and not is_item(index)]
+    check_mapping_fields(fields)
+    exposed = single((index for index in fields if matches_key(index, "exposed_headers")),
+                     "exposed_headers field", required=False)
+    if exposed is None:
+        insert_after(config, [" " * field_indent + default_headers])
+    else:
+        # YAML indicators such as * and & can start aliases or anchors in plain scalars.
+        token = r"[A-Za-z0-9_!#$%&*+.^`|~-]"
+        header = rf"""(?:[A-Za-z0-9_]{token}*|'{token}+'|"{token}+")"""
+        children = list(block(exposed, len(lines), indentless_items=True))
+        if empty_value(exposed):
+            if not children:
+                unsupported("exposed_headers has no list")
+            item_pattern = re.compile(rf"-[ \t]+({header})(?:[ \t]+#.*)?[ \t]*")
+            entries = [item_pattern.fullmatch(content(index)) for index in children]
+            if any(match is None or indent(index) != indent(children[0])
+                   for index, match in zip(children, entries)):
+                unsupported("exposed_headers must contain single-line header names")
+            existing = [match.group(1).strip("'\"").lower() for match in entries]
+            missing = [name for name in required_headers if name.lower() not in existing]
+            if missing:
+                insert_after(children[-1], [" " * indent(children[0]) + f"- {name}" for name in missing])
+        else:
+            flow = re.fullmatch(rf"[ \t]*\[([ \t]*(?:{header}(?:[ \t]*,[ \t]*{header})*"
+                                rf"[ \t]*,?)?[ \t]*)\](?:[ \t]+#.*)?[ \t]*", value(exposed))
+            if flow is None or children:
+                unsupported("exposed_headers must be a single-line flow list or a block list")
+            entries = list(re.finditer(header, flow.group(1)))
+            existing = [entry.group().strip("'\"").lower() for entry in entries]
+            missing = [name for name in required_headers if name.lower() not in existing]
+            if missing:
+                insert_at = indent(exposed) + content(exposed).index(":") + 1 + flow.start(1)
+                if entries:
+                    insert_at += entries[-1].end()
+                added = (", " if entries else "") + ", ".join(missing)
+                lines[exposed] = lines[exposed][:insert_at] + added + lines[exposed][insert_at:]
+
+updated = "".join(lines)
+if updated != original:
+    path.write_bytes(updated.encode("utf-8"))
+print("changed" if updated != original else "unchanged")
 PY
 )" || {
     rm -f "$kong_backup"

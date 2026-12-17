@@ -42,6 +42,7 @@ const AdminCategories = lazy(() => import("./pages/admin/AdminCategories"));
 const AdminMessages = lazy(() => import("./pages/admin/AdminMessages"));
 const AdminSubscribers = lazy(() => import("./pages/admin/AdminSubscribers"));
 const AdminLandingPages = lazy(() => import("./pages/admin/AdminLandingPages"));
+const AdminHomepageBuilder = lazy(() => import("./pages/admin/AdminHomepageBuilder"));
 const AdminLandingPageEditor = lazy(() => import("./pages/admin/AdminLandingPageEditor"));
 const AdminModels = lazy(() => import("./pages/admin/AdminModels"));
 const AdminTags = lazy(() => import("./pages/admin/AdminTags"));
@@ -117,6 +118,7 @@ const App = () => {
                   <Route path="tags" element={<AdminTags />} />
                   <Route path="landing" element={<AdminLandingPageEditor />} />
                   <Route path="landing/all" element={<AdminLandingPages />} />
+                  <Route path="landing/homepage" element={<AdminHomepageBuilder />} />
                   <Route path="landing/:pageKey" element={<AdminLandingPageEditor />} />
                   <Route path="models" element={<AdminModels />} />
                   <Route element={<AdminChannels section="Messages" />}>

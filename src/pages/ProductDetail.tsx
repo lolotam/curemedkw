@@ -1,5 +1,6 @@
 import { useParams, Link, Navigate } from "react-router-dom";
-import { useState } from "react";
+import { rememberLandingProduct } from "@/lib/landingRecents";
+import { useEffect, useState } from "react";
 import { ArrowLeft, Star, Check, MessageCircle, Pencil } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { SiteLayout } from "@/components/site/SiteLayout";
@@ -30,6 +31,10 @@ export default function ProductDetail() {
   const { data: visibility } = usePriceVisibility();
   const { data: ecommerceRaw, isSuccess: ecommerceKnown } = useSiteSetting<unknown>(ECOMMERCE_MODE_KEY, null);
   const { isAdmin } = useAdminSession();
+  const viewedProductId = product?.brand === brandKey ? product?.id : undefined;
+  useEffect(() => {
+    if (viewedProductId) rememberLandingProduct(viewedProductId);
+  }, [viewedProductId]);
   if (!brandKey) return <Navigate to="/curemed" replace />;
   if (isLoading) return null;
   if (!product) {

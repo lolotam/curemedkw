@@ -1,0 +1,52 @@
+# CureMed Homepage Builder and Higgsfield release readiness
+
+Heavy release. This runbook covers offline validation and a separately authorized rehearsal on isolated staging. It grants no production, deployment, live OAuth, paid generation, or HOLD authority.
+
+The changes cover the `/curemed` homepage, its editor at `/admin/landing/homepage`, and the Higgsfield connection at `/admin/models`. The legacy homepage serves until the first explicit, confirmed publication. Saving, uploading, generating or selecting an image, and restoring a revision affect the draft only. Existing per-brand landing editors stay available.
+
+## Schema and isolated staging order
+
+1. Complete the Heavy review and exact-head CI gates. Obtain the required owner merge card and separate staging authority. Identify the isolated Supabase stack, database container, database name and user, storage, Edge volume, gateway, and app origin. Use synthetic users and catalog data, including two admins, a signed-in non-admin, and an anonymous visitor. Remove inherited provider credentials and keep unrelated workers and outbound integrations paused. The general example manifest has production-shaped URLs. Use an environment-specific copy with every target and smoke-test URL checked against the isolated stack.
+2. Before any migration, take a verified database snapshot that includes the migration ledger. Keep the snapshot receipt and prove it can be restored in isolation. Record the previous app and Edge builds, and preserve any storage objects needed by the snapshot. Keep the IDs and checksums in the release record and keep credentials and user data out of it.
+3. Apply the reviewed migration set with the existing guarded schema procedure and a Git-byte checkout. Explicitly select the verified staging target with `SUPABASE_DB_CONTAINER`, `SUPABASE_DB_USER`, and `SUPABASE_DB_NAME`. The new [frozen inventory](curemed-schema-20261218.json) retains the 30 entries from [20261217b](curemed-schema-20261217b.json) and appends `20261218000100_landing_builder.sql` and `20261218000200_curemed_higgsfield.sql` in that order. The new entries reflect Git-normalized migration bytes on the recorded base. Reconcile any source drift before release.
+4. Verify the 32 exact ledger checksums with `scripts/check-curemed-schema-prerequisites.py` against the same target and manifest. The existing payment guard checks still apply. The checker runs read-only and refuses deployment if the prerequisites fail. Stop before any dependent app or Edge rollout if the ledger or guards fail. If DDL was applied and the ledger write failed, keep the rollout paused and reconcile against the snapshot and actual schema before attempting any recovery.
+5. In authorized staging only, roll out the matching app and `curemed-higgsfield` function with its shared dependencies. Preserve the runtime's existing router. Verify the stage gateway routes preflight and POST to the handler with the authorization header intact. Leave the Higgsfield provider settings absent for the first pass. Confirm the fresh connection is disconnected and Connect returns `not_configured` without provider traffic. Confirm the public homepage still uses the legacy experience.
+
+## Auth and optional Higgsfield setup
+
+The browser uses the signed-in Supabase user's bearer token. Although the function declares `verifyJwt: false`, every accepted POST validates the token through Supabase Auth and checks the user's database `admin` role. The function uses the shared CureMed origin allowlist for browser requests and OPTIONS preflight. Confirm the intended app origin is on that list before the rehearsal. `SUPABASE_URL` and `SUPABASE_SERVICE_ROLE_KEY` belong to the Edge runtime, with the service role key kept server-side.
+
+Provision optional values only for a separately approved provider test and through the environment's secret mechanism. The example lists names for operators. Its optional declarations do not inject Compose environment references.
+
+| Runtime input | Value |
+| --- | --- |
+| `CUREMED_HIGGSFIELD_CALLBACK_URL` | Exact HTTPS app URL at `/admin/models`, with no credentials, custom port, query or fragment. The same initiating admin session completes the callback. |
+| `CUREMED_HIGGSFIELD_ENCRYPTION_KEY` | A dedicated random 32-byte key encoded in standard Base64. Retain it securely for the corresponding encrypted connection data. |
+| `SUPABASE_PUBLIC_URL` | Trusted HTTPS gateway URL when the Edge runtime uses an internal HTTP `SUPABASE_URL`. The public gateway hostname is eligible for catalog references when this URL uses the default HTTPS port. |
+| `CUREMED_HIGGSFIELD_REFERENCE_HOSTS` | Comma-separated exact hostnames for additional approved HTTPS catalog storage. Enter bare hostnames. The function also accepts the hostnames from HTTPS `SUPABASE_URL` and `SUPABASE_PUBLIC_URL` on the default HTTPS port. If neither covers the public catalog storage hostname, list it explicitly here. Each reference must match the product's stored URL and use HTTPS without credentials, a custom port, query or fragment. |
+| `CUREMED_HIGGSFIELD_OUTPUT_HOSTS` | Optional comma-separated additional trusted output hostnames. `d8j0ntlcm91z4.cloudfront.net` is included by default. |
+
+Use a dedicated CureMed staging provider account and callback. Keep Postora configuration and credentials out of this stack. Start Connect from Image Models and complete the callback as the initiating admin. The server uses PKCE and one-use state that expires after 10 minutes. Keep authorization codes, tokens, signed URLs, and key material out of logs and release receipts. A staging snapshot containing Higgsfield connection data must stay paired with its protected staging key.
+
+## Acceptance checks
+
+- Offline, run the two Python suites below. They cover the pinned inventory, exact migrations, bounded ledger lookup with a mocked process, sample manifest contracts, and the embedded Kong CORS editor on temporary YAML fixtures.
+- In a disposable database, run `supabase/tests/landing/landing_builder.sql` and `supabase/tests/landing/publication_visibility.sql` after the landing bootstrap fixture and the Landing Builder migration. Verify role boundaries, stale writes, revision restore, published snapshot visibility, and draft versus published storage access. Run `supabase/tests/curemed-higgsfield.sql` on a disposable Supabase schema with the Higgsfield migration applied. Keep the lightweight bootstrap fixture separate from an already initialized Supabase stack.
+- Run the full app build, TypeScript, scoped lint, and the builder/component Vitest suites. Run `supabase/functions/curemed-higgsfield/handler.test.ts` in Deno using its fake provider. Cover denied access, wrong-admin and expired or reused OAuth state, model pagination and settings, quote and generation deduplication, job polling, and image import into the draft. Use mock responses for provider checks.
+- On isolated staging, verify anonymous and non-admin POST refusal, admin-only editing and drafts, and anonymous access only to referenced published media. Check Arabic RTL, English, keyboard operation, and mobile/desktop previews. Exercise section ordering, catalog links, video/reels, the existing per-brand editors, and essential account, search, cart, checkout, and language paths.
+- From the staging app's allowed browser origin, use the public Kong gateway on a different origin to run the authenticated Higgsfield download flow with a synthetic result and a mock provider. Verify preflight allows the app origin, POST, and the request headers the browser sends. Inspect the download POST response for `Access-Control-Expose-Headers` containing both `Content-Length` and `X-Image-Type`. Confirm browser JavaScript can read `X-Image-Type` and the image imports into the draft. Include a reference from the public HTTPS catalog storage hostname when staging uses an internal HTTP `SUPABASE_URL`.
+- On isolated staging, save a synthetic draft, upload media, restore a revision to draft, and confirm a second browser still sees the legacy homepage. Deliberately publish through the confirmation dialog. Confirm that a fresh anonymous session sees the published snapshot and its referenced media. Edit the draft again and confirm the public version stays fixed. Record the staging build, fixture and results.
+- Real OAuth, model availability, and a paid generation attempt are separate rollout gates. Run them only with explicit authorization. Reconcile an ambiguous submission using the job status and provider receipt before considering another generation.
+
+```sh
+python -B -m unittest discover -s scripts/tests -p 'test_curemed_schema_prerequisites.py'
+python -B -m unittest discover -s scripts/tests -p 'test_curemed_app_deployment.py'
+```
+
+## Rollback rehearsal
+
+Pause staging publication and generation first. For content recovery, restore a known-good revision into the draft, verify it in preview, then explicitly confirm publication. To rehearse return to the legacy homepage after a first publish, roll back the app to the recorded compatible build and verify the legacy renderer and shopper journeys. Keep compatible additive schema and media during an app rollback.
+
+For a provider rollback, record and reconcile accepted jobs while the connection is available. Use the admin Disconnect action while the compatible Edge version is available, then remove its optional runtime configuration or restrict its route under the staging change authority. Handle provider-side revocation separately if needed. Disconnecting cannot recall accepted provider work.
+
+If schema recovery is required, rehearse restoration from the verified pre-migration snapshot in isolation, with the matching app, Edge, ledger, and storage. Check for data written since the snapshot before any approved cutover. Keep the rollout paused until the restored stack passes the readiness and shopper checks appropriate to its release. Preserve the published snapshot and its referenced media until recovery is verified.

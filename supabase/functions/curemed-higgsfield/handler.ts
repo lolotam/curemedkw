@@ -1,0 +1,298 @@
+import type { SupabaseClient } from "npm:@supabase/supabase-js@2";
+import { adminCallerId } from "../_shared/caller-auth.ts";
+import { corsHeaders, isAllowedOrigin } from "../_shared/cors.ts";
+import { type Connection, type OAuthClient, exchange, https, mcp, randomString, record, startOAuth, uuid, vault } from "./provider.ts";
+import {
+  InvalidModel, isQuotableModelId, jobOutcome, modelPage, modelSpec, quoteDetails, submittedIds, validatedFolderId, validatedSettings,
+} from "./schema.ts";
+
+const tables = {
+  states: "curemed_higgsfield_states",
+  connection: "curemed_higgsfield_connection",
+  quotes: "curemed_higgsfield_quotes",
+  jobs: "curemed_higgsfield_jobs",
+};
+
+type Config = {
+  callback: string;
+  key: string;
+  referenceHosts: string[];
+  outputHosts: string[];
+};
+type Job = {
+  id: string; owner_id: string; connection_id: string; created_at: string;
+  status: string; provider_ids: string[]; outputs: string[];
+};
+type ConnectionRow = { connection_id: string; sealed: string };
+class Refusal extends Error {}
+
+const since = (ms = 0) => new Date(Date.now() + ms).toISOString();
+function callbackUrl(value: string): URL | null {
+  const url = https(value);
+  return url && url.href === `${url.origin}/admin/models` ? url : null;
+}
+const requireId = (value: unknown) => {
+  if (typeof value !== "string" || !uuid.test(value)) throw new Refusal("invalid_request");
+  return value;
+};
+function read<T>(result: { data: T; error: unknown }): T {
+  if (result.error) throw new Error("Database request failed");
+  return result.data;
+}
+function publicJob(job: Job) {
+  const timedOut = job.status === "submitting" && Date.now() - Date.parse(job.created_at) > 90_000;
+  return { id: job.id, status: timedOut ? "unknown" : job.status, outputs: job.outputs };
+}
+
+const imageTypes = new Set(["image/jpeg", "image/png", "image/webp", "image/avif", "image/gif", "image/svg+xml"]);
+
+async function downloadImage(fetcher: typeof fetch, url: URL, headers: Record<string, string>) {
+  const result = await fetcher(url, { redirect: "error", signal: AbortSignal.timeout(25_000) });
+  const mime = (result.headers.get("Content-Type") ?? "").split(";")[0].toLowerCase();
+  const limit = 50 * 1024 * 1024;
+  if (!result.ok || !result.body || !imageTypes.has(mime) || Number(result.headers.get("Content-Length")) > limit) {
+    await result.body?.cancel();
+    throw new Refusal("invalid_output");
+  }
+  let size = 0;
+  const stream = result.body.pipeThrough(new TransformStream<Uint8Array, Uint8Array>({
+    transform(chunk, controller) {
+      size += chunk.byteLength;
+      if (size > limit) throw new Error("Image too large");
+      controller.enqueue(chunk);
+    },
+  }));
+  return new Response(stream, { headers: {
+    ...headers, "Content-Type": "application/octet-stream", "X-Image-Type": mime,
+    "Access-Control-Expose-Headers": "Content-Length, X-Image-Type",
+  } });
+}
+
+export function createHandler(db: SupabaseClient, configuration: () => Config, fetcher = fetch, identify = adminCallerId) {
+  const connection = () => db.from(tables.connection);
+  const loadConnection = async (): Promise<ConnectionRow | null> =>
+    read(await connection().select("connection_id,sealed").eq("singleton", true).maybeSingle());
+
+  async function client(config: Config, expectedConnection?: string) {
+    const stored = await loadConnection();
+    if (!stored) throw new Refusal("not_connected");
+    if (expectedConnection && stored.connection_id !== expectedConnection) throw new Refusal("connection_changed");
+    const crypt = await vault(config.key);
+    let credential = await crypt.open<Connection>(stored.sealed, stored.connection_id);
+    if (credential.tokens.expires - Date.now() <= 60_000) {
+      if (!credential.tokens.refresh) throw new Refusal("reconnect_required");
+      const lease = crypto.randomUUID();
+      const claimed = read(await connection().update({ refresh_lease: lease, refresh_until: since(30_000) })
+        .eq("connection_id", stored.connection_id).eq("sealed", stored.sealed)
+        .or("refresh_until.is.null,refresh_until.lt." + since()).select("connection_id").maybeSingle());
+      if (!claimed) throw new Refusal("refresh_in_progress");
+      try {
+        const refresh = credential.tokens.refresh;
+        const tokens = await exchange(fetcher, credential.client, { grant_type: "refresh_token", refresh_token: refresh }, refresh);
+        credential = { ...credential, tokens };
+        const saved = read(await connection().update({
+          sealed: await crypt.seal(credential, stored.connection_id), refresh_lease: null, refresh_until: null,
+        }).eq("connection_id", stored.connection_id).eq("refresh_lease", lease).select("connection_id").maybeSingle());
+        if (!saved) throw new Refusal("connection_changed");
+      } finally {
+        await connection().update({ refresh_lease: null, refresh_until: null }).eq("refresh_lease", lease);
+      }
+    }
+    return { call: mcp(fetcher, credential.tokens.access), id: stored.connection_id };
+  }
+
+  async function reference(config: Config, productId: unknown, input: unknown) {
+    const id = requireId(productId);
+    const product = read(await db.from("products").select("main_image").eq("id", id).maybeSingle());
+    const url = https(product?.main_image);
+    if (!url || !config.referenceHosts.includes(url.hostname) || url.search || url.hash || url.href !== https(input)?.href) {
+      throw new Refusal("invalid_reference");
+    }
+    return url.href;
+  }
+
+  async function getJob(id: string, owner: string): Promise<Job | null> {
+    return read(await db.from(tables.jobs).select("*").eq("id", id).eq("owner_id", owner).maybeSingle()) as Job | null;
+  }
+
+  async function modelRequest(config: Config, body: Record<string, unknown>, owner: string) {
+    const id = body.model;
+    if (!isQuotableModelId(id)) throw new Refusal("invalid_model");
+    const provider = await client(config);
+    const payload = await provider.call("models_get", { model_id: id });
+    let spec;
+    try {
+      spec = modelSpec(payload, id);
+    } catch (error) {
+      if (error instanceof InvalidModel) throw new Refusal("invalid_model");
+      throw error;
+    }
+    if (body.action === "model") return spec;
+    if (spec.unsupportedReference) throw new Refusal("unsupported_reference");
+    const prompt = typeof body.prompt === "string" ? body.prompt.trim() : "";
+    if (!prompt || prompt.length > 8000) throw new Refusal("invalid_prompt");
+    let settings;
+    let folderId: string | null | undefined;
+    try {
+      settings = validatedSettings(spec.fields, body.settings);
+      folderId = validatedFolderId(spec.folderField, body.folderId);
+    } catch {
+      throw new Refusal("invalid_settings");
+    }
+    const hasReference = body.reference !== undefined;
+    if (id === "gpt_image_2_6" && settings.output_format === "svg" && hasReference) {
+      throw new Refusal("svg_output_with_reference");
+    }
+    const slot = spec.referenceRoles.find((item) => item.role === body.role);
+    if ((hasReference && !slot) || (!hasReference && spec.referenceRoles.some((item) => item.required))) {
+      throw new Refusal("invalid_reference");
+    }
+    const medias = slot && hasReference ? [{ role: slot.role, value: await reference(config, body.productId, body.reference) }] : undefined;
+    const quote = quoteDetails(await provider.call("estimate_image_cost", {
+      params: {
+        ...settings, model: id, prompt,
+        ...(folderId !== undefined ? { folder_id: folderId } : {}),
+        ...(medias ? { medias } : {}),
+      },
+    }));
+    const expiresAt = since(300_000);
+    read(await db.from(tables.quotes).delete().lt("expires_at", since()));
+    const row = read(await db.from(tables.quotes).insert({
+      owner_id: owner, connection_id: provider.id, params: { ref: quote.ref }, credits: quote.credits, expires_at: expiresAt,
+    }).select("id").single());
+    if (!row) throw new Error("Quote storage failed");
+    return { id: row.id, credits: quote.credits, adjusted: quote.adjusted, expiresAt };
+  }
+
+  async function handle(req: Request, owner: string, headers: Record<string, string>) {
+    const body = record(await req.json().catch(() => null));
+    const config = configuration();
+    switch (body.action) {
+      case "connection": {
+        const stored = await loadConnection();
+        return { connected: !!stored, connectionId: stored?.connection_id };
+      }
+      case "connect": {
+        const callback = callbackUrl(config.callback);
+        if (!callback) throw new Refusal("not_configured");
+        const crypt = await vault(config.key);
+        const state = randomString();
+        const verifier = randomString();
+        const pending = await startOAuth(fetcher, callback.href, state, verifier);
+        read(await db.from(tables.states).delete().lt("expires_at", since()));
+        read(await db.from(tables.states).insert({
+          id: state, owner_id: owner, expires_at: since(600_000),
+          sealed: await crypt.seal({ verifier, client: pending.client, callback: callback.href }, state + owner),
+        }));
+        return { url: pending.url };
+      }
+      case "finish": {
+        if (typeof body.state !== "string" || !/^[\w-]{43}$/.test(body.state) ||
+            typeof body.code !== "string" || !body.code || body.code.length > 2048) throw new Refusal("oauth_failed");
+        const state = read(await db.from(tables.states).delete().eq("id", body.state).eq("owner_id", owner)
+          .gt("expires_at", since()).select("sealed").maybeSingle());
+        if (!state) throw new Refusal("oauth_failed");
+        const crypt = await vault(config.key);
+        const pending = await crypt.open<{ verifier: string; client: OAuthClient; callback: string }>(state.sealed, body.state + owner);
+        if (callbackUrl(config.callback)?.href !== pending.callback) throw new Refusal("oauth_failed");
+        const tokens = await exchange(fetcher, pending.client, {
+          grant_type: "authorization_code", code: body.code, code_verifier: pending.verifier, redirect_uri: pending.callback,
+        });
+        const id = crypto.randomUUID();
+        read(await connection().upsert({ singleton: true, connection_id: id,
+          sealed: await crypt.seal({ client: pending.client, tokens }, id), refresh_lease: null, refresh_until: null }));
+        return { connected: true, connectionId: id };
+      }
+      case "disconnect":
+        read(await db.from(tables.states).delete().eq("owner_id", owner));
+        read(await connection().delete().eq("singleton", true));
+        return { connected: false };
+      case "models": {
+        const after = body.after;
+        if (after !== undefined && (typeof after !== "string" || after.length > 2000)) throw new Refusal("invalid_request");
+        const provider = await client(config);
+        return modelPage(await provider.call("models_list", { type: "image", limit: 40, ...(typeof after === "string" && after ? { after } : {}) }), after);
+      }
+      case "model":
+      case "quote":
+        return modelRequest(config, body, owner);
+      case "generate": {
+        const id = requireId(body.id);
+        const previous = await getJob(id, owner);
+        if (previous) return publicJob(previous);
+        const quote = read(await db.from(tables.quotes).select("*").eq("id", id).eq("owner_id", owner)
+          .gt("expires_at", since()).maybeSingle());
+        if (!quote) throw new Refusal("quote_expired");
+        if (body.credits !== quote.credits) throw new Refusal("quote_changed");
+        const provider = await client(config, quote.connection_id);
+        const reserved = read(await db.from(tables.jobs).upsert({
+          id, owner_id: owner, connection_id: provider.id, status: "submitting",
+        }, { onConflict: "id", ignoreDuplicates: true }).select("*").maybeSingle()) as Job | null;
+        if (!reserved) {
+          const existing = await getJob(id, owner);
+          if (!existing) throw new Error("Generation reservation failed");
+          return publicJob(existing);
+        }
+
+        let update: Partial<Job> = { status: "unknown" };
+        try {
+          const result = await provider.call("generate_image", { params: { ref: quote.params.ref } });
+          const providerIds = submittedIds(result);
+          if (result.submitted === false) update = { status: "failed" };
+          else if (providerIds.length) update = { status: "running", provider_ids: providerIds };
+        } catch {
+          // A paid tool call can fail after the provider has accepted it.
+        }
+        const saved = read(await db.from(tables.jobs).update(update).eq("id", id).select("*").single()) as Job;
+        return publicJob(saved);
+      }
+      case "download": {
+        const job = await getJob(requireId(body.id), owner);
+        const index = body.index;
+        const url = job?.status === "succeeded" && typeof index === "number" && Number.isInteger(index)
+          ? https(job.outputs[index]) : null;
+        if (!url || !config.outputHosts.includes(url.hostname)) throw new Refusal("invalid_output");
+        return await downloadImage(fetcher, url, headers);
+      }
+      case "job": {
+        const id = requireId(body.id);
+        const job = await getJob(id, owner);
+        if (!job) throw new Refusal("job_not_found");
+        if (job.status !== "running") return publicJob(job);
+        const provider = await client(config, job.connection_id);
+        const snapshot = jobOutcome(await provider.call("jobs_wait", {
+          jobs: job.provider_ids.map((job_id, index) => ({ job_id, index })), timeout_seconds: 0,
+        }), job.provider_ids, config.outputHosts);
+        if (snapshot.status === "running") return publicJob(job);
+        const saved = read(await db.from(tables.jobs).update(snapshot).eq("id", id).eq("status", "running")
+          .select("*").maybeSingle()) as Job | null;
+        return publicJob(saved ?? (await getJob(id, owner)) ?? job);
+      }
+      default:
+        throw new Refusal("invalid_request");
+    }
+  }
+
+  return async (req: Request) => {
+    const origin = req.headers.get("Origin");
+    const allowed = origin !== null && isAllowedOrigin(origin);
+    const headers: Record<string, string> = {
+      ...(allowed ? corsHeaders(req) : { Vary: "Origin" }),
+      "Cache-Control": "no-store",
+    };
+    const response = (data: unknown, status = 200) => Response.json(data, { status, headers });
+    if (origin !== null && !allowed) return response({ error: "forbidden" }, 403);
+    if (req.method === "OPTIONS") return new Response(null, { status: 204, headers });
+    if (req.method !== "POST") return response({ error: "invalid_request" }, 405);
+    try {
+      const owner = await identify(req, db);
+      if (!owner) return response({ error: "forbidden" }, 403);
+      const result = await handle(req, owner, headers);
+      return result instanceof Response ? result : response(result);
+    } catch (error) {
+      // Never return provider payloads, URLs, or OAuth material from failed calls.
+      if (error instanceof Refusal) return response({ error: error.message }, 400);
+      return response({ error: "provider_unavailable" }, 502);
+    }
+  };
+}

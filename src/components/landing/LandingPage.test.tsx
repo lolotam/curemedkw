@@ -1,0 +1,263 @@
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { MemoryRouter, useLocation } from "react-router-dom";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { I18nPreview } from "@/lib/i18n";
+import { copy, createLandingDocument, type LandingDocument } from "@/lib/landingBuilder";
+import { readLandingRecents, rememberLandingProduct } from "@/lib/landingRecents";
+import type { Product } from "@/lib/db";
+import { LandingPage } from "./LandingPage";
+
+const catalog = vi.hoisted(() => ({
+  product: {
+    id: "heel-balm", slug: "heel-balm", brand: "flexitol", name: "Heel Balm", nameAr: "بلسم الكعب",
+    mainImage: "https://example.com/heel.webp", shortDescription: "Catalog description", shortDescriptionAr: "وصف الكتالوج",
+    stockStatus: "in_stock", price: 4, originalPrice: 6, featured: true, createdAt: "2026-12-18", categoryIds: ["skin"],
+  } as Product,
+  held: false,
+  hiddenPrices: false,
+}));
+
+vi.mock("@/lib/db", () => ({
+  useProducts: () => ({ data: [catalog.product] }),
+  useCategories: () => ({ data: [{ id: "skin", slug: "skin", nameEn: "Skin care", isActive: true, showInCarousel: true, visiblePages: [] }] }),
+  useApprovedReviews: () => ({ data: [
+    { id: "approved", productId: "heel-balm", isApproved: true, rating: 4, comment: "Approved comment", reviewerName: "Visitor" },
+    { id: "pending", productId: "heel-balm", isApproved: false, rating: 3, comment: "Pending comment", reviewerName: "Visitor" },
+  ] }),
+  usePriceVisibility: () => ({ data: { global: catalog.hiddenPrices, brands: {} } }),
+  useEcommerceGates: () => ({ canAddToCart: !catalog.held }),
+  useBrandingLogo: () => ({}),
+  useBrandingLogoRemoveBg: () => ({}),
+  useBrandingBrandLogo: () => ({}),
+}));
+vi.mock("@/lib/landingStore", () => ({ resolveLandingMedia: vi.fn() }));
+vi.mock("@/lib/admin", () => ({ useAdminSession: () => ({ isAdmin: false }) }));
+vi.mock("@/lib/auth", () => ({ useAuth: () => ({ user: null }) }));
+vi.mock("@/lib/theme", () => ({ useTheme: () => ({ theme: "light", toggle: vi.fn() }) }));
+vi.mock("@/components/site/CartIcon", () => ({ CartIcon: () => null }));
+vi.mock("@/components/site/UserNotificationBell", () => ({ UserNotificationBell: () => null }));
+vi.mock("@/components/site/SiteLayout", () => ({
+  SiteLayout: ({ children, header, footer }: Record<string, React.ReactNode>) => <>{header}<main>{children}</main>{footer}</>,
+}));
+vi.mock("@/components/site/AddToCartButton", () => ({ AddToCartButton: () => <button type="button">Cart action</button> }));
+
+function CurrentLocation() {
+  return <output aria-label="Current route">{useLocation().pathname}</output>;
+}
+
+function mountLanding(document: LandingDocument, lang: "ar" | "en", preview: boolean) {
+  return <MemoryRouter initialEntries={[preview ? "/admin/landing/homepage" : "/curemed"]}
+    future={{ v7_startTransition: true, v7_relativeSplatPath: true }}>
+    <I18nPreview lang={lang} setLang={vi.fn()}><LandingPage document={document} preview={preview} /></I18nPreview>
+    <CurrentLocation />
+  </MemoryRouter>;
+}
+
+function renderLanding(lang: "ar" | "en" = "en", preview = false) {
+  const document = createLandingDocument();
+  document.sections = document.sections.filter(({ type }) => ["picks", "films", "reels"].includes(type));
+  document.sections[0].settings.automatic = false;
+  document.sections[0].items = [{ id: "override", productId: catalog.product.id, title: copy("Local balm", "بلسم مختار"),
+    description: copy("Local description", "وصف محلي"), href: "/flexitol/product/heel-balm" }];
+  document.sections[1].items = [{ id: "film", title: copy("Routine film", "فيديو الروتين"), video: "https://example.com/film.mp4" }];
+  document.sections[2].items = [
+    { id: "reel", href: "https://www.instagram.com/reel/ABC123/", title: copy("Reel cover", "غلاف المقطع") },
+    { id: "invalid", href: "https://example.com/reel/no" },
+  ];
+  return render(mountLanding(document, lang, preview));
+}
+
+beforeEach(() => { catalog.held = false; catalog.hiddenPrices = false; catalog.product.stockStatus = "in_stock"; });
+afterEach(() => { cleanup(); sessionStorage.clear(); });
+
+it("uses one catalogue card and opens localized product details with the correct product action", () => {
+  renderLanding("ar");
+  expect(screen.getByText("بلسم مختار")).toBeInTheDocument();
+  expect(screen.queryByText("أين أجد المنتج")).not.toBeInTheDocument();
+  fireEvent.click(screen.getByRole("button", { name: "التفاصيل" }));
+  const details = screen.getByRole("dialog");
+  expect(details).toHaveAttribute("dir", "rtl");
+  expect(within(details).getByRole("heading", { name: "بلسم مختار" })).toBeInTheDocument();
+  expect(within(details).getAllByText("وصف محلي").length).toBeGreaterThan(0);
+  expect(within(details).getByRole("link", { name: "صفحة المنتج" })).toHaveAttribute("href", "/flexitol/product/heel-balm");
+  expect(within(details).getByRole("button", { name: "Cart action" })).toBeInTheDocument();
+});
+
+it.each(["HOLD", "hidden price", "out of stock"])("suppresses purchase actions with %s", (gate) => {
+  if (gate === "HOLD") catalog.held = true;
+  if (gate === "hidden price") catalog.hiddenPrices = true;
+  if (gate === "out of stock") catalog.product.stockStatus = "out_of_stock";
+  renderLanding();
+  expect(screen.queryByRole("button", { name: "Cart action" })).not.toBeInTheDocument();
+  fireEvent.click(screen.getByRole("button", { name: "Details" }));
+  expect(within(screen.getByRole("dialog")).queryByRole("button", { name: "Cart action" })).not.toBeInTheDocument();
+});
+
+it("renders films followed by valid link-only Instagram covers and scrolls physically in RTL", () => {
+  const { container } = renderLanding("ar");
+  const href = screen.getByRole("link", { name: "غلاف المقطع" });
+  expect(href).toHaveAttribute("href", "https://www.instagram.com/reel/ABC123/");
+  expect(href).toHaveAttribute("target", "_blank");
+  expect(container.querySelector("#films")?.nextElementSibling?.id).toBe("reels");
+  const rail = screen.getByRole("region", { name: "مقاطع إنستغرام" });
+  const scrollBy = vi.fn();
+  rail.scrollBy = scrollBy;
+  fireEvent.keyDown(rail, { key: "ArrowLeft" });
+  expect(scrollBy).toHaveBeenLastCalledWith(expect.objectContaining({ left: -12 }));
+  fireEvent.click(screen.getByRole("button", { name: "تمرير لليمين" }));
+  expect(scrollBy).toHaveBeenLastCalledWith(expect.objectContaining({ left: 12 }));
+});
+
+it("prevents draft preview from producing real shopping actions", () => {
+  renderLanding("en", true);
+  fireEvent.click(screen.getByRole("button", { name: "Details" }));
+  const details = screen.getByRole("dialog");
+  expect(within(details).getByRole("button", { name: "Product page" })).toBeDisabled();
+  expect(within(details).getByRole("button", { name: "Add to cart" })).toBeDisabled();
+  expect(screen.queryByRole("button", { name: "Cart action" })).not.toBeInTheDocument();
+});
+
+it.each([
+  { preview: true, lang: "ar", closeName: "إغلاق" },
+  { preview: false, lang: "en", closeName: "Close" },
+] as const)("restores Quick View focus to each opener ($lang, preview=$preview)", async ({ preview, lang, closeName }) => {
+  catalog.held = true;
+  const { container } = renderLanding(lang, preview);
+  const openers = within(container.querySelector<HTMLElement>("#picks .lb-product")!).getAllByRole("button");
+  expect(openers).toHaveLength(3);
+  for (const opener of openers) {
+    for (const closeWithEscape of [true, false]) {
+      fireEvent.click(opener);
+      const close = within(screen.getByRole("dialog")).getByRole("button", { name: closeName });
+      if (closeWithEscape) fireEvent.keyDown(close, { key: "Escape" });
+      else fireEvent.click(close);
+      await waitFor(() => expect(opener).toHaveFocus());
+    }
+  }
+});
+
+it("applies the published item order and limit to the hero preview", () => {
+  const document = createLandingDocument();
+  const hero = document.sections.find(({ type }) => type === "hero")!;
+  hero.settings.limit = 1;
+  hero.items = [
+    { id: "disabled", enabled: false, title: copy("Disabled slide", "") },
+    { id: "visible", title: copy("Visible slide", "") },
+    { id: "overflow", title: copy("Overflow slide", "") },
+  ];
+  document.sections = [hero];
+
+  render(<MemoryRouter future={{ v7_startTransition: true, v7_relativeSplatPath: true }}>
+    <I18nPreview lang="en" setLang={vi.fn()}><LandingPage document={document} preview /></I18nPreview>
+  </MemoryRouter>);
+  expect(screen.getByText("Visible slide")).toBeInTheDocument();
+  expect(screen.queryByText("Disabled slide")).not.toBeInTheDocument();
+  expect(screen.queryByText("Overflow slide")).not.toBeInTheDocument();
+});
+
+it.each([
+  { type: "picks", overflow: "Overflow product", fallback: "No products are currently listed." },
+  { type: "reviews", overflow: "Approved comment", fallback: "No published reviews yet." },
+  { type: "recent", overflow: "Overflow product", fallback: "Heel Balm" },
+] as const)("truncates $type items before catalog matching", ({ type, overflow, fallback }) => {
+  const document = createLandingDocument();
+  const section = document.sections.find((candidate) => candidate.type === type)!;
+  document.sections = [section];
+  section.settings = { ...section.settings, automatic: false, limit: 1 };
+  section.items = [
+    { id: "disabled", enabled: false },
+    { id: "hidden", visible: false },
+    { id: "unavailable", productId: "unavailable" },
+    { id: "overflow", productId: catalog.product.id, title: copy("Overflow product", "") },
+  ];
+  if (type === "recent") rememberLandingProduct(catalog.product.id);
+
+  const view = render(mountLanding(document, "en", type !== "recent"));
+  const block = within(view.container.querySelector<HTMLElement>(`#${type}`)!);
+  expect(block.getByText(fallback)).toBeVisible();
+  expect(block.queryByText(overflow)).not.toBeInTheDocument();
+
+  const expanded = { ...section, settings: { ...section.settings, limit: 2 } };
+  view.rerender(mountLanding({ ...document, sections: [expanded] }, "en", type !== "recent"));
+  expect(block.getByText(overflow)).toBeVisible();
+});
+
+it.each(["categories", "needs", "brands", "finder", "picks", "arrivals", "deals"] as const)(
+  "lets automatic %s supersede retained manual items",
+  (type) => {
+    const document = createLandingDocument();
+    const section = document.sections.find((candidate) => candidate.type === type)!;
+    document.sections = [section];
+    section.items = [{ id: "manual", title: copy("Manual selection", ""), productId: catalog.product.id }];
+    const view = render(mountLanding(document, "en", false));
+    expect(screen.queryByText("Manual selection")).not.toBeInTheDocument();
+    const block = within(view.container.querySelector<HTMLElement>(`#${type}`)!);
+    if (type === "categories" || type === "needs") {
+      expect(block.getByRole("link", { name: "Skin care" })).toHaveAttribute("href", "/categories/skin");
+    } else if (type === "brands") {
+      expect(block.getByRole("link", { name: "Flexitol" })).toHaveAttribute("href", "/flexitol");
+    } else {
+      if (type === "finder") fireEvent.change(block.getByRole("combobox"), { target: { value: "skin" } });
+      expect(block.getByRole("heading", { name: "Heel Balm" })).toBeInTheDocument();
+    }
+    view.rerender(mountLanding({ ...document, sections: [{ ...section, settings: { automatic: false } }] }, "en", false));
+    expect(block.getByRole("heading", { name: "Manual selection" })).toBeInTheDocument();
+  },
+);
+
+it("routes storefront links and keeps legal details visible in an inert draft preview", async () => {
+  const document = createLandingDocument();
+  document.sections = document.sections.slice(0, 1);
+  const { unmount } = render(mountLanding(document, "en", false));
+  const header = within(screen.getByRole("banner"));
+  const footer = within(screen.getByRole("contentinfo"));
+  expect(header.getByRole("link", { name: "Shop by category" })).toHaveAttribute("href", "#categories");
+  expect(footer.getByRole("link", { name: /on Instagram/ })).toHaveAttribute("href", "https://www.instagram.com/curemedkw/");
+  expect(footer.getByText(/COS-2026-0010/)).toBeVisible();
+  fireEvent.click(header.getByRole("link", { name: "About us" }));
+  expect(await screen.findByText("/about")).toBeVisible();
+  fireEvent.click(footer.getByRole("link", { name: "Privacy Policy" }));
+  expect(await screen.findByText("/privacy-policy")).toBeVisible();
+  fireEvent.click(footer.getByRole("link", { name: "Terms of Service" }));
+  expect(await screen.findByText("/terms-of-service")).toBeVisible();
+  unmount();
+
+  const preview = render(mountLanding(document, "en", true));
+  const links = [...preview.container.querySelectorAll(".lb-frame a[href]")];
+  expect(links.length).toBeGreaterThan(0);
+  expect(links.every((link) => link.getAttribute("href")?.startsWith("#"))).toBe(true);
+  const previewFooter = within(screen.getByRole("contentinfo"));
+  expect(previewFooter.getByText(/COS-2026-0010/)).toBeVisible();
+  const terms = previewFooter.getByText("Terms of Service");
+  expect(terms).toHaveAttribute("aria-disabled", "true");
+  fireEvent.click(terms);
+  expect(screen.getByLabelText("Current route")).toHaveTextContent("/admin/landing/homepage");
+});
+
+it("uses approved reviews and session history regardless of legacy toggle values", () => {
+  const document = createLandingDocument();
+  document.sections = document.sections.filter(({ type }) => type === "reviews" || type === "recent");
+  document.sections.forEach((section) => { section.settings.automatic = false; });
+  document.sections[1].items = [{ id: "unvisited", productId: "another-product", title: copy("Never visited", "") }];
+  rememberLandingProduct("unavailable");
+  rememberLandingProduct(catalog.product.id);
+  const view = render(mountLanding(document, "en", false));
+  expect(screen.getByText("Approved comment")).toBeVisible();
+  expect(screen.queryByText("Pending comment")).not.toBeInTheDocument();
+  const recents = within(view.container.querySelector<HTMLElement>("#recent")!);
+  expect(recents.getByRole("heading", { name: "Heel Balm" })).toBeVisible();
+  expect(recents.queryByText("Never visited")).not.toBeInTheDocument();
+
+  const reviews = { ...document.sections[0], items: [{ id: "filter", productId: "another-product" }] };
+  view.rerender(mountLanding({ ...document, sections: [reviews, document.sections[1]] }, "en", false));
+  expect(screen.queryByText("Approved comment")).not.toBeInTheDocument();
+  fireEvent.click(recents.getByRole("button", { name: "Clear history" }));
+  expect(recents.queryByRole("heading", { name: "Heel Balm" })).not.toBeInTheDocument();
+  expect(readLandingRecents()).toEqual([]);
+
+  rememberLandingProduct(catalog.product.id);
+  view.rerender(mountLanding(document, "en", true));
+  expect(screen.getByText("Products you open during this visit will appear here.")).toBeVisible();
+  expect(screen.queryByRole("button", { name: "Clear history" })).not.toBeInTheDocument();
+  expect(readLandingRecents()).toEqual([catalog.product.id]);
+});

@@ -45,6 +45,25 @@ class SchemaPrerequisiteTests(unittest.TestCase):
             blob = subprocess.check_output(["git", "hash-object", "--stdin"], input=raw, cwd=ROOT).decode().strip()
             self.assertEqual(item["gitBlob"], blob, item["path"])
 
+    def test_inventory_extends_previous_release_in_order(self):
+        previous = json.loads((ROOT / "docs/releases/curemed-schema-20261217b.json").read_bytes())
+        self.assertEqual(self.items[:-2], previous["migrations"])
+        self.assertEqual(
+            [(item["ordinal"], item["filename"]) for item in self.items[-2:]],
+            [(31, "20261218000100_landing_builder.sql"), (32, "20261218000200_curemed_higgsfield.sql")],
+        )
+
+    def test_shipa_sandbox_manifest_uses_current_inventory_without_higgsfield(self):
+        self.manifest = json.loads((ROOT / "ops/shipa-sync.sandbox.manifest.example.json").read_bytes())
+        self.assertNotIn("curemed-higgsfield", self.manifest["deployFunctions"])
+        self.assertTrue(self.verify()["schemaReady"])
+
+    def test_previous_inventory_declaration_is_refused_before_database_read(self):
+        self.manifest["schemaPrerequisites"]["inventory"] = "docs/releases/curemed-schema-20261217b.json"
+        with self.assertRaisesRegex(checks.SchemaReadinessError, "declaration_invalid"):
+            self.verify()
+        self.reader.assert_not_called()
+
     def test_unarmed_payment_guards_refuse_publication(self):
         with self.assertRaisesRegex(checks.SchemaReadinessError, "payment_guards_not_ready"):
             checks.verify_prerequisites(self.repo, self.manifest, "curemed-db", self.reader, lambda _: False)
@@ -53,11 +72,12 @@ class SchemaPrerequisiteTests(unittest.TestCase):
         result = self.verify()
         self.assertTrue(result["schemaReady"])
         self.assertFalse(result["schemaActivated"])
-        self.assertEqual(result["verifiedMigrations"], 30)
+        self.assertEqual(result["verifiedMigrations"], 32)
         self.reader.assert_called_once_with("curemed-db", [x["filename"] for x in self.items])
 
     def test_missing_checksum_or_ledger_row_refuses(self):
-        for rows in [self.rows[:-1], [dict(x, checksum=None) for x in self.rows]]:
+        for rows in [self.rows[:-2], self.rows[:-1], self.rows[:-2] + self.rows[-1:],
+                     self.rows + self.rows[-1:], [dict(x, checksum=None) for x in self.rows]]:
             with self.subTest(rows=len(rows)):
                 self.reader.return_value = rows
                 with self.assertRaisesRegex(checks.SchemaReadinessError, "schema_not_ready"):
@@ -77,10 +97,12 @@ class SchemaPrerequisiteTests(unittest.TestCase):
             self.verify()
         self.reader.assert_not_called()
 
-    def test_shipa_cannot_remove_schema_declaration(self):
-        del self.manifest["schemaPrerequisites"]
-        with self.assertRaisesRegex(checks.SchemaReadinessError, "declaration_required"):
-            self.verify()
+    def test_schema_dependent_functions_require_a_declaration(self):
+        for function in ("shipa-admin", "curemed-higgsfield"):
+            with self.subTest(function=function):
+                manifest = {"deployFunctions": ["_shared", function]}
+                with self.assertRaisesRegex(checks.SchemaReadinessError, "declaration_required"):
+                    checks.verify_prerequisites(self.repo, manifest, "curemed-db", self.reader)
         self.reader.assert_not_called()
 
     def test_legacy_manifest_without_schema_dependency_performs_no_db_operation(self):
@@ -111,7 +133,8 @@ class SchemaPrerequisiteTests(unittest.TestCase):
     def test_invalid_target_or_sql_filename_is_refused_before_process(self):
         with patch.object(checks.subprocess, "run") as process:
             for container, names in [("--foreign", [self.items[0]["filename"]]),
-                                     ("curemed-db", ["x'); DROP TABLE orders;--"])]:
+                                     ("curemed-db", ["x'); DROP TABLE orders;--"]),
+                                     ("curemed-db", [x["filename"] for x in self.items] + [self.items[0]["filename"]])]:
                 with self.assertRaisesRegex(checks.SchemaReadinessError, "schema_target_invalid"):
                     checks.read_live_ledger(container, names)
             process.assert_not_called()
@@ -132,7 +155,7 @@ class SchemaPrerequisiteTests(unittest.TestCase):
         query = process.call_args.args[0][-1]
         self.assertIn("octet_length(checksum)", query)
         self.assertIn("octet_length(filename)", query)
-        self.assertIn("LIMIT 31", query)
+        self.assertIn("LIMIT 33", query)
         self.assertEqual(process.call_args.kwargs.get("stderr"), checks.subprocess.DEVNULL)
         self.assertNotIn("capture_output", process.call_args.kwargs)
 

@@ -188,6 +188,21 @@
       ]
     },
     {
+      "name": "curemed-higgsfield",
+      "verifyJwt": false,
+      "methods": ["POST", "OPTIONS"],
+      "requiredSecrets": [
+        "SUPABASE_URL",
+        "SUPABASE_SERVICE_ROLE_KEY"
+      ],
+      "optionalSecrets": [
+        "CUREMED_HIGGSFIELD_CALLBACK_URL",
+        "CUREMED_HIGGSFIELD_ENCRYPTION_KEY",
+        "CUREMED_HIGGSFIELD_REFERENCE_HOSTS",
+        "CUREMED_HIGGSFIELD_OUTPUT_HOSTS"
+      ]
+    },
+    {
       "name": "sync-provider-models",
       "verifyJwt": false,
       "methods": [
@@ -308,6 +323,7 @@
     "whatsapp-inbox",
     "order-whatsapp-dispatch",
     "order-inbox",
+    "curemed-higgsfield",
     "sync-provider-models",
     "openrouter-models",
     "openai-models",
@@ -316,7 +332,7 @@
     "atlascloud-models"
   ],
   "schemaPrerequisites": {
-    "inventory": "docs/releases/curemed-schema-20261217b.json"
+    "inventory": "docs/releases/curemed-schema-20261218.json"
   },
   "defaults": {
     "MYFATOORAH_BASE_URL": "https://api.myfatoorah.com",

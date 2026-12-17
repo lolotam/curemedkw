@@ -1,3 +1,5 @@
+import { HiggsfieldConnection } from "@/components/admin/HiggsfieldConnection";
+import { useLocation } from "react-router-dom";
 import { useAdminText } from "@/lib/adminText";
 import { useEffect, useMemo, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
@@ -70,6 +72,8 @@ function formatPricePerM(value?: string | number) {
 
 export default function AdminModels() {
   const tr = useAdminText();
+  const { search } = useLocation();
+  const oauth = new URLSearchParams(search);
   const { slots, setSlot, resetSlot, resetAll } = useAiModels();
   const cache = useQueryClient();
   const [syncing, setSyncing] = useState(false);
@@ -129,7 +133,7 @@ export default function AdminModels() {
         </div>
       </Card>
 
-      <Tabs defaultValue="chat" className="w-full">
+      <Tabs defaultValue={oauth.get("tab") === "image" || oauth.has("state") || oauth.has("code") || oauth.has("error") ? "image" : "chat"} className="w-full">
         <TabsList className="mb-6 grid h-auto w-full max-w-lg grid-cols-3">
           <TabsTrigger value="chat" className="min-w-0 flex-wrap gap-1.5 whitespace-normal px-1 sm:px-3">
             <MessageSquare className="h-3.5 w-3.5" /> {tr("Chat Models")}
@@ -159,7 +163,7 @@ export default function AdminModels() {
                 }
               />
             ))}
-            {kind === "image" && <UpscalePromptCard />}
+            {kind === "image" && <><HiggsfieldConnection /><UpscalePromptCard /></>}
             {kind === "chat" && (
               <>
                 <LongDescPromptCard />

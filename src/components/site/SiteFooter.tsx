@@ -1,4 +1,5 @@
-import { Link } from "react-router-dom";
+import { localized, type LandingFooter } from "@/lib/landingBuilder";
+import { LandingAnchor } from "@/components/landing/LandingAnchor";
 import { useI18n } from "@/lib/i18n";
 import { BRAND_LIST, BRANDS } from "@/lib/brands";
 import { Mail, Phone, MapPin } from "lucide-react";
@@ -7,15 +8,17 @@ import { useBrandingLogo, useBrandingLogoRemoveBg, useBrandingBrandLogo } from "
 
 const CUREMED_INSTAGRAM = "https://www.instagram.com/curemedkw/";
 
-export function SiteFooter({ brand = "curemed" }: { brand?: string }) {
+export function SiteFooter({ brand = "curemed", landing, landingLogo, preview = false }: {
+  brand?: string; landing?: LandingFooter; landingLogo?: string; preview?: boolean;
+}) {
   const { t, lang } = useI18n();
   const brandMeta = Object.values(BRANDS).find((b) => b.themeAttr === brand);
   const { data: brandingLogo } = useBrandingLogo();
   const { data: removeBg } = useBrandingLogoRemoveBg();
   const { data: brandHeaderLogo } = useBrandingBrandLogo(brandMeta?.key ?? null);
-  const logo = brandMeta
+  const logo = landingLogo || (brandMeta
     ? (brandHeaderLogo?.trim() || brandMeta.logo)
-    : (brandingLogo?.trim() || defaultLogo);
+    : (brandingLogo?.trim() || defaultLogo));
   const brandName = brandMeta?.name ?? "Curemed";
   const seoText = brandMeta
     ? brandMeta.seo[lang as "en" | "ar"] ?? brandMeta.seo.en
@@ -25,20 +28,21 @@ export function SiteFooter({ brand = "curemed" }: { brand?: string }) {
     ? `@${brandMeta.instagramHandle}`
     : `@${instagram.replace(/\/+$/, "").split("/").pop()}`;
   return (
-    <footer className="border-t border-border/50 bg-muted/30 mt-10 md:mt-16 pb-[env(safe-area-inset-bottom)]">
+    <footer data-landing-footer={landing?.variant} className="border-t border-border/50 bg-muted/30 mt-10 md:mt-16 pb-[env(safe-area-inset-bottom)]">
       <div className="container py-8 md:py-12 grid gap-8 sm:grid-cols-2 md:grid-cols-4">
         <div className="space-y-3">
-          <img
+          {landing?.showLogo === false ? <strong>{brandName}</strong> : <img
             src={logo}
             alt={brandName}
             width={240}
             height={96}
             className={`h-12 w-auto object-contain brand-logo-img ${!brandMeta && removeBg ? "brand-logo-img--remove-white" : ""}`}
             loading="lazy"
-          />
-          <p className="text-sm text-muted-foreground max-w-xs">{seoText}</p>
-          <a
+          />}
+          <p className="text-sm text-muted-foreground max-w-xs">{localized(landing?.description, lang) || seoText}</p>
+          {landing?.showSocial !== false && <LandingAnchor
             href={instagram}
+            preview={preview}
             target="_blank"
             rel="noopener noreferrer"
             aria-label={`${brandName} on Instagram`}
@@ -68,21 +72,21 @@ export function SiteFooter({ brand = "curemed" }: { brand?: string }) {
               </svg>
             </span>
             {instagramHandle}
-          </a>
+          </LandingAnchor>}
         </div>
-        <div>
+        {landing?.showBrands !== false && <div>
           <h4 className="font-semibold mb-3 text-sm">{t("nav.brands")}</h4>
           <ul className="space-y-2 text-sm text-muted-foreground">
             {BRAND_LIST.map((b) => (
               <li key={b.key}>
-                <Link to={`/${b.slug}`} className="hover:text-brand transition-colors">
+                <LandingAnchor href={`/${b.slug}`} preview={preview} className="hover:text-brand transition-colors">
                   {b.name}
-                </Link>
+                </LandingAnchor>
               </li>
             ))}
           </ul>
-        </div>
-        <div>
+        </div>}
+        {landing?.showContact !== false && <div>
           <h4 className="font-semibold mb-3 text-sm">{t("nav.contact")}</h4>
           <ul className="space-y-2 text-sm text-muted-foreground">
             <li className="flex items-start gap-2">
@@ -91,22 +95,30 @@ export function SiteFooter({ brand = "curemed" }: { brand?: string }) {
             </li>
             <li className="flex items-center gap-2">
               <Phone className="h-3.5 w-3.5" />
-              <a href="tel:+96560003759" className="hover:text-brand transition-colors">+965 6000 3759</a>
+              <a href={preview ? undefined : "tel:+96560003759"} aria-disabled={preview || undefined}
+                className="hover:text-brand transition-colors">+965 6000 3759</a>
             </li>
             <li className="flex items-center gap-2">
               <Mail className="h-3.5 w-3.5" />
-              <a href="mailto:info@curemed.com" className="hover:text-brand transition-colors">info@curemed.com</a>
+              <a href={preview ? undefined : "mailto:info@curemed.com"} aria-disabled={preview || undefined}
+                className="hover:text-brand transition-colors">info@curemed.com</a>
             </li>
           </ul>
-        </div>
+        </div>}
         <div>
           <h4 className="font-semibold mb-3 text-sm">{brandName}</h4>
           <ul className="space-y-2 text-sm text-muted-foreground">
-            <li><Link to="/curemed" className="hover:text-brand">{t("nav.home")}</Link></li>
-            <li><Link to="/about" className="hover:text-brand">{t("nav.about")}</Link></li>
-            <li><Link to="/contact" className="hover:text-brand">{t("nav.contact")}</Link></li>
-            <li><Link to="/privacy-policy" className="hover:text-brand">{t("nav.privacyPolicy")}</Link></li>
-            <li><Link to="/terms-of-service" className="hover:text-brand">{t("nav.termsOfService")}</Link></li>
+            {landing ? landing.links.filter((link) => link.enabled && link.href && localized(link.title, lang)).map((link) => (
+              <li key={link.id}><LandingAnchor href={link.href} preview={preview} className="hover:text-brand">
+                {localized(link.title, lang)}
+              </LandingAnchor></li>
+            )) : <>
+              <li><LandingAnchor href="/curemed" preview={preview} className="hover:text-brand">{t("nav.home")}</LandingAnchor></li>
+              <li><LandingAnchor href="/about" preview={preview} className="hover:text-brand">{t("nav.about")}</LandingAnchor></li>
+              <li><LandingAnchor href="/contact" preview={preview} className="hover:text-brand">{t("nav.contact")}</LandingAnchor></li>
+            </>}
+            <li><LandingAnchor href="/privacy-policy" preview={preview} className="hover:text-brand">{t("nav.privacyPolicy")}</LandingAnchor></li>
+            <li><LandingAnchor href="/terms-of-service" preview={preview} className="hover:text-brand">{t("nav.termsOfService")}</LandingAnchor></li>
           </ul>
         </div>
       </div>

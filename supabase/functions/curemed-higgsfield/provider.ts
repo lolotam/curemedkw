@@ -1,0 +1,190 @@
+const issuer = "https://mcp.higgsfield.ai";
+const resource = issuer + "/mcp";
+const authHosts = ["mcp.higgsfield.ai", "fnf-device-auth.higgsfield.ai"];
+const scope = "openid email offline_access";
+const encoder = new TextEncoder();
+export const uuid = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
+export const record = (value: unknown): Record<string, unknown> =>
+  value && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : {};
+
+export function https(value: unknown): URL | null {
+  if (typeof value !== "string") return null;
+  try {
+    const url = new URL(value);
+    return url.protocol === "https:" && !url.username && !url.password && !url.port ? url : null;
+  } catch {
+    return null;
+  }
+}
+
+export function referenceHosts(internalUrl: unknown, publicUrl: unknown, explicitHosts: string): string[] {
+  const explicit = explicitHosts.split(",").map((host) => host.trim().toLowerCase()).filter((host) =>
+    host.length <= 253 && host.split(".").every((label) => /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(label))
+  );
+  return [...new Set([https(internalUrl)?.hostname, https(publicUrl)?.hostname, ...explicit]
+    .filter((host): host is string => host !== undefined))];
+}
+
+function authUrl(value: unknown) {
+  const url = https(value);
+  if (!url || !authHosts.includes(url.hostname)) throw new Error("Invalid authorization endpoint");
+  return url;
+}
+
+async function request(fetcher: typeof fetch, url: URL | string, init?: RequestInit) {
+  const response = await fetcher(url, { ...init, redirect: "error", signal: AbortSignal.timeout(20_000) });
+  if (!response.ok) {
+    await response.body?.cancel();
+    throw new Error("Higgsfield request failed");
+  }
+  return response;
+}
+
+export function randomString() {
+  return base64(crypto.getRandomValues(new Uint8Array(32))).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+}
+
+function base64(bytes: Uint8Array) {
+  return btoa(Array.from(bytes, (byte) => String.fromCharCode(byte)).join(""));
+}
+
+function bytes(value: string) {
+  return Uint8Array.from(atob(value), (character) => character.charCodeAt(0));
+}
+
+export async function vault(encodedKey: string) {
+  const raw = bytes(encodedKey);
+  if (raw.length !== 32) throw new Error("Invalid encryption key");
+  const key = await crypto.subtle.importKey("raw", raw, "AES-GCM", false, ["encrypt", "decrypt"]);
+  return {
+    async seal(value: unknown, context: string) {
+      const iv = crypto.getRandomValues(new Uint8Array(12));
+      const encrypted = await crypto.subtle.encrypt({ name: "AES-GCM", iv, additionalData: encoder.encode(context) }, key, encoder.encode(JSON.stringify(value)));
+      return base64(iv) + "." + base64(new Uint8Array(encrypted));
+    },
+    async open<T>(value: string, context: string): Promise<T> {
+      const [iv, encrypted] = value.split(".");
+      const clear = await crypto.subtle.decrypt({ name: "AES-GCM", iv: bytes(iv), additionalData: encoder.encode(context) }, key, bytes(encrypted));
+      return JSON.parse(new TextDecoder().decode(clear)) as T;
+    },
+  };
+}
+
+export type OAuthClient = { id: string; secret: string | null; tokenEndpoint: string };
+export type Tokens = { access: string; refresh: string | null; expires: number };
+export type Connection = { client: OAuthClient; tokens: Tokens };
+
+export async function startOAuth(fetcher: typeof fetch, callback: string, state: string, verifier: string) {
+  const protectedResource = await (async () => {
+    try {
+      return record(await (await request(fetcher, issuer + "/.well-known/oauth-protected-resource")).json());
+    } catch {
+      // Some MCP deployments only advertise the authorization server metadata.
+      return {};
+    }
+  })();
+  const advertised = Array.isArray(protectedResource.authorization_servers) ? protectedResource.authorization_servers[0] : issuer;
+  const authServer = authUrl(advertised ?? issuer);
+  const metadata = record(await (await request(fetcher, authServer.origin + "/.well-known/oauth-authorization-server")).json());
+  const authorize = authUrl(metadata.authorization_endpoint);
+  const tokenEndpoint = authUrl(metadata.token_endpoint).href;
+  const registration = record(await (await request(fetcher, authUrl(metadata.registration_endpoint), {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      client_name: "CureMed Kuwait",
+      client_uri: new URL(callback).origin,
+      redirect_uris: [callback],
+      grant_types: ["authorization_code", "refresh_token"],
+      response_types: ["code"],
+      token_endpoint_auth_method: "client_secret_post",
+      scope,
+    }),
+  })).json());
+  if (typeof registration.client_id !== "string" || !registration.client_id) throw new Error("Registration failed");
+  const client = { id: registration.client_id, secret: typeof registration.client_secret === "string" ? registration.client_secret : null, tokenEndpoint };
+  const digest = await crypto.subtle.digest("SHA-256", encoder.encode(verifier));
+  const challenge = base64(new Uint8Array(digest)).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+  for (const [key, value] of Object.entries({
+    response_type: "code", client_id: client.id, redirect_uri: callback, state,
+    code_challenge: challenge, code_challenge_method: "S256", scope, resource,
+  })) authorize.searchParams.set(key, value);
+  return { client, url: authorize.href };
+}
+
+export async function exchange(fetcher: typeof fetch, client: OAuthClient, args: Record<string, string>, previous?: string): Promise<Tokens> {
+  const body = new URLSearchParams({ ...args, resource, client_id: client.id });
+  if (client.secret) body.set("client_secret", client.secret);
+  const result = record(await (await request(fetcher, authUrl(client.tokenEndpoint), { method: "POST", body })).json());
+  if (typeof result.access_token !== "string" || !result.access_token) throw new Error("Token exchange failed");
+  const lifetime = Number(result.expires_in ?? 300);
+  if (!Number.isFinite(lifetime) || lifetime <= 0) throw new Error("Invalid token lifetime");
+  return {
+    access: result.access_token,
+    refresh: typeof result.refresh_token === "string" ? result.refresh_token : previous ?? null,
+    expires: Date.now() + lifetime * 1000,
+  };
+}
+
+type Params = Record<string, unknown>;
+type Tools = {
+  models_list: { type: "image"; limit: number; after?: string };
+  models_get: { model_id: string };
+  estimate_image_cost: { params: Params };
+  generate_image: { params: { ref: string } };
+  jobs_wait: { jobs: { index: number; job_id: string }[]; timeout_seconds: 0 };
+};
+
+export function mcp(fetcher: typeof fetch, token: string) {
+  let session: string | null = null;
+  let protocol = "2025-06-18";
+  let initialized = false;
+  let counter = 0;
+  async function post(method: string, params?: unknown, id?: number) {
+    const headers = new Headers({
+      Authorization: "Bearer " + token, "Content-Type": "application/json",
+      Accept: "application/json, text/event-stream", "MCP-Protocol-Version": protocol,
+    });
+    if (session) headers.set("Mcp-Session-Id", session);
+    const response = await request(fetcher, resource, { method: "POST", headers, body: JSON.stringify({ jsonrpc: "2.0", method, params, id }) });
+    session = response.headers.get("mcp-session-id") ?? session;
+    if (id === undefined) {
+      await response.body?.cancel();
+      return {};
+    }
+    const raw = await response.text();
+    const messages = response.headers.get("content-type")?.includes("text/event-stream")
+      ? raw.split(/\r?\n\r?\n/).map((event) => event.split(/\r?\n/).filter((line) => line.startsWith("data:")).map((line) => line.slice(5)).join("\n")).filter(Boolean)
+      : [raw];
+    for (const message of messages) {
+      let reply: Record<string, unknown>;
+      try { reply = record(JSON.parse(message)); } catch { continue; }
+      if (reply.id !== id) continue;
+      if (!reply.result || reply.error) break;
+      return record(reply.result);
+    }
+    throw new Error("Invalid Higgsfield response");
+  }
+
+  return async <Name extends keyof Tools>(name: Name, args: Tools[Name]) => {
+    if (!initialized) {
+      const result = await post("initialize", { protocolVersion: protocol, capabilities: {}, clientInfo: { name: "CureMed", version: "1.0.0" } }, ++counter);
+      if (typeof result.protocolVersion === "string") protocol = result.protocolVersion;
+      await post("notifications/initialized");
+      initialized = true;
+    }
+    const result = await post("tools/call", { name, arguments: args }, ++counter);
+    if (result.isError) throw new Error("Higgsfield tool failed");
+    let payload = record(result.structuredContent);
+    if (!Object.keys(payload).length && Array.isArray(result.content)) {
+      for (const item of result.content) {
+        const part = record(item);
+        if (part.type !== "text" || typeof part.text !== "string") continue;
+        try { payload = record(JSON.parse(part.text)); break; } catch { /* Ignore non-JSON text. */ }
+      }
+    }
+    if (Object.keys(payload).length === 1 && payload.result && typeof payload.result === "object") payload = record(payload.result);
+    if (!Object.keys(payload).length || (payload.error && payload.submitted !== false)) throw new Error("Higgsfield tool returned no usable result");
+    return payload;
+  };
+}

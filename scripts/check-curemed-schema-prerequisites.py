@@ -7,8 +7,9 @@ from pathlib import Path
 import re
 import subprocess
 
-INVENTORY = "docs/releases/curemed-schema-20261217b.json"
-INVENTORY_SHA256 = "083bcb61c6420ae64b8a346ac97b183e29ef802245d8a1d5565d6ed47dc84027"
+INVENTORY = "docs/releases/curemed-schema-20261218.json"
+INVENTORY_SHA256 = "7c3afff785910beec903e7eb5bd2428427a6a151578ac083b691c2cef09da206"
+MIGRATION_COUNT = 32
 FILENAME = re.compile(r"[0-9]{14}_[a-z0-9_]+\.sql\Z")
 CONTAINER = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,199}\Z")
 
@@ -18,17 +19,17 @@ class SchemaReadinessError(RuntimeError):
 
 
 def read_live_ledger(container, filenames):
-    if (not CONTAINER.fullmatch(container) or not 1 <= len(filenames) <= 30
+    if (not CONTAINER.fullmatch(container) or not 1 <= len(filenames) <= MIGRATION_COUNT
             or any(len(x) > 200 or not FILENAME.fullmatch(x) for x in filenames)):
         raise SchemaReadinessError("schema_target_invalid")
     quoted = ",".join("'" + name + "'" for name in filenames)
     # Bound data before psql serializes it, even if an unexpected ledger lacks
-    # uniqueness or contains huge text. 31 bounded rows stay below 32KiB.
-    # A duplicate/extra row still fails the exact 30-row comparison.
+    # uniqueness or contains huge text. 33 bounded rows stay below 32KiB.
+    # A duplicate/extra row still fails the exact 32-row comparison.
     query = ("SELECT COALESCE(json_agg(json_build_object('filename',filename,'checksum',checksum)),"
              "'[]'::json)::text FROM (SELECT CASE WHEN octet_length(filename)<=200 THEN filename END AS filename,"
              "CASE WHEN octet_length(checksum)=64 THEN substring(checksum from '^[0-9a-f]{64}$') END AS checksum "
-             "FROM public.self_hosted_migrations WHERE filename IN (" + quoted + ") LIMIT 31) bounded;")
+             "FROM public.self_hosted_migrations WHERE filename IN (" + quoted + f") LIMIT {MIGRATION_COUNT + 1}) bounded;")
     try:
         # Match the subsequent migration runner's supported target overrides.
         database_user = os.environ.get("SUPABASE_DB_USER") or "postgres"
@@ -63,7 +64,7 @@ def read_payment_guards(container):
 def verify_prerequisites(repo, manifest, container, read_ledger=read_live_ledger, read_guards=read_payment_guards):
     config = manifest.get("schemaPrerequisites")
     if config is None:
-        if "shipa-admin" in manifest.get("deployFunctions", []):
+        if {"shipa-admin", "curemed-higgsfield"}.intersection(manifest.get("deployFunctions", [])):
             raise SchemaReadinessError("schema_prerequisite_declaration_required")
         return {"required": False, "schemaReady": None, "databaseRead": False}
     if not isinstance(config, dict) or config != {"inventory": INVENTORY}:
@@ -74,7 +75,7 @@ def verify_prerequisites(repo, manifest, container, read_ledger=read_live_ledger
             raise SchemaReadinessError("schema_inventory_mismatch")
         migrations = json.loads(raw)["migrations"]
         expected = {item["filename"]: item["sha256GitBytes"] for item in migrations}
-        if len(migrations) != 30 or len(expected) != 30:
+        if len(migrations) != MIGRATION_COUNT or len(expected) != MIGRATION_COUNT:
             raise SchemaReadinessError("schema_inventory_mismatch")
         for item in migrations:
             if not FILENAME.fullmatch(item["filename"]) or item["path"] != "supabase/migrations/" + item["filename"]:
