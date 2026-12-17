@@ -102,6 +102,26 @@ BEGIN
   corrected:=public.shipa_check_integrity(ordered.id,'{"environment":"sandbox"}');
   IF corrected ? 'destination' OR NOT (corrected->'reasons' ? 'destination_incomplete') THEN
     RAISE EXCEPTION 'Overlong address should be refused'; END IF;
+  FOREACH delivery IN ARRAY ARRAY[
+    jsonb_build_object('addressLine',E'Floor 1\nFlat 2'),
+    jsonb_build_object('addressLine',repeat('a',990)||repeat(chr(128230),6)),
+    jsonb_build_object('city',repeat('a',119)||chr(128230)),
+    jsonb_build_object('city','A'||chr(127)),
+    jsonb_build_object('city',chr(160))
+  ] LOOP
+    corrected:=public.shipa_check_integrity(ordered.id,jsonb_build_object('environment','sandbox',
+      'overrides',jsonb_build_object('destination',jsonb_build_object('addressLine','Flat 2')||delivery)));
+    IF corrected ? 'destination' OR corrected->>'accepted' IS DISTINCT FROM 'false'
+       OR NOT (corrected->'reasons' ? 'destination_incomplete') THEN
+      RAISE EXCEPTION 'Invalid text escaped the destination guard';
+    END IF;
+  END LOOP;
+  corrected:=public.shipa_check_integrity(ordered.id,jsonb_build_object('environment','sandbox',
+    'overrides',jsonb_build_object('destination',jsonb_build_object(
+      'city',repeat(chr(128230),60),'addressLine',repeat('a',990)||repeat(chr(128230),5)))));
+  IF corrected->>'accepted' IS DISTINCT FROM 'true' OR NOT (corrected ? 'destination') THEN
+    RAISE EXCEPTION 'Exact UTF-16 boundaries refused';
+  END IF;
 END
 $address$;
 ROLLBACK TO before_address;

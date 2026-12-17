@@ -306,9 +306,9 @@
       "ordinal": 30,
       "filename": "20261217000200_shipa_destination.sql",
       "path": "supabase/migrations/20261217000200_shipa_destination.sql",
-      "gitBlob": "c74af89f00941fff3e0a9d6f7f2b01a0e1339b20",
-      "sha256GitBytes": "4a103f4ad128044aa6ebd3f2a686e9f2d0af869ad2a8eb7a385977a6ccd1b618",
-      "bytes": 7836,
+      "gitBlob": "772327b2531bb1882488f06b7f2147a38f85b05e",
+      "sha256GitBytes": "252c90415a81174a1fbca180e6e812fcaf5893796228e9805dc9a9f21c8da108",
+      "bytes": 8278,
       "header": "-- Normalize the reviewed Shipa destination without rewriting orders or prior submissions.",
       "activationFunctions": []
     }

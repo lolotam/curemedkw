@@ -83,11 +83,19 @@ BEGIN
   SELECT coalesce(array_agg(DISTINCT reason ORDER BY reason),'{}') INTO v_reasons
     FROM (SELECT jsonb_array_elements_text(v_pricing->'reasons') reason UNION ALL
       SELECT unnest(private.shipa_delivery_issues(v_delivery,v_config))) reasons;
-  IF length(v_delivery#>>'{destination,city}')>120
-     OR length(private.shipa_delivery_address(v_delivery->'destination'))>1000 THEN
-    IF NOT ('destination_incomplete'=ANY(v_reasons)) THEN
-      v_reasons:=array_append(v_reasons,'destination_incomplete');
-    END IF;
+  -- The JS preview and carrier count UTF-16 units. PostgreSQL counts scalar
+  -- values, so count each supplementary character twice. Refuse before
+  -- preparation so automatic work enters needs_review without a send attempt.
+  IF NOT ('destination_incomplete'=ANY(v_reasons)) AND EXISTS (
+    SELECT 1 FROM (VALUES
+      (v_delivery#>>'{destination,city}',120),
+      (private.shipa_delivery_address(v_delivery->'destination'),1000)
+    ) AS fields(value,maximum)
+    WHERE private.wa_blank(value)
+      OR value COLLATE "C" ~ '[\x01-\x1f\x7f]'
+      OR length(regexp_replace(value COLLATE "C",U&'[\+010000-\+10FFFF]','xx','g'))>maximum
+  ) THEN
+    v_reasons:=array_append(v_reasons,'destination_incomplete');
   END IF;
   SELECT encode(sha256(convert_to(jsonb_build_object('integration_id',c.integration_id,
     'environment',c.environment,'key_version',c.key_version,'nonce',c.nonce,'ciphertext',c.ciphertext)::text,'UTF8')),'hex')

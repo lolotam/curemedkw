@@ -47,6 +47,33 @@ BEGIN
 END
 $paid_intents$;
 RESET ROLE;
+-- Simulate previously queued orders after the address renderer changes.
+SAVEPOINT blocked_batch;
+DO $blocked_batch$
+DECLARE batch jsonb; candidate jsonb; sid uuid; result jsonb;
+BEGIN
+  batch:=public.shipa_select_dispatch_candidates();
+  IF jsonb_array_length(batch)<>3 THEN RAISE EXCEPTION 'Expected a full dispatch batch'; END IF;
+  FOR candidate IN SELECT jsonb_array_elements(batch) LOOP
+    sid:=(candidate->>'shipment_id')::uuid;
+    UPDATE public.orders SET block='1',street='2',building='3',
+      address_line=repeat('a',960)||repeat(chr(128230),6)
+      WHERE id=(SELECT order_id FROM public.shipments WHERE id=sid);
+    result:=public.shipa_prepare_submission(sid);
+    IF result->>'ready' IS DISTINCT FROM 'false' OR NOT EXISTS(
+      SELECT 1 FROM public.shipments WHERE id=sid AND state='needs_review'
+        AND attempt_count=0 AND attempt_token IS NULL) THEN
+      RAISE EXCEPTION 'Unsendable address did not leave the automatic queue';
+    END IF;
+  END LOOP;
+  candidate:=public.shipa_select_dispatch_candidates()->0;
+  IF candidate IS NULL OR batch @> jsonb_build_array(candidate)
+    OR public.shipa_prepare_submission((candidate->>'shipment_id')::uuid)->>'ready' IS DISTINCT FROM 'true' THEN
+    RAISE EXCEPTION 'Later dispatch work was blocked';
+  END IF;
+END
+$blocked_batch$;
+ROLLBACK TO blocked_batch;
 DO $preparation_and_privileges$
 DECLARE signature text;
 BEGIN

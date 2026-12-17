@@ -11,6 +11,14 @@ Heavy, isolated verification only. No carrier call, deployment, activation or ch
 
 Keep dispatch disabled. After owner approval and a verified database backup, coordinate the new parser, migration 20261217000200 and UI. The old parser rejects extra fields. The new UI blocks booking without a destination. Verify inventory curemed-schema-20261217b.json, the service-role preview and packing display before enabling any shipment path. Do not roll the parser back alone while the new SQL projection is present.
 
+### Packing preview maintenance window
+
+The release requires a preview outage. Before migration, arrange a maintenance window with packing staff, close open packing clients and suspend access to packing preview and booking at the gateway. Verify the temporary restriction before proceeding. If isolation is unavailable, postpone migration. Disabled dispatch alone does not block previews.
+
+1. Keep automated dispatch paused. Apply and record the migration before the schema-gated Edge release, then publish the matching UI.
+2. Restrict access to the release operator for verification. Reload the updated client, verify both normal and pricing-only previews, and check that incompatible text returns a correction request. Verify unattempted invalid work moves to review in an isolated fixture.
+3. Restore packing access only after verification and require staff to reload old tabs. Keep dispatch disabled. On failure keep the maintenance window in effect until the SQL, Edge and UI contracts are compatible again.
+
 ## Local acceptance
 
 Run the Shipa integrity and submission SQL fixtures against a disposable migrated database. Verify Hawally / Salmiya with additional floor details, a corrected address, an oversized address, omitted notes and a building change after manual review. Run checkout and packing tests and the Shipa Deno suites. No provider credentials are required.
