@@ -194,8 +194,8 @@ export default function AdminCategories() {
       <Card className="p-4 mb-4">
         <div className="flex flex-wrap gap-3 items-center">
           <div className="relative flex-1 min-w-[200px]">
-            <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
-            <Input value={q} onChange={(e) => setQ(e.target.value)} placeholder={tr("Search by name or slug…")} className="pl-9" />
+            <Search className="absolute start-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
+            <Input value={q} onChange={(e) => setQ(e.target.value)} placeholder={tr("Search by name or slug…")} className="ps-9" />
           </div>
           {selected.size > 0 && (
             <Button variant="destructive" size="sm" onClick={bulkDelete} className="gap-1.5">

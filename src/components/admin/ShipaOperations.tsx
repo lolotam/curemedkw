@@ -187,11 +187,11 @@ export function ShipaOperations({
               <div className="flex gap-2">
                 <Button type="button" variant="outline" size="sm" disabled={page === 1}
                   onClick={() => updatePage(page - 1)}>
-                  <ChevronLeft className="mr-1 h-4 w-4" aria-hidden />{tr("Previous")}
+                  <ChevronLeft className="me-1 h-4 w-4 rtl:rotate-180" aria-hidden />{tr("Previous")}
                 </Button>
                 <Button type="button" variant="outline" size="sm" disabled={page >= lastPage}
                   onClick={() => updatePage(page + 1)}>
-                  {tr("Next")}<ChevronRight className="ml-1 h-4 w-4" aria-hidden />
+                  {tr("Next")}<ChevronRight className="ms-1 h-4 w-4 rtl:rotate-180" aria-hidden />
                 </Button>
               </div>
             </nav>

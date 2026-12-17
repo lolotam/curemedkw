@@ -367,7 +367,7 @@ export default function AdminOrderEmail() {
       />
 
       <Tabs value={channel} onValueChange={(v) => setChannel(v as OrderMessageChannel)} className="space-y-8">
-        <TabsList>
+        <TabsList className="h-auto max-w-full flex-wrap justify-start">
           <TabsTrigger value="email">{tr("Email")}</TabsTrigger>
           <TabsTrigger value="whatsapp">{tr("WhatsApp")}</TabsTrigger>
           <TabsTrigger value="team">{tr("Team alerts")}</TabsTrigger>
@@ -580,7 +580,7 @@ export default function AdminOrderEmail() {
           </Field>
           <div className="flex flex-wrap items-center gap-3">
             <Tabs value={audienceTab} onValueChange={(v) => setAudienceTab(v as EmailAudience)}>
-              <TabsList>
+              <TabsList className="h-auto max-w-full flex-wrap justify-start">
                 <TabsTrigger value="customer">{tr("Customer")}</TabsTrigger>
                 {legacy && <TabsTrigger value="admin">{tr("Admin")}</TabsTrigger>}
               </TabsList>

@@ -80,7 +80,7 @@ const TEMPLATE_FIELDS: { eventKey: string; placeholders: string }[] = [
 export default function AdminWhatsApp() {
   const tr = useAdminText();
   return <Tabs defaultValue="direct" className="space-y-5">
-    <TabsList><TabsTrigger value="postora">{tr("Postora connector")}</TabsTrigger><TabsTrigger value="direct">{tr("Direct API (Evolution)")}</TabsTrigger></TabsList>
+    <TabsList className="h-auto max-w-full flex-wrap justify-start"><TabsTrigger value="postora">{tr("Postora connector")}</TabsTrigger><TabsTrigger value="direct">{tr("Direct API (Evolution)")}</TabsTrigger></TabsList>
     <TabsContent value="postora"><PostoraSettings /></TabsContent>
     <TabsContent value="direct"><WhatsAppDirectSettings /></TabsContent>
   </Tabs>;
@@ -240,12 +240,12 @@ function PostoraSettings() {
                 value={keyInput}
                 onChange={(e) => setKeyInput(e.target.value)}
                 autoComplete="off"
-                className="pr-10"
+                className="pe-10"
               />
               <button
                 type="button"
                 onClick={() => setShowKey((v) => !v)}
-                className="absolute right-2 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground"
+                className="absolute end-2 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground"
                 aria-label={showKey ? tr("Hide key") : tr("Show key")}
               >
                 {showKey ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}

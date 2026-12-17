@@ -1,3 +1,4 @@
+import { DirectionProvider } from "@radix-ui/react-direction";
 import { useAdminText } from "@/lib/adminText";
 import { useRef, useState } from "react";
 import { Link, NavLink, Navigate, Outlet, useLocation, useNavigate } from "react-router-dom";
@@ -160,7 +161,9 @@ export function AdminLayout() {
           <div className="absolute top-20 right-0 h-[24rem] w-[24rem] rounded-full bg-violet-400/15 blur-3xl animate-blob-drift animation-delay-200" />
           <div className="absolute bottom-0 left-1/3 h-[20rem] w-[20rem] rounded-full bg-pink-400/15 blur-3xl animate-blob-drift animation-delay-300" />
         </div>
-        <Outlet />
+        <DirectionProvider dir={dir}>
+          <Outlet />
+        </DirectionProvider>
       </main>
     </div>
   );

@@ -2,6 +2,15 @@ import { useI18n } from "./i18n";
 
 // Keys are UI copy only. Never pass order data, stored templates or customer messages.
 const arabic: Readonly<Record<string, string>> = {
+  "Flags": "خيارات الموقع",
+  "Landing editor": "محرر صفحات الهبوط",
+  "Landing": "صفحات الهبوط",
+  "Automation": "الأتمتة",
+  "Delivery confirmation": "تأكيد التسليم",
+  "Follow-up": "المتابعة",
+  "Sent after verified online payment or cash on delivery confirmation.": "تُرسل بعد التحقق من الدفع الإلكتروني أو تأكيد طلب الدفع عند الاستلام.",
+  "Sent when the order is first marked delivered.": "تُرسل عند تسجيل تسليم الطلب لأول مرة.",
+  "Checks in with the customer some days after delivery.": "رسالة لمتابعة العميل بعد عدة أيام من التسليم.",
   "images": "صور",
   "products": "منتجات",
   "Send reply": "إرسال الرد",

@@ -39,8 +39,8 @@ export default function AdminSubscribers() {
         }
       />
 
-      <Card className="p-4 mb-4"><div className="relative max-w-sm"><Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
-        <Input value={q} onChange={(e) => setQ(e.target.value)} placeholder={tr("Search emails…")} className="pl-9" /></div></Card>
+      <Card className="p-4 mb-4"><div className="relative max-w-sm"><Search className="absolute start-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
+        <Input value={q} onChange={(e) => setQ(e.target.value)} placeholder={tr("Search emails…")} className="ps-9" /></div></Card>
       <Card className="overflow-hidden">
         {list.length === 0 ? (
           <div className="p-12 text-center text-muted-foreground"><Users className="h-8 w-8 mx-auto mb-3 opacity-50" />{tr("No subscribers.")}</div>
