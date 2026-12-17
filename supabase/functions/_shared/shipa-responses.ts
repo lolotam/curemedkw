@@ -395,7 +395,13 @@ export function parseShipaOrderDetail(
   const storyStatusText = readField(record, "storyStatusText", readStatus);
   const type = readField(record, "type", readStatus);
   const category = readField(record, "category", readStatus);
-  const storyStatusId = readField(record, "storyStatusId", integerNumber);
+  // Kuwait Sandbox also serializes the story ID as a decimal string.
+  const storyStatusId = readField(record, "storyStatusId", (raw) => {
+    const id = typeof raw === "string" && /^[0-9]{1,16}$/.test(raw)
+      ? Number(raw)
+      : integerNumber(raw);
+    return id !== null && Number.isSafeInteger(id) && id >= 0 ? id : null;
+  });
   const chargeableWeight = readField(record, "chargeableWeight", finiteNumber);
   const readyForDelivery = readField(record, "readyForDelivery", booleanValue);
   if (

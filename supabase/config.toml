@@ -31,6 +31,10 @@ verify_jwt = false
 [functions.shipa-dispatch]
 verify_jwt = false
 
+# Dedicated scheduler token and server-side actor verification.
+[functions.shipa-sync]
+verify_jwt = false
+
 [functions.whatsapp-inbox]
 verify_jwt = false
 

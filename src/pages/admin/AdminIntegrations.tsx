@@ -1,15 +1,15 @@
-// Shipa — the admin integrations configuration page.
+// Shipa — the admin integrations page.
 //
 // What this page is
 // -----------------
-// One configuration card for the Shipa delivery integration: the enable
+// The Settings tab has one configuration card for Shipa: the enable
 // switch, the two dispatch modes, the active environment, the per-environment
 // non-secret draft, the API key and the readiness facts.
 //
 // What this page deliberately does not do
 // ---------------------------------------
 // * It never books a shipment, never cancels one and never touches a payment.
-//   The five configuration actions are the whole surface.
+//   The operations tabs read the Sandbox dashboard.
 // * It never invents remote state. A heartbeat, an approval, a merchant
 //   entitlement and a readiness fact are only ever what the server returned.
 // * It never persists a secret. The API key lives in one transient string and is
@@ -18,9 +18,13 @@
 // * It never silently disables anything. Disabling stays reachable even when
 //   the scheduler, the key or the runtime is missing.
 
-import type { ReactNode } from "react";
-import { Loader2, Plug, RefreshCw, ShieldAlert } from "lucide-react";
+import { useState, type ReactNode } from "react";
+import {
+  Activity, AlertTriangle, CalendarDays, LayoutDashboard, Loader2, Package,
+  Plug, RefreshCw, Route, ShieldAlert,
+} from "lucide-react";
 import { AdminGlassCard, AdminPageShell } from "@/components/admin/AdminPageShell";
+import { ShipaOperations, type ShipaOperationsTab } from "@/components/admin/ShipaOperations";
 import { ShipaCredentialPanel } from "@/components/admin/ShipaCredentialPanel";
 import {
   ShipaConfirmationDialogs,
@@ -34,10 +38,21 @@ import {
 } from "@/components/admin/ShipaReadinessPanel";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { useShipaConfiguration } from "@/hooks/useShipaConfiguration";
 import { CUREMED_PICKUP_PATCH } from "@/lib/shipaAdminPolicy";
 
+const SHIPA_OPERATIONS_TABS = [
+  ["overview", "Overview", LayoutDashboard],
+  ["shipments", "Shipments", Package],
+  ["tracking", "Tracking timeline", Route],
+  ["activity", "Activity logs", Activity],
+  ["exceptions", "Exceptions", AlertTriangle],
+  ["report", "Daily report", CalendarDays],
+] as const;
+
 export default function AdminIntegrations() {
+  const [tab, setTab] = useState<ShipaOperationsTab | "settings">("settings");
   const {
     settingsState,
     readinessState,
@@ -89,27 +104,8 @@ export default function AdminIntegrations() {
   const saved = settingsFailed ? null : storedSaved;
   const draft = settingsFailed ? null : storedDraft;
 
-  return (
-    <AdminPageShell
-      title="Integrations"
-      subtitle="Configure the Shipa delivery integration. This page changes configuration only — it never books a shipment."
-      eyebrow="Integrations"
-      eyebrowIcon={Plug}
-      gradient="emerald-teal-cyan"
-      actions={
-        <Button
-          type="button"
-          variant="outline"
-          onClick={() => setReloadDialogOpen(true)}
-          disabled={busy || draft === null}
-        >
-          {pending === "reload"
-            ? <Loader2 className="mr-2 h-4 w-4 animate-spin" />
-            : <RefreshCw className="mr-2 h-4 w-4" />}
-          Reload
-        </Button>
-      }
-    >
+  const settingsContent = (
+    <>
       <div className="space-y-6">
         {(settingsFailed || errorMessage !== null) && (
           <Notice
@@ -299,6 +295,50 @@ export default function AdminIntegrations() {
         onReloadOpenChange={setReloadDialogOpen}
         onConfirmReload={() => void requestReload()}
       />
+    </>
+  );
+
+  return (
+    <AdminPageShell
+      title="Integrations"
+      subtitle="Monitor Shipa Sandbox shipments and manage delivery settings."
+      eyebrow="Integrations"
+      eyebrowIcon={Plug}
+      gradient="emerald-teal-cyan"
+      actions={tab === "settings" && (
+        <Button
+          type="button"
+          variant="outline"
+          onClick={() => setReloadDialogOpen(true)}
+          disabled={busy || draft === null}
+        >
+          {pending === "reload"
+            ? <Loader2 className="mr-2 h-4 w-4 animate-spin" />
+            : <RefreshCw className="mr-2 h-4 w-4" />}
+          Reload
+        </Button>
+      )}
+    >
+      <Tabs value={tab} onValueChange={(value) => setTab(value as typeof tab)} className="space-y-5">
+        <TabsList aria-label="Shipa integration" className="h-auto w-full flex-wrap justify-start gap-1 p-1.5">
+          {SHIPA_OPERATIONS_TABS.map(([value, label, Icon]) => (
+            <TabsTrigger key={value} value={value} className="min-h-10 gap-2">
+              <Icon className="h-4 w-4" aria-hidden />{label}
+            </TabsTrigger>
+          ))}
+          <TabsTrigger value="settings" className="min-h-10 gap-2">
+            <Plug className="h-4 w-4" aria-hidden />Settings
+          </TabsTrigger>
+        </TabsList>
+        {tab !== "settings" && (
+          <TabsContent value={tab}>
+            <ShipaOperations tab={tab} onTabChange={setTab} />
+          </TabsContent>
+        )}
+        <TabsContent value="settings" forceMount className="data-[state=inactive]:hidden">
+          {settingsContent}
+        </TabsContent>
+      </Tabs>
     </AdminPageShell>
   );
 }
