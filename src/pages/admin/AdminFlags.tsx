@@ -504,7 +504,7 @@ function ProductCardHoverCard() {
         <label className="flex items-start gap-3 rounded-lg border border-border bg-background/60 px-3 py-2.5 cursor-pointer">
           <RadioGroupItem value="swap" id="hover-swap" className="mt-0.5" />
           <div className="flex-1">
-            <Label htmlFor="hover-swap" className="cursor-pointer">{tr("First &amp; second image only")}</Label>
+            <Label htmlFor="hover-swap" className="cursor-pointer">{tr("First & second image only")}</Label>
             <p className="text-[11px] text-muted-foreground mt-0.5">
               {tr("On hover, fade from the main image to the second gallery image.")}
             </p>

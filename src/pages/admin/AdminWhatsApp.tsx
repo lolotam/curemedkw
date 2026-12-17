@@ -294,7 +294,7 @@ function PostoraSettings() {
             <span className="ml-2">{tr("Test connection")}</span>
           </Button>
           <p className="text-xs text-muted-foreground flex-1 min-w-[16rem]">
-            {tr("Checks the")} <b>{tr("saved")}</b> {tr("key without sending a message — save first if you just edited it.")}
+            {tr("Checks the saved key without sending a message — save first if you just edited it.")}
           </p>
         </div>
 

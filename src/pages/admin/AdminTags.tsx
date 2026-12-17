@@ -104,7 +104,7 @@ export default function AdminTags() {
                   <td className="px-4 py-3 font-mono text-xs text-muted-foreground">{t.slug}</td>
                   <td className="px-4 py-3">
                     <Link to={`/admin/products?tag=${encodeURIComponent(t.name)}`} className="text-brand hover:underline inline-flex items-center gap-1">
-                      {used} {tr("product")}{used === 1 ? "" : "s"} <ExternalLink className="h-3 w-3" />
+                      {used} {tr(used === 1 ? "product" : "products")} <ExternalLink className="h-3 w-3" />
                     </Link>
                   </td>
                   <td className="px-4 py-3 text-end">

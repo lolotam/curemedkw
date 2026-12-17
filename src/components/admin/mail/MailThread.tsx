@@ -22,7 +22,7 @@ export function MailStatus({ status }: { status: InboxThread["status"] }) {
   return <Badge variant={status === "failed" ? "destructive" : "outline"}
     title={status === "sent" ? tr("Accepted by the email provider. Inbox delivery is not confirmed.") : undefined}
     className={cn((status === "uncertain" || status === "held" || status === "sending") && "border-amber-500/40 text-amber-800 dark:text-amber-300")}>
-    {STATUS_LABELS[status]}
+    {tr(STATUS_LABELS[status])}
   </Badge>;
 }
 
@@ -63,9 +63,9 @@ function ThreadMessage({ message, held, trash, checked, disabled, sendEnabled, s
 
   return <article className="rounded-xl border bg-card p-3 sm:p-4">
     <div className="flex flex-wrap items-center gap-x-3 gap-y-2 text-xs text-muted-foreground">
-      <input type="checkbox" className="size-4 accent-primary" aria-label={"Select message: " + (message.subject || MESSAGE_LABELS[message.kind])}
+      <input type="checkbox" className="size-4 accent-primary" aria-label={tr("Select message: ") + (message.subject || tr(MESSAGE_LABELS[message.kind]))}
         checked={checked} disabled={disabled} onChange={selected} />
-      <span className="font-semibold text-foreground">{MESSAGE_LABELS[message.kind]}</span>
+      <span className="font-semibold text-foreground">{tr(MESSAGE_LABELS[message.kind])}</span>
       {message.provider && <span>{message.provider === "gmail" ? "Gmail SMTP" : "Resend"}</span>}
       <MailStatus status={message.status} />
       <span className="ms-auto"><MailTime value={message.created_at} /></span>
@@ -77,7 +77,7 @@ function ThreadMessage({ message, held, trash, checked, disabled, sendEnabled, s
         {isHeld ? <span className="inline-flex max-w-full items-center gap-2 break-all rounded-lg border px-2 py-1 text-xs text-muted-foreground">
           <Paperclip aria-hidden="true" className="size-4 shrink-0" /><bdi>{name}</bdi>
         </span> : <Button type="button" size="sm" variant="outline" className="h-auto max-w-full gap-2 whitespace-normal py-1.5 text-start"
-          aria-label={"Download " + name} disabled={downloading !== null} onClick={() => void download(index)}>
+          aria-label={tr("Download") + " " + name} disabled={downloading !== null} onClick={() => void download(index)}>
           <Download aria-hidden="true" className="size-4 shrink-0" /><bdi className="break-all">{name}</bdi>
         </Button>}
       </li>)}
@@ -104,7 +104,7 @@ export function MailThread({ detail, held, loading, error, trash, sendEnabled, b
         <ArrowLeft aria-hidden="true" className="size-4" /> {tr("Back to conversations")}
       </Button>
       <h2 id="mail-thread-title" tabIndex={-1} ref={heading} className="break-words text-lg font-semibold leading-snug">
-        <bdi>{thread ? thread.subject || "(No subject)" : tr("Conversation")}</bdi>
+        <bdi>{thread ? thread.subject || tr("(No subject)") : tr("Conversation")}</bdi>
       </h2>
       {thread && <div className="flex flex-wrap items-center gap-2 text-sm text-muted-foreground">
         <bdi className="break-all">{[thread.order_number && "#" + thread.order_number, thread.customer_name, detail.email].filter(Boolean).join(" · ")}</bdi>
@@ -130,7 +130,7 @@ export function MailThread({ detail, held, loading, error, trash, sendEnabled, b
       {detail?.order && <section aria-label={tr("Order summary")} className="rounded-xl border bg-card p-3 text-sm sm:p-4">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <h3 className="font-semibold">{tr("Order summary")}</h3>
-          <p><bdi>{detail.order.total} {detail.order.currency}</bdi>{detail.order.cod && " · Cash on delivery"}</p>
+          <p><bdi>{detail.order.total} {detail.order.currency}</bdi>{detail.order.cod && tr(" · Cash on delivery")}</p>
         </div>
         <ul className="mt-2 space-y-1 text-muted-foreground">
           {detail.order.items.map((item, index) => <li key={index} className="break-words"><bdi>{item.name}</bdi> × {item.quantity}</li>)}

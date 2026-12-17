@@ -55,7 +55,7 @@ export default function AdminNotificationTemplates() {
         eyebrow="Notifications"
         eyebrowIcon={Bell}
         title={tr("Notification templates")}
-        subtitle={<>{tr("Reusable subject &amp; body for order updates and admin messages. Use placeholders like")} <code className="font-mono text-xs">{"{{order_number}}"}</code>, <code className="font-mono text-xs">{"{{customer_name}}"}</code>, <code className="font-mono text-xs">{"{{status}}"}</code>.</>}
+        subtitle={<>{tr("Reusable subject & body for order updates and admin messages. Use placeholders like")} <code className="font-mono text-xs">{"{{order_number}}"}</code>, <code className="font-mono text-xs">{"{{customer_name}}"}</code>, <code className="font-mono text-xs">{"{{status}}"}</code>.</>}
         gradient="rose-pink-fuchsia"
         actions={
           <Button onClick={() => open()} className="bg-brand hover:bg-brand/90 text-white">

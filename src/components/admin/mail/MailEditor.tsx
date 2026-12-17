@@ -114,7 +114,7 @@ export function MailEditor({ value, onChange, disabled, label }: {
     {preview ? <MailPreview body={value} /> : <>
       <div className="flex flex-wrap gap-1 rounded-lg border bg-muted/25 p-1" role="group" aria-label={tr("Message formatting")}>
         {TOOLS.map((tool) => <Button key={tool.label} type="button" variant="ghost" size="icon" className="h-8 w-8"
-          aria-label={tool.label} title={tool.label} disabled={disabled} onClick={() => format(tool)}>
+          aria-label={tr(tool.label)} title={tr(tool.label)} disabled={disabled} onClick={() => format(tool)}>
           <tool.icon aria-hidden="true" className="h-4 w-4" />
         </Button>)}
       </div>

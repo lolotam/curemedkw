@@ -404,7 +404,7 @@ export default function BulkImageUpscaleDialog({ open, onOpenChange, imageUrls, 
             <div className="flex justify-end gap-2 pt-2">
               <Button variant="outline" onClick={() => onOpenChange(false)}>{tr("Close")}</Button>
               <Button onClick={handleRun} disabled={selectedSrcs.size === 0}>
-                <Sparkles className="h-4 w-4 mr-1.5" /> {tr("Upscale")} {selectedSrcs.size} {tr("image")}{selectedSrcs.size === 1 ? "" : "s"}
+                <Sparkles className="h-4 w-4 mr-1.5" /> {tr("Upscale")} {selectedSrcs.size} {tr(selectedSrcs.size === 1 ? "image" : "images")}
               </Button>
             </div>
           </div>

@@ -159,8 +159,8 @@ export function ProductImportFromUrl({ onImported }: ProductImportFromUrlProps) 
           {phase === "scraping"
             ? tr("Scraping page…")
             : phase === "extracting"
-              ? "Extracting fields…"
-              : "Scrape & fill"}
+              ? tr("Extracting fields…")
+              : tr("Scrape & fill")}
         </Button>
       </div>
     </Card>

@@ -361,7 +361,7 @@ export function MailComposer({ seed, enabled, onClose, notify }: {
         </div>}
         <footer className="flex flex-wrap items-center gap-2 border-t pt-4">
           <Button type="button" disabled={!canSend} onClick={() => void send()}>
-            <Send aria-hidden="true" className="mr-2 h-4 w-4" /> {working === "send" ? tr("Sending…") : replyThread ? "Send reply" : "Send email"}
+            <Send aria-hidden="true" className="mr-2 h-4 w-4" /> {working === "send" ? tr("Sending…") : tr(replyThread ? "Send reply" : "Send email")}
           </Button>
           <Button type="button" variant="outline" disabled={!!working || alreadySent} onClick={() => void saveDraft()}>
             <Save aria-hidden="true" className="mr-2 h-4 w-4" /> {working === "save" ? tr("Saving…") : tr("Save draft")}
