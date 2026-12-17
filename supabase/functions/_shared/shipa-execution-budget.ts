@@ -95,7 +95,9 @@ const defaultClock: ShipaExecutionClock = {
 
 const defaultTimer: ShipaExecutionTimer = {
   schedule(callback: () => void, delayMs: number): number {
-    return setTimeout(callback, delayMs);
+    // Select the Web timer overload even when the test graph includes Node types.
+    const schedule: ShipaExecutionTimer["schedule"] = setTimeout;
+    return schedule(callback, delayMs);
   },
   cancel(handle: number): void {
     clearTimeout(handle);

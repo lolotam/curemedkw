@@ -61,6 +61,63 @@ Deno.test("maps the exact integrity document onto the safe projection", () => {
   );
   assertEquals(result.inputFingerprint, SHIPA_TEST_REVIEW_FINGERPRINT);
   assertEquals(result.settingsRevision, SHIPA_TEST_REVIEW_REVISION);
+  assertEquals(Object.hasOwn(result, "destination"), false);
+});
+
+Deno.test("preserves both destination strings at their limits", () => {
+  const destination = { city: "ح".repeat(120), address: "ش".repeat(1000) };
+  const result = parseShipaReviewIntegrityResult(
+    createTestIntegrityDocument({ extra: { destination } }),
+  );
+  assertEquals(result.destination, destination);
+});
+
+Deno.test("allows destination for a pricing-only manual review", () => {
+  const destination = { city: "Salmiya", address: "Building 7" };
+  const result = parseShipaReviewIntegrityResult(createTestIntegrityDocument({
+    accepted: false,
+    reasons: ["catalog_price_mismatch"],
+    extra: { destination },
+  }));
+  assertEquals(result.destination, destination);
+});
+
+Deno.test("refuses a destination on a blocking integrity answer", () => {
+  expectInvalidResponse(() =>
+    parseShipaReviewIntegrityResult(createTestIntegrityDocument({
+      accepted: false,
+      reasons: ["catalog_missing"],
+      extra: { destination: { city: "Hawalli", address: "Block 1" } },
+    }))
+  );
+});
+
+Deno.test("refuses malformed or overlong integrity destinations", () => {
+  const valid = { city: "Hawalli", address: "Block 1" };
+  for (
+    const destination of [
+      undefined,
+      null,
+      [valid],
+      { city: valid.city },
+      { address: valid.address },
+      { ...valid, contactPhone: "synthetic-phone" },
+      { ...valid, city: 120 },
+      { ...valid, address: false },
+      { ...valid, city: "" },
+      { ...valid, address: "   " },
+      { ...valid, city: "a".repeat(121) },
+      { ...valid, address: "a".repeat(1001) },
+      { ...valid, city: "Hawalli\u0000" },
+      { ...valid, address: "Block 1\nStreet 2" },
+    ]
+  ) {
+    expectInvalidResponse(() =>
+      parseShipaReviewIntegrityResult(
+        createTestIntegrityDocument({ extra: { destination } }),
+      )
+    );
+  }
 });
 
 Deno.test("refuses an integrity answer that contradicts its reasons", () => {

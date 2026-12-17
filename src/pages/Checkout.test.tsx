@@ -2,6 +2,7 @@ import type { ReactNode } from "react";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { MemoryRouter } from "react-router-dom";
+import { toast } from "sonner";
 import { CartProvider, type CartItem } from "@/lib/cart";
 import { I18nProvider } from "@/lib/i18n";
 import Checkout from "@/pages/Checkout";
@@ -92,6 +93,7 @@ function fillRequiredCheckoutForm(container: HTMLElement, phone = "55683677") {
 
   fireEvent.change(inputs[3], { target: { value: "1" } });
   fireEvent.change(inputs[4], { target: { value: "Arabian Gulf Street" } });
+  fireEvent.change(screen.getByLabelText(/Building \/ House/), { target: { value: "12" } });
 }
 
 beforeAll(() => {
@@ -179,5 +181,57 @@ describe("Checkout cart summary", () => {
     expect(mocks.createOrder.mock.calls[0][0]).toEqual(
       expect.objectContaining({ customerPhone: "+96555683677" }),
     );
+  });
+
+  it("stores the Kuwaiti area as city and keeps the governorate and building", async () => {
+    const { container } = renderCheckout();
+    fillRequiredCheckoutForm(container);
+    expect(screen.getByLabelText(/Building \/ House/)).toBeRequired();
+
+    fireEvent.click(screen.getByRole("button", { name: "Pay Now" }));
+
+    await waitFor(() => expect(mocks.createOrder).toHaveBeenCalledWith(expect.objectContaining({
+      governorate: "Capital", city: "Sharq", area: "Sharq", building: "12",
+    })));
+  });
+
+  it.each([
+    { area: "Salmiya", building: "12", error: "Please select an area in your chosen governorate." },
+    { area: "Sharq", building: "  ", error: "Please enter your building or house number." },
+  ])("rejects a saved Kuwait address with area $area and building '$building'", ({ area, building, error }) => {
+    const showError = vi.spyOn(toast, "error").mockImplementation(() => undefined);
+    try {
+      window.localStorage.setItem("curemed.checkout.form.v1", JSON.stringify({
+        customerName: "Test buyer", customerEmail: "buyer@example.test", customerPhone: "55683677",
+        country: "Kuwait", governorate: "Capital", area, block: "1", street: "Test Street", building,
+      }));
+      renderCheckout();
+
+      fireEvent.submit(screen.getByRole("button", { name: "Pay Now" }).closest("form")!);
+
+      expect(showError).toHaveBeenCalledWith(error);
+      expect(mocks.createOrder).not.toHaveBeenCalled();
+      expect(mocks.createMyFatoorahPayment).not.toHaveBeenCalled();
+    } finally {
+      showError.mockRestore();
+    }
+  });
+
+  it("keeps the governorate as city and building optional outside Kuwait", async () => {
+    const { container } = renderCheckout();
+    fillRequiredCheckoutForm(container);
+    const [country, governorate, area] = screen.getAllByRole("combobox");
+    fireEvent.change(country, { target: { value: "Bahrain" } });
+    fireEvent.change(governorate, { target: { value: "Capital" } });
+    fireEvent.change(area, { target: { value: "Manama" } });
+    const building = screen.getByLabelText(/Building \/ House/);
+    fireEvent.change(building, { target: { value: "" } });
+    expect(building).not.toBeRequired();
+
+    fireEvent.click(screen.getByRole("button", { name: "Pay Now" }));
+
+    await waitFor(() => expect(mocks.createOrder).toHaveBeenCalledWith(expect.objectContaining({
+      country: "Bahrain", governorate: "Capital", city: "Capital", area: "Manama", building: "",
+    })));
   });
 });

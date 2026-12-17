@@ -37,6 +37,7 @@ export const packingReasonLabels = {
 
 const uuid = z.string().uuid();
 const shipmentState = z.enum(["queued", "submitting", "created", "rejected", "needs_review", "unknown"]);
+const nonBlankString = z.string().refine((value) => value.trim().length > 0);
 const previewSchema = z.object({
   accepted: z.boolean(),
   reasons: z.array(z.custom<keyof typeof packingReasonLabels>((value) =>
@@ -44,8 +45,11 @@ const previewSchema = z.object({
   )),
   inputFingerprint: z.string().regex(/^[a-f0-9]{64}$/),
   settingsRevision: z.number().int().min(0).max(2147483647),
-}).strict().refine(({ accepted, reasons }) =>
-  accepted === (reasons.length === 0) && new Set(reasons).size === reasons.length
+  destination: z.object({ city: nonBlankString, address: nonBlankString }).strict().optional(),
+}).strict().refine(({ accepted, reasons, destination }) =>
+  accepted === (reasons.length === 0) &&
+  new Set(reasons).size === reasons.length &&
+  (!accepted || destination !== undefined)
 );
 
 export type PackingPreview = z.infer<typeof previewSchema>;

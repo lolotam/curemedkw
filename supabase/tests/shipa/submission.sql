@@ -232,6 +232,21 @@ BEGIN
 END
 $explicit_price_review$;
 RESET ROLE;
+SAVEPOINT address_change;
+UPDATE public.orders SET building='42' WHERE id=md5('submission-order:manual')::uuid;
+SET LOCAL ROLE service_role;
+DO $address_changed_after_review$
+DECLARE prepared jsonb; summary jsonb;
+BEGIN
+  SELECT document INTO STRICT prepared FROM pg_temp.submission_receipts WHERE label='reviewed-manual';
+  summary:=public.shipa_begin_submission((prepared->>'shipment_id')::uuid,gen_random_uuid(),
+    prepared-ARRAY['ready','shipment_id','integration_id','environment','draft']);
+  IF summary->>'ready' IS DISTINCT FROM 'false' THEN
+    RAISE EXCEPTION 'Changed building reused the previous manual review';
+  END IF;
+END
+$address_changed_after_review$;
+ROLLBACK TO address_change;
 UPDATE public.products SET price=12 WHERE id=md5('submission-product:manual-stale')::uuid;
 SET LOCAL ROLE service_role;
 DO $manual_review_is_fingerprint_bound$

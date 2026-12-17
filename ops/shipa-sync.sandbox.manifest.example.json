@@ -38,7 +38,7 @@
     "shipa-sync"
   ],
   "schemaPrerequisites": {
-    "inventory": "docs/releases/curemed-schema-20261217.json"
+    "inventory": "docs/releases/curemed-schema-20261217b.json"
   },
   "defaults": {},
   "smokeTests": []
