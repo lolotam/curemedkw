@@ -1,3 +1,4 @@
+import { useAdminText } from "@/lib/adminText";
 import { useEffect, useId, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Loader2, Plus, Save, X } from "lucide-react";
@@ -30,6 +31,7 @@ const REASON_LABELS = new Map([
 ]);
 
 export function OrderStaffAlertsTab({ active = true }: { active?: boolean }) {
+  const tr = useAdminText();
   const setting = useSiteSetting<unknown>(ORDER_STAFF_WHATSAPP_SETTINGS_KEY, null);
   const update = useUpdateSiteSetting();
   const [saved, setSaved] = useState<OrderStaffWhatsAppSettings | null>(null);
@@ -62,7 +64,7 @@ export function OrderStaffAlertsTab({ active = true }: { active?: boolean }) {
         setSaved(hydrateOrderStaffWhatsApp(validated.value));
         setDraft(null);
         setErrors([]);
-        toast.success("Team alerts saved");
+        toast.success(tr("Team alerts saved"));
       },
       onError: () => {
         setErrors([SAVE_ERROR]);
@@ -74,15 +76,15 @@ export function OrderStaffAlertsTab({ active = true }: { active?: boolean }) {
   if (setting.isError) {
     return (
       <div className="space-y-3">
-        <p role="alert" className="text-sm text-destructive">Could not load team alert settings.</p>
-        <Button type="button" variant="outline" onClick={() => void setting.refetch()}>Try again</Button>
+        <p role="alert" className="text-sm text-destructive">{tr("Could not load team alert settings.")}</p>
+        <Button type="button" variant="outline" onClick={() => void setting.refetch()}>{tr("Try again")}</Button>
       </div>
     );
   }
   if (!current) {
     return (
       <div role="status" className="flex items-center gap-2 text-muted-foreground">
-        <Loader2 className="h-4 w-4 animate-spin" /> Loading team alert settings…
+        <Loader2 className="h-4 w-4 animate-spin" /> {tr("Loading team alert settings…")}
       </div>
     );
   }
@@ -95,16 +97,14 @@ export function OrderStaffAlertsTab({ active = true }: { active?: boolean }) {
 
   return (
     <div className="space-y-8">
-      <SectionCard title="Team WhatsApp alerts" description="Send order alerts to your team through the store’s Evolution WhatsApp connection.">
+      <SectionCard title={tr("Team WhatsApp alerts")} description={tr("Send order alerts to your team through the store’s Evolution WhatsApp connection.")}>
         <p role="note" className="rounded-lg border border-border bg-muted/50 p-3 text-sm">
-          Add only authorized staff. Alerts are sent for orders with verified online payment and for
-          confirmed cash on delivery orders. They share the customer’s name, phone number, delivery address,
-          items and order total. Enable customer confirmations separately in the WhatsApp tab.
+          {tr("Add only authorized staff. Alerts are sent for orders with verified online payment and for confirmed cash on delivery orders. They share the customer’s name, phone number, delivery address, items and order total. Enable customer confirmations separately in the WhatsApp tab.")}
         </p>
         <form onSubmit={(event) => { event.preventDefault(); save(); }}>
           <fieldset disabled={update.isPending} className="space-y-4">
             <div className="flex items-center justify-between gap-4">
-              <Label htmlFor={`${formId}-enabled`}>Team alerts enabled</Label>
+              <Label htmlFor={`${formId}-enabled`}>{tr("Team alerts enabled")}</Label>
               <Switch
                 id={`${formId}-enabled`}
                 checked={current.enabled}
@@ -118,19 +118,19 @@ export function OrderStaffAlertsTab({ active = true }: { active?: boolean }) {
               />
             </div>
             <p className="text-xs text-muted-foreground">
-              Add up to {MAX_STAFF_RECIPIENTS} recipients. Use a Kuwait local number or include the country code.
+              {tr("Add up to")} {MAX_STAFF_RECIPIENTS} {tr("recipients. Use a Kuwait local number or include the country code.")}
             </p>
             {current.recipients.map((row, index) => {
               const rowId = `${formId}-${index}`;
               return (
                 <div key={rowId} className="grid grid-cols-[1fr_auto] items-end gap-3 sm:grid-cols-[1fr_1fr_auto]">
                   <div className="col-span-2 space-y-2 sm:col-span-1">
-                    <Label htmlFor={`${rowId}-label`}>Name or label {index + 1} (optional)</Label>
+                    <Label htmlFor={`${rowId}-label`}>{tr("Name or label")} {index + 1} {tr("(optional)")}</Label>
                     <Input id={`${rowId}-label`} value={row.label} maxLength={MAX_STAFF_LABEL_LENGTH}
                       onChange={(event) => editRecipient(index, { label: event.target.value })} />
                   </div>
                   <div className="space-y-2">
-                    <Label htmlFor={`${rowId}-phone`}>Phone number {index + 1}</Label>
+                    <Label htmlFor={`${rowId}-phone`}>{tr("Phone number")} {index + 1}</Label>
                     <Input id={`${rowId}-phone`} type="tel" dir="ltr" value={row.phone} placeholder="+965 5000 0001"
                       onChange={(event) => editRecipient(index, { phone: event.target.value })} />
                   </div>
@@ -152,17 +152,17 @@ export function OrderStaffAlertsTab({ active = true }: { active?: boolean }) {
             <div className="flex flex-wrap gap-2">
               <Button type="button" variant="outline" disabled={current.recipients.length >= MAX_STAFF_RECIPIENTS}
                 onClick={() => edit({ ...current, recipients: [...current.recipients, { label: "", phone: "" }] })}>
-                <Plus className="mr-2 h-4 w-4" /> Add recipient
+                <Plus className="mr-2 h-4 w-4" /> {tr("Add recipient")}
               </Button>
               <Button type="submit" disabled={!dirty || needsRecipient || update.isPending} className="bg-brand text-white hover:bg-brand/90">
                 {update.isPending ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <Save className="mr-2 h-4 w-4" />}
-                Save team alerts
+                {tr("Save team alerts")}
               </Button>
             </div>
           </fieldset>
         </form>
       </SectionCard>
-      <SectionCard title="Recent team alerts" description="The last 20 delivery records, with staff phone numbers masked.">
+      <SectionCard title={tr("Recent team alerts")} description={tr("The last 20 delivery records, with staff phone numbers masked.")}>
         <TeamAlertLog active={active} />
       </SectionCard>
     </div>
@@ -170,6 +170,7 @@ export function OrderStaffAlertsTab({ active = true }: { active?: boolean }) {
 }
 
 function TeamAlertLog({ active }: { active: boolean }) {
+  const tr = useAdminText();
   const query = useQuery({
     queryKey: ["order_staff_whatsapp_alerts"],
     enabled: active,
@@ -186,9 +187,9 @@ function TeamAlertLog({ active }: { active: boolean }) {
     },
   });
 
-  if (query.isError) return <p className="text-sm text-destructive">Could not load the alert log.</p>;
-  if (!active || query.isLoading) return <p className="text-sm text-muted-foreground">Loading team alerts…</p>;
-  if (!query.data?.length) return <p className="text-sm text-muted-foreground">No team alerts yet.</p>;
+  if (query.isError) return <p className="text-sm text-destructive">{tr("Could not load the alert log.")}</p>;
+  if (!active || query.isLoading) return <p className="text-sm text-muted-foreground">{tr("Loading team alerts…")}</p>;
+  if (!query.data?.length) return <p className="text-sm text-muted-foreground">{tr("No team alerts yet.")}</p>;
 
   return (
     <div className="overflow-x-auto">

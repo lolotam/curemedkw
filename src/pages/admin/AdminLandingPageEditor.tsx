@@ -1,3 +1,4 @@
+import { useAdminText } from "@/lib/adminText";
 import * as React from "react";
 import { Link, useParams, useNavigate } from "react-router-dom";
 import { ArrowLeft, Plus, Trash2, ChevronUp, ChevronDown, Loader2, Upload, Save, EyeOff, RotateCcw, ExternalLink, LayoutGrid, MousePointerClick, AlertTriangle, CircleDot } from "lucide-react";
@@ -33,6 +34,10 @@ import {
 type Draft = Omit<HeroSlide, "created_at" | "updated_at"> & { _dirty?: boolean; _saving?: boolean };
 
 export default function AdminLandingPageEditor() {
+  const tr = useAdminText();
+  // Keep language changes from reloading the slides and replacing unsaved edits.
+  const text = React.useRef(tr);
+  React.useEffect(() => { text.current = tr; }, [tr]);
   const { pageKey } = useParams<{ pageKey: string }>();
   const navigate = useNavigate();
   const meta = pageKey ? HERO_PAGES.find((p) => p.key === pageKey) : undefined;
@@ -47,7 +52,7 @@ export default function AdminLandingPageEditor() {
       const rows = await listSlidesForPage(meta.key as HeroPageKey, false);
       setSlides(rows);
     } catch (e: any) {
-      toast({ title: "Failed to load slides", description: e.message, variant: "destructive" });
+      toast({ title: text.current("Failed to load slides"), description: e.message, variant: "destructive" });
     } finally {
       setLoading(false);
     }
@@ -75,7 +80,7 @@ export default function AdminLandingPageEditor() {
 
   const switchToPage = (key: string) => {
     if (key === pageKey) return;
-    if (hasUnsaved && !confirm("You have unsaved changes on this page. Discard them?")) {
+    if (hasUnsaved && !confirm(tr("You have unsaved changes on this page. Discard them?"))) {
       return;
     }
     navigate(`/admin/landing/${key}`);
@@ -118,9 +123,9 @@ export default function AdminLandingPageEditor() {
         text_align: "left",
       });
       setSlides((prev) => [...prev, created]);
-      toast({ title: "Slide added" });
+      toast({ title: tr("Slide added") });
     } catch (e: any) {
-      toast({ title: "Failed to add", description: e.message, variant: "destructive" });
+      toast({ title: tr("Failed to add"), description: e.message, variant: "destructive" });
     }
   };
 
@@ -130,10 +135,10 @@ export default function AdminLandingPageEditor() {
       const { id, _dirty, _saving, ...rest } = s as any;
       await updateSlide(s.id, rest);
       setSlides((prev) => prev.map((x) => (x.id === s.id ? { ...x, _dirty: false, _saving: false } : x)));
-      toast({ title: "Saved" });
+      toast({ title: tr("Saved") });
     } catch (e: any) {
       setSlides((prev) => prev.map((x) => (x.id === s.id ? { ...x, _saving: false } : x)));
-      toast({ title: "Save failed", description: e.message, variant: "destructive" });
+      toast({ title: tr("Save failed"), description: e.message, variant: "destructive" });
     }
   };
 
@@ -152,7 +157,7 @@ export default function AdminLandingPageEditor() {
       setSlides((prev) => prev.map((x) => (x.id === slideId ? { ...x, _dirty: false, _saving: false } : x)));
     } catch (e: any) {
       setSlides((prev) => prev.map((x) => (x.id === slideId ? { ...x, _saving: false } : x)));
-      toast({ title: "Auto-save failed", description: e.message, variant: "destructive" });
+      toast({ title: text.current("Auto-save failed"), description: e.message, variant: "destructive" });
     }
   }, [toast]);
 
@@ -187,13 +192,13 @@ export default function AdminLandingPageEditor() {
   };
 
   const handleDelete = async (s: Draft) => {
-    if (!confirm("Delete this slide?")) return;
+    if (!confirm(tr("Delete this slide?"))) return;
     try {
       await deleteSlide(s.id);
       setSlides((prev) => prev.filter((x) => x.id !== s.id));
-      toast({ title: "Deleted" });
+      toast({ title: tr("Deleted") });
     } catch (e: any) {
-      toast({ title: "Delete failed", description: e.message, variant: "destructive" });
+      toast({ title: tr("Delete failed"), description: e.message, variant: "destructive" });
     }
   };
 
@@ -215,7 +220,7 @@ export default function AdminLandingPageEditor() {
         updateSlide(b.id, { sort_order: aOrder }),
       ]);
     } catch (e: any) {
-      toast({ title: "Reorder failed", description: e.message, variant: "destructive" });
+      toast({ title: tr("Reorder failed"), description: e.message, variant: "destructive" });
       refresh();
     }
   };
@@ -233,7 +238,7 @@ export default function AdminLandingPageEditor() {
       toast({ title: shouldActivate ? "Media uploaded & published" : "Media uploaded" });
     } catch (e: any) {
       setSlides((prev) => prev.map((x) => (x.id === s.id ? { ...x, _saving: false } : x)));
-      toast({ title: "Upload failed", description: e.message, variant: "destructive" });
+      toast({ title: tr("Upload failed"), description: e.message, variant: "destructive" });
     }
   };
 
@@ -246,7 +251,7 @@ export default function AdminLandingPageEditor() {
       toast({ title: value ? "Slide published" : "Slide hidden" });
     } catch (e: any) {
       setSlides((prev) => prev.map((x) => (x.id === s.id ? { ...x, is_active: !value, _saving: false } : x)));
-      toast({ title: "Update failed", description: e.message, variant: "destructive" });
+      toast({ title: tr("Update failed"), description: e.message, variant: "destructive" });
     }
   };
 
@@ -257,14 +262,14 @@ export default function AdminLandingPageEditor() {
         <div className="flex items-center gap-3 flex-wrap">
           <Button asChild variant="ghost" size="sm" className="gap-1">
             <Link to="/admin/landing/all">
-              <LayoutGrid className="h-4 w-4" /> Browse all
+              <LayoutGrid className="h-4 w-4" /> {tr("Browse all")}
             </Link>
           </Button>
 
           <div className="flex-1 min-w-[240px] max-w-md">
             <Select value={pageKey ?? ""} onValueChange={switchToPage}>
               <SelectTrigger className="h-11">
-                <SelectValue placeholder="Choose a landing page…">
+                <SelectValue placeholder={tr("Choose a landing page…")}>
                   {meta && <PageOption pageKey={meta.key} label={meta.label} route={meta.route} compact />}
                 </SelectValue>
               </SelectTrigger>
@@ -280,7 +285,7 @@ export default function AdminLandingPageEditor() {
 
           {meta && (
             <span className="text-xs font-medium text-muted-foreground bg-muted/50 rounded-full px-3 py-1.5 border border-border">
-              {slides.length} slides · {activeCount} active
+              {slides.length} {tr("slides ·")} {activeCount} {tr("active")}
             </span>
           )}
 
@@ -292,18 +297,18 @@ export default function AdminLandingPageEditor() {
                 variant="default"
                 className="gap-1 bg-amber-500 hover:bg-amber-600 text-white"
               >
-                <Save className="h-4 w-4" /> Save all ({dirtyCount})
+                <Save className="h-4 w-4" /> {tr("Save all (")}{dirtyCount})
               </Button>
             )}
             {meta && (
               <Button asChild variant="outline" size="sm" className="gap-1">
                 <a href={meta.route} target="_blank" rel="noreferrer">
-                  <ExternalLink className="h-4 w-4" /> View live
+                  <ExternalLink className="h-4 w-4" /> {tr("View live")}
                 </a>
               </Button>
             )}
             <Button onClick={addSlide} disabled={!meta} className="gap-1">
-              <Plus className="h-4 w-4" /> Add slide
+              <Plus className="h-4 w-4" /> {tr("Add slide")}
             </Button>
           </div>
         </div>
@@ -313,8 +318,8 @@ export default function AdminLandingPageEditor() {
         <AdminPageHeader
           eyebrow="Landing editor"
           eyebrowIcon={LayoutGrid}
-          title={<>Hero slides — {meta.label}</>}
-          subtitle="Upload images or videos. Inactive slides are hidden from the live site."
+          title={<>{tr("Hero slides —")} {meta.label}</>}
+          subtitle={tr("Upload images or videos. Inactive slides are hidden from the live site.")}
           gradient="violet-fuchsia-pink"
           actions={<PageBadge pageKey={meta.key} />}
         />
@@ -325,13 +330,13 @@ export default function AdminLandingPageEditor() {
         <EmptyPickerState onPick={switchToPage} />
       ) : loading ? (
         <div className="flex items-center justify-center py-20 text-muted-foreground">
-          <Loader2 className="h-5 w-5 animate-spin mr-2" /> Loading…
+          <Loader2 className="h-5 w-5 animate-spin mr-2" /> {tr("Loading…")}
         </div>
       ) : slides.length === 0 ? (
         <Card className="p-10 text-center">
-          <p className="text-muted-foreground">No slides yet. Add one to start customizing this landing page.</p>
+          <p className="text-muted-foreground">{tr("No slides yet. Add one to start customizing this landing page.")}</p>
           <Button onClick={addSlide} className="mt-4 gap-1">
-            <Plus className="h-4 w-4" /> Add first slide
+            <Plus className="h-4 w-4" /> {tr("Add first slide")}
           </Button>
         </Card>
       ) : (
@@ -351,7 +356,7 @@ export default function AdminLandingPageEditor() {
                         <img src={s.media_url} alt="" className="w-full h-full object-cover" />
                       )
                     ) : (
-                      <span className="text-xs text-muted-foreground">No media</span>
+                      <span className="text-xs text-muted-foreground">{tr("No media")}</span>
                     )}
                     {/* Live overlay preview matching the live hero gradient */}
                     {s.media_url && (s.overlay_opacity ?? 80) > 0 && (
@@ -364,7 +369,7 @@ export default function AdminLandingPageEditor() {
                     )}
                   </div>
                   <label className="block">
-                    <span className="sr-only">Upload media</span>
+                    <span className="sr-only">{tr("Upload media")}</span>
                     <input
                       type="file"
                       accept="image/*,video/*"
@@ -378,7 +383,7 @@ export default function AdminLandingPageEditor() {
                     />
                     <Button asChild variant="outline" size="sm" className="w-full">
                       <label htmlFor={`upload-${s.id}`} className="cursor-pointer">
-                        <Upload className="h-4 w-4 mr-1" /> Upload image / video
+                        <Upload className="h-4 w-4 mr-1" /> {tr("Upload image / video")}
                       </label>
                     </Button>
                   </label>
@@ -386,7 +391,7 @@ export default function AdminLandingPageEditor() {
                   {/* Overlay opacity control */}
                   <div className="rounded-lg border border-border bg-muted/30 p-3 space-y-2">
                     <div className="flex items-center justify-between gap-2">
-                      <Label className="text-xs font-semibold">Overlay opacity</Label>
+                      <Label className="text-xs font-semibold">{tr("Overlay opacity")}</Label>
                       <span className="text-xs font-mono tabular-nums rounded bg-background border border-border px-1.5 py-0.5">
                         {s.overlay_opacity ?? 80}%
                       </span>
@@ -406,7 +411,7 @@ export default function AdminLandingPageEditor() {
                         className="h-7 text-xs flex-1"
                         onClick={() => patchLocal(s.id, { overlay_opacity: 0 })}
                       >
-                        <EyeOff className="h-3 w-3 mr-1" /> Remove
+                        <EyeOff className="h-3 w-3 mr-1" /> {tr("Remove")}
                       </Button>
                       <Button
                         type="button"
@@ -415,11 +420,11 @@ export default function AdminLandingPageEditor() {
                         className="h-7 text-xs flex-1"
                         onClick={() => patchLocal(s.id, { overlay_opacity: 80 })}
                       >
-                        <RotateCcw className="h-3 w-3 mr-1" /> Reset
+                        <RotateCcw className="h-3 w-3 mr-1" /> {tr("Reset")}
                       </Button>
                     </div>
                     <p className="text-[10px] text-muted-foreground leading-tight">
-                      0% shows the photo in full color. Higher values darken the image so text stays readable.
+                      {tr("0% shows the photo in full color. Higher values darken the image so text stays readable.")}
                     </p>
                   </div>
 
@@ -431,16 +436,16 @@ export default function AdminLandingPageEditor() {
                 <div className="space-y-4">
                   <div className="flex items-center justify-between gap-3">
                     <div className="flex items-center gap-2">
-                      <span className="text-xs font-semibold text-muted-foreground">Slide #{i + 1}</span>
+                      <span className="text-xs font-semibold text-muted-foreground">{tr("Slide #")}{i + 1}</span>
                       {s._dirty && (
                         <span className="inline-flex items-center gap-1 rounded-full bg-amber-100 text-amber-800 border border-amber-300 px-2 py-0.5 text-[10px] font-semibold">
                           <CircleDot className="h-2.5 w-2.5 fill-amber-500 text-amber-500" />
-                          Unsaved
+                          {tr("Unsaved")}
                         </span>
                       )}
                       <div className="flex items-center gap-1.5 ml-2">
                         <Switch checked={s.is_active} onCheckedChange={(v) => toggleActive(s, v)} disabled={s._saving} />
-                        <Label className="text-xs">{s.is_active ? "Active" : "Hidden"}</Label>
+                        <Label className="text-xs">{s.is_active ? tr("Active") : tr("Hidden")}</Label>
                       </div>
                     </div>
                     <div className="flex items-center gap-1">
@@ -452,36 +457,36 @@ export default function AdminLandingPageEditor() {
 
                   <div className="grid sm:grid-cols-2 gap-3">
                     <div>
-                      <Label className="text-xs">Title (English)</Label>
+                      <Label className="text-xs">{tr("Title (English)")}</Label>
                       <Input value={s.title_en ?? ""} onChange={(e) => patchLocal(s.id, { title_en: e.target.value })} onBlur={() => autoSaveSlide(s.id)} />
                     </div>
                     <div>
-                      <Label className="text-xs">Title (Arabic)</Label>
+                      <Label className="text-xs">{tr("Title (Arabic)")}</Label>
                       <Input value={s.title_ar ?? ""} onChange={(e) => patchLocal(s.id, { title_ar: e.target.value })} onBlur={() => autoSaveSlide(s.id)} dir="rtl" />
                     </div>
                     <div>
-                      <Label className="text-xs">Subtitle (English)</Label>
+                      <Label className="text-xs">{tr("Subtitle (English)")}</Label>
                       <Textarea rows={2} value={s.subtitle_en ?? ""} onChange={(e) => patchLocal(s.id, { subtitle_en: e.target.value })} onBlur={() => autoSaveSlide(s.id)} />
                     </div>
                     <div>
-                      <Label className="text-xs">Subtitle (Arabic)</Label>
+                      <Label className="text-xs">{tr("Subtitle (Arabic)")}</Label>
                       <Textarea rows={2} value={s.subtitle_ar ?? ""} onChange={(e) => patchLocal(s.id, { subtitle_ar: e.target.value })} onBlur={() => autoSaveSlide(s.id)} dir="rtl" />
                     </div>
                     <div>
-                      <Label className="text-xs">CTA label (English)</Label>
-                      <Input value={s.cta_label_en ?? ""} onChange={(e) => patchLocal(s.id, { cta_label_en: e.target.value })} onBlur={() => autoSaveSlide(s.id)} placeholder="Shop now" />
+                      <Label className="text-xs">{tr("CTA label (English)")}</Label>
+                      <Input value={s.cta_label_en ?? ""} onChange={(e) => patchLocal(s.id, { cta_label_en: e.target.value })} onBlur={() => autoSaveSlide(s.id)} placeholder={tr("Shop now")} />
                     </div>
                     <div>
-                      <Label className="text-xs">CTA label (Arabic)</Label>
+                      <Label className="text-xs">{tr("CTA label (Arabic)")}</Label>
                       <Input value={s.cta_label_ar ?? ""} onChange={(e) => patchLocal(s.id, { cta_label_ar: e.target.value })} onBlur={() => autoSaveSlide(s.id)} dir="rtl" placeholder="تسوّق الآن" />
                     </div>
                     <div className="sm:col-span-2">
-                      <Label className="text-xs">CTA link</Label>
+                      <Label className="text-xs">{tr("CTA link")}</Label>
                       <Input value={s.cta_href ?? ""} onChange={(e) => patchLocal(s.id, { cta_href: e.target.value })} onBlur={() => autoSaveSlide(s.id)} placeholder="/flexitol or https://…" />
                       {(s.cta_label_en || s.cta_label_ar) && !s.cta_href?.trim() && (
                         <p className="mt-1 text-[11px] text-amber-600 inline-flex items-center gap-1">
                           <AlertTriangle className="h-3 w-3" />
-                          You set a CTA label but no link — the button will appear but won't navigate. Add a path like <code className="font-mono">/flexitol</code> or a full URL.
+                          {tr("You set a CTA label but no link — the button will appear but won't navigate. Add a path like")} <code className="font-mono">/flexitol</code> {tr("or a full URL.")}
                         </p>
                       )}
                     </div>
@@ -492,7 +497,7 @@ export default function AdminLandingPageEditor() {
                   <div className="flex justify-end">
                     <Button onClick={() => handleSave(s)} disabled={!s._dirty || s._saving} size="sm">
                       {s._saving ? <Loader2 className="h-4 w-4 mr-1 animate-spin" /> : <Save className="h-4 w-4 mr-1" />}
-                      Save changes
+                      {tr("Save changes")}
                     </Button>
                   </div>
                 </div>
@@ -518,6 +523,7 @@ function PageOption({
   route: string;
   compact?: boolean;
 }) {
+  const tr = useAdminText();
   const isMain = pageKey === "curemed";
   const meta = isMain ? null : BRANDS[pageKey as BrandKey];
   const { data: cardLogo } = useBrandingBrandCardLogo(isMain ? null : pageKey as BrandKey);
@@ -533,7 +539,7 @@ function PageOption({
       ) : (
         <span className="h-7 w-7 rounded-lg bg-white shadow-sm ring-1 ring-black/5 p-0.5 flex items-center justify-center shrink-0">
           {mainSrc
-            ? <img src={mainSrc} alt="Curemed" className="max-h-full max-w-full object-contain" />
+            ? <img src={mainSrc} alt={tr("Curemed")} className="max-h-full max-w-full object-contain" />
             : <span className="font-black text-xs text-brand">C</span>}
         </span>
       )}
@@ -550,6 +556,7 @@ function PageOption({
 }
 
 function PageBadge({ pageKey }: { pageKey: HeroPageKey }) {
+  const tr = useAdminText();
   const isMain = pageKey === "curemed";
   const meta = isMain ? null : BRANDS[pageKey as BrandKey];
   const { data: cardLogo } = useBrandingBrandCardLogo(isMain ? null : pageKey as BrandKey);
@@ -562,20 +569,21 @@ function PageBadge({ pageKey }: { pageKey: HeroPageKey }) {
     </div>
   ) : (
     <div className="h-12 w-12 rounded-xl bg-white shadow-md ring-1 ring-black/5 p-1.5 flex items-center justify-center shrink-0">
-      <img src={mainSrc} alt="Curemed" className="max-h-full max-w-full object-contain" />
+      <img src={mainSrc} alt={tr("Curemed")} className="max-h-full max-w-full object-contain" />
     </div>
   );
 }
 
 function EmptyPickerState({ onPick }: { onPick: (key: string) => void }) {
+  const tr = useAdminText();
   return (
     <Card className="p-10 md:p-14 text-center">
       <div className="inline-flex h-14 w-14 items-center justify-center rounded-2xl bg-brand/10 text-brand mb-4">
         <MousePointerClick className="h-7 w-7" />
       </div>
-      <h2 className="text-xl font-bold">Pick a landing page</h2>
+      <h2 className="text-xl font-bold">{tr("Pick a landing page")}</h2>
       <p className="text-sm text-muted-foreground mt-2 max-w-md mx-auto">
-        Choose a brand from the dropdown above, or click one of the quick links below to start adding hero slides.
+        {tr("Choose a brand from the dropdown above, or click one of the quick links below to start adding hero slides.")}
       </p>
       <div className="mt-6 flex flex-wrap justify-center gap-2">
         {HERO_PAGES.map((p) => (

@@ -1,3 +1,4 @@
+import { useAdminText } from "@/lib/adminText";
 import { useEffect, useRef, useState } from "react";
 import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
@@ -20,6 +21,7 @@ type Props = {
 };
 
 export function ImagePreviewDialog({ src, alt, filename, open, onOpenChange, brand, slug, onConverted }: Props) {
+  const tr = useAdminText();
   const [zoom, setZoom] = useState(1);
   const [pan, setPan] = useState({ x: 0, y: 0 });
   const [isDragging, setIsDragging] = useState(false);
@@ -45,12 +47,12 @@ export function ImagePreviewDialog({ src, alt, filename, open, onOpenChange, bra
       if (newUrl && newUrl !== effectiveSrc) {
         onConverted(effectiveSrc, newUrl);
         setDisplaySrc(newUrl);
-        toast.success("Converted to PNG");
+        toast.success(tr("Converted to PNG"));
       } else {
-        toast.error("Conversion failed — original URL kept");
+        toast.error(tr("Conversion failed — original URL kept"));
       }
     } catch (e) {
-      toast.error("Conversion failed");
+      toast.error(tr("Conversion failed"));
     } finally {
       setConverting(false);
     }
@@ -114,7 +116,7 @@ export function ImagePreviewDialog({ src, alt, filename, open, onOpenChange, bra
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="max-w-5xl !grid-cols-1 grid-rows-[1fr_auto] p-0 gap-0 bg-background overflow-hidden">
-        <DialogTitle className="sr-only">Image preview</DialogTitle>
+        <DialogTitle className="sr-only">{tr("Image preview")}</DialogTitle>
         <div
           className="relative flex items-center justify-center bg-muted/30 overflow-hidden"
           style={{
@@ -148,7 +150,7 @@ export function ImagePreviewDialog({ src, alt, filename, open, onOpenChange, bra
               variant="destructive"
               className="absolute top-3 right-3 z-10 pointer-events-none text-xs"
             >
-              Upscaled
+              {tr("Upscaled")}
             </Badge>
           )}
         </div>
@@ -163,7 +165,7 @@ export function ImagePreviewDialog({ src, alt, filename, open, onOpenChange, bra
                 className="h-7 w-7"
                 onClick={zoomOut}
                 disabled={zoom <= 0.5}
-                title="Zoom out"
+                title={tr("Zoom out")}
               >
                 <ZoomOut className="h-4 w-4" />
               </Button>
@@ -177,7 +179,7 @@ export function ImagePreviewDialog({ src, alt, filename, open, onOpenChange, bra
                 className="h-7 w-7"
                 onClick={zoomIn}
                 disabled={zoom >= 5}
-                title="Zoom in"
+                title={tr("Zoom in")}
               >
                 <ZoomIn className="h-4 w-4" />
               </Button>
@@ -188,7 +190,7 @@ export function ImagePreviewDialog({ src, alt, filename, open, onOpenChange, bra
                   variant="ghost"
                   className="h-7 w-7"
                   onClick={resetZoom}
-                  title="Reset zoom"
+                  title={tr("Reset zoom")}
                 >
                   <RotateCcw className="h-3.5 w-3.5" />
                 </Button>
@@ -202,10 +204,10 @@ export function ImagePreviewDialog({ src, alt, filename, open, onOpenChange, bra
                 disabled={converting}
                 onClick={handleConvert}
                 className="gap-1.5"
-                title="Convert WebP/AVIF to PNG and upload to our storage"
+                title={tr("Convert WebP/AVIF to PNG and upload to our storage")}
               >
                 {converting ? <Loader2 className="h-4 w-4 animate-spin" /> : <Wand2 className="h-4 w-4" />}
-                {converting ? "Converting…" : "Convert to PNG"}
+                {converting ? tr("Converting…") : tr("Convert to PNG")}
               </Button>
             )}
             <Button
@@ -216,16 +218,16 @@ export function ImagePreviewDialog({ src, alt, filename, open, onOpenChange, bra
               onClick={() => effectiveSrc && downloadImage(effectiveSrc, filename)}
               className="gap-1.5"
             >
-              <Download className="h-4 w-4" /> Download
+              <Download className="h-4 w-4" /> {tr("Download")}
             </Button>
             <Button type="button" size="sm" onClick={() => onOpenChange(false)}>
-              Close
+              {tr("Close")}
             </Button>
           </div>
           {/* Row 2: URL display + copy */}
           {effectiveSrc && (
             <div className="flex items-center gap-2">
-              <span className="text-[10px] text-muted-foreground shrink-0">URL</span>
+              <span className="text-[10px] text-muted-foreground shrink-0">{tr("URL")}</span>
               <input
                 readOnly
                 value={effectiveSrc}
@@ -239,10 +241,10 @@ export function ImagePreviewDialog({ src, alt, filename, open, onOpenChange, bra
                 size="sm"
                 onClick={handleCopy}
                 className="gap-1.5 shrink-0"
-                title="Copy URL"
+                title={tr("Copy URL")}
               >
                 {copied ? <Check className="h-3.5 w-3.5 text-green-500" /> : <Copy className="h-3.5 w-3.5" />}
-                {copied ? "Copied!" : "Copy"}
+                {copied ? tr("Copied!") : tr("Copy")}
               </Button>
             </div>
           )}

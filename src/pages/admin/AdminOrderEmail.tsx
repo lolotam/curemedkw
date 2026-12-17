@@ -1,3 +1,4 @@
+import { useAdminText } from "@/lib/adminText";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
@@ -127,6 +128,7 @@ interface EmailLogRow {
 }
 
 export default function AdminOrderEmail() {
+  const tr = useAdminText();
   const settingQ = useSiteSetting<Partial<OrderEmailSettings> | null>(SETTINGS_KEY, null);
   const update = useUpdateSiteSetting();
 
@@ -186,10 +188,10 @@ export default function AdminOrderEmail() {
       }
       await queryClient.cancelQueries({ queryKey: PROVIDER_QUERY_KEY });
       queryClient.setQueryData(PROVIDER_QUERY_KEY, next);
-      toast.success("Outbound provider saved");
+      toast.success(tr("Outbound provider saved"));
     } catch {
       await providerQ.refetch();
-      toast.error("Could not confirm the provider change. Check the current delivery status.");
+      toast.error(tr("Could not confirm the provider change. Check the current delivery status."));
     } finally {
       providerInFlight.current = false;
       setProviderChoice(undefined);
@@ -271,7 +273,7 @@ export default function AdminOrderEmail() {
           setPassInput("");
           setPassEditing(false);
           setShowPass(false);
-          toast.success("Order email settings saved");
+          toast.success(tr("Order email settings saved"));
         },
         onError: (e: unknown) => toast.error((e as Error)?.message ?? "Failed to save"),
       },
@@ -280,7 +282,7 @@ export default function AdminOrderEmail() {
 
   const addAdminEmail = () => {
     const value = newAdminEmail.trim().toLowerCase();
-    if (!value.includes("@")) return toast.error("Enter a valid email address");
+    if (!value.includes("@")) return toast.error(tr("Enter a valid email address"));
     if (draft.admin_emails.includes(value)) return setNewAdminEmail("");
     setDraft({ ...draft, admin_emails: [...draft.admin_emails, value] });
     setNewAdminEmail("");
@@ -292,8 +294,8 @@ export default function AdminOrderEmail() {
     setSendingTest(true);
     try {
       const sample = inbox ? await reserveSample(testAddress, audienceTab, previewLang) : null;
-      if (sample?.previous === "sent") return toast.success("The previous test was accepted. No new email was sent.");
-      if (sample?.previous === "failed") return toast.error("The previous test failed. You can start a new test.");
+      if (sample?.previous === "sent") return toast.success(tr("The previous test was accepted. No new email was sent."));
+      if (sample?.previous === "failed") return toast.error(tr("The previous test failed. You can start a new test."));
       if (sample?.previous) return toast.message("The previous test is still unconfirmed. Check the email inbox.");
       const { data, error } = await supabase.functions.invoke("send-order-email", {
         body: {
@@ -326,10 +328,10 @@ export default function AdminOrderEmail() {
         return toast.message(`Skipped: ${res?.reason ?? skipped?.reason ?? "test email was not sent"}`);
       }
       if (res?.success === false) return toast.error(res.error?.message ?? "Test email failed");
-      if (!res?.success || !sent) return toast.error("Test email delivery could not be confirmed.");
-      toast.success("Test email sent. Check the inbox.");
+      if (!res?.success || !sent) return toast.error(tr("Test email delivery could not be confirmed."));
+      toast.success(tr("Test email sent. Check the inbox."));
     } catch {
-      toast.error("Test email delivery could not be confirmed.");
+      toast.error(tr("Test email delivery could not be confirmed."));
     } finally {
       testInFlight.current = false;
       setSendingTest(false);
@@ -340,7 +342,7 @@ export default function AdminOrderEmail() {
   if (settingQ.isLoading) {
     return (
       <div className="p-6 md:p-10 flex items-center gap-2 text-muted-foreground">
-        <Loader2 className="h-4 w-4 animate-spin" /> Loading email settings…
+        <Loader2 className="h-4 w-4 animate-spin" /> {tr("Loading email settings…")}
       </div>
     );
   }
@@ -348,17 +350,17 @@ export default function AdminOrderEmail() {
   return (
     <div className="p-6 md:p-10 w-full max-w-none space-y-8">
       <AdminPageHeader
-        title="Order Messages"
-        subtitle="Manage customer email confirmations, WhatsApp messages and team alerts."
+        title={tr("Order Messages")}
+        subtitle={tr("Manage customer email confirmations, WhatsApp messages and team alerts.")}
         eyebrow="Automation"
         eyebrowIcon={MailCheck}
         gradient="cyan-sky-blue"
         actions={channel === "email" && (
           <div className="flex items-center gap-2">
-            {dirty && <span className="text-xs text-muted-foreground">Unsaved changes</span>}
+            {dirty && <span className="text-xs text-muted-foreground">{tr("Unsaved changes")}</span>}
             <Button onClick={save} disabled={!dirty || !providerState || update.isPending} className="bg-brand hover:bg-brand/90 text-white">
               {update.isPending ? <Loader2 className="h-4 w-4 mr-2 animate-spin" /> : <Save className="h-4 w-4 mr-2" />}
-              Save email settings
+              {tr("Save email settings")}
             </Button>
           </div>
         )}
@@ -366,38 +368,38 @@ export default function AdminOrderEmail() {
 
       <Tabs value={channel} onValueChange={(v) => setChannel(v as OrderMessageChannel)} className="space-y-8">
         <TabsList>
-          <TabsTrigger value="email">Email</TabsTrigger>
-          <TabsTrigger value="whatsapp">WhatsApp</TabsTrigger>
-          <TabsTrigger value="team">Team alerts</TabsTrigger>
+          <TabsTrigger value="email">{tr("Email")}</TabsTrigger>
+          <TabsTrigger value="whatsapp">{tr("WhatsApp")}</TabsTrigger>
+          <TabsTrigger value="team">{tr("Team alerts")}</TabsTrigger>
         </TabsList>
         {/* Tabs stay mounted so switching never discards unsaved changes. */}
         <TabsContent value="email" forceMount className="space-y-8 data-[state=inactive]:hidden">
 
-      <SectionCard title="Outbound provider" description="The release mode is controlled by the operator. Order Inbox always receives mail through Resend.">
+      <SectionCard title={tr("Outbound provider")} description={tr("The release mode is controlled by the operator. Order Inbox always receives mail through Resend.")}>
         {!providerState && (
           providerQ.isError ? (
             <div className="space-y-2">
-              <p role="alert">Could not load the current delivery status.</p>
+              <p role="alert">{tr("Could not load the current delivery status.")}</p>
               <Button variant="outline" disabled={providerQ.isFetching} onClick={() => void providerQ.refetch()}>
-                Refresh delivery status
+                {tr("Refresh delivery status")}
               </Button>
             </div>
-          ) : <p role="status">Loading delivery status…</p>
+          ) : <p role="status">{tr("Loading delivery status…")}</p>
         )}
-        {legacy && <p role="status">Legacy mode. Outbound mail uses the legacy SMTP settings below.</p>}
-        {providerState?.mode === "paused" && <p role="status">Paused mode. Outbound mail is suspended.</p>}
+        {legacy && <p role="status">{tr("Legacy mode. Outbound mail uses the legacy SMTP settings below.")}</p>}
+        {providerState?.mode === "paused" && <p role="status">{tr("Paused mode. Outbound mail is suspended.")}</p>}
         {inbox && (
           <div className="space-y-3">
-            <p className="text-sm">From and Reply-To use {MAIL_SENDER}. Automatic confirmations go only to the customer.</p>
+            <p className="text-sm">{tr("From and Reply-To use")} {MAIL_SENDER}{tr(". Automatic confirmations go only to the customer.")}</p>
             {!providerState.ready.gmail && (
-              <p className="text-sm text-muted-foreground">Gmail SMTP requires server setup and current verification of the orders address.</p>
+              <p className="text-sm text-muted-foreground">{tr("Gmail SMTP requires server setup and current verification of the orders address.")}</p>
             )}
             <p role="status" className="text-sm font-medium">
-              Inbox mode. Active provider: {PROVIDER_LABELS[providerState.provider]}
+              {tr("Inbox mode. Active provider:")} {PROVIDER_LABELS[providerState.provider]}
               {!providerState.ready[providerState.provider] && " (not ready)"}
             </p>
             <fieldset className="space-y-2" disabled={savingProvider || sendingTest || providerQ.isFetching}>
-              <legend className="text-sm font-medium">Choose outbound provider</legend>
+              <legend className="text-sm font-medium">{tr("Choose outbound provider")}</legend>
               {OUTBOUND_PROVIDERS.map((provider) => (
                 <label key={provider} className="flex items-center gap-2 text-sm">
                   <input
@@ -407,37 +409,37 @@ export default function AdminOrderEmail() {
                     disabled={!providerState.ready[provider]}
                     onChange={() => setProviderChoice({ provider, revision: providerState.revision })}
                   />
-                  {PROVIDER_LABELS[provider]} ({providerState.ready[provider] ? "ready" : "not ready"})
+                  {PROVIDER_LABELS[provider]} ({providerState.ready[provider] ? tr("ready") : tr("not ready")})
                 </label>
               ))}
             </fieldset>
             {selectedProvider && selectedProvider !== providerState.provider && (
-              <p className="text-sm text-muted-foreground">Pending change: {PROVIDER_LABELS[selectedProvider]}. Save before testing.</p>
+              <p className="text-sm text-muted-foreground">{tr("Pending change:")} {PROVIDER_LABELS[selectedProvider]}{tr(". Save before testing.")}</p>
             )}
             <Button
               onClick={saveProvider}
               disabled={savingProvider || sendingTest || providerQ.isFetching || !selectedProvider ||
                 selectedProvider === providerState.provider || !providerState.ready[selectedProvider]}
             >
-              {savingProvider ? "Saving provider…" : "Save outbound provider"}
+              {savingProvider ? tr("Saving provider…") : tr("Save outbound provider")}
             </Button>
           </div>
         )}
-        <Button asChild variant="outline"><Link to="/admin/email">Open email inbox</Link></Button>
+        <Button asChild variant="outline"><Link to="/admin/email">{tr("Open email inbox")}</Link></Button>
       </SectionCard>
 
-      <SectionCard title="Delivery" description="Control order email and customer confirmations.">
+      <SectionCard title={tr("Delivery")} description={tr("Control order email and customer confirmations.")}>
         <div className="flex items-center justify-between gap-4">
           <div>
-            <Label>Enabled</Label>
-            <p className="text-xs text-muted-foreground">Turn off to stop order emails and Inbox replies.</p>
+            <Label>{tr("Enabled")}</Label>
+            <p className="text-xs text-muted-foreground">{tr("Turn off to stop order emails and Inbox replies.")}</p>
           </div>
           <Switch checked={draft.enabled} onCheckedChange={(v) => setDraft({ ...draft, enabled: v })} />
         </div>
 
         <div className="grid gap-4 md:grid-cols-2 pt-2">
           <AudienceControl
-            label="Email the customer"
+            label={tr("Email the customer")}
             hint="Sent to the address on the order."
             enabled={draft.notify_customer}
             onToggle={(v) => setDraft({ ...draft, notify_customer: v })}
@@ -445,7 +447,7 @@ export default function AdminOrderEmail() {
             onLang={(v) => setDraft({ ...draft, customer_language: v })}
           />
           {legacy && <AudienceControl
-            label="Email your team"
+            label={tr("Email your team")}
             hint="Sent to the admin recipients below."
             enabled={draft.notify_admins}
             onToggle={(v) => setDraft({ ...draft, notify_admins: v })}
@@ -457,16 +459,16 @@ export default function AdminOrderEmail() {
 
       {legacy && <>
       <SectionCard
-        title="Admin recipients"
-        description="The first address is the To; the rest are Cc. Customers are never Cc'd."
+        title={tr("Admin recipients")}
+        description={tr("The first address is the To; the rest are Cc. Customers are never Cc'd.")}
       >
         <div className="flex flex-wrap gap-2">
           {draft.admin_emails.length === 0 && (
-            <p className="text-xs text-muted-foreground">No admin recipients yet.</p>
+            <p className="text-xs text-muted-foreground">{tr("No admin recipients yet.")}</p>
           )}
           {draft.admin_emails.map((email, i) => (
             <Badge key={email} variant="secondary" className="gap-1 py-1 pl-2 pr-1">
-              {i === 0 && <span className="text-[10px] uppercase opacity-60">to</span>}
+              {i === 0 && <span className="text-[10px] uppercase opacity-60">{tr("to")}</span>}
               {email}
               <button
                 type="button"
@@ -490,17 +492,17 @@ export default function AdminOrderEmail() {
             type="email"
           />
           <Button type="button" variant="outline" onClick={addAdminEmail}>
-            <Plus className="h-4 w-4 mr-1" /> Add
+            <Plus className="h-4 w-4 mr-1" /> {tr("Add")}
           </Button>
         </div>
       </SectionCard>
 
-      <SectionCard title="SMTP" description="Credentials are stored server-side and never exposed to the storefront.">
+      <SectionCard title="SMTP" description={tr("Credentials are stored server-side and never exposed to the storefront.")}>
         <div className="grid gap-4 md:grid-cols-2">
-          <Field label="Host">
+          <Field label={tr("Host")}>
             <Input value={draft.smtp_host} onChange={(e) => setDraft({ ...draft, smtp_host: e.target.value })} placeholder="smtp.example.com" />
           </Field>
-          <Field label="Encryption">
+          <Field label={tr("Encryption")}>
             {/*
               Port and TLS are bound together deliberately. Setting implicit TLS
               on 587 makes the client send a TLS ClientHello to a STARTTLS port;
@@ -522,15 +524,15 @@ export default function AdminOrderEmail() {
                 <SelectValue />
               </SelectTrigger>
               <SelectContent>
-                <SelectItem value="ssl">SSL/TLS — port 465 (recommended)</SelectItem>
-                <SelectItem value="starttls">STARTTLS — port 587</SelectItem>
+                <SelectItem value="ssl">{tr("SSL/TLS — port 465 (recommended)")}</SelectItem>
+                <SelectItem value="starttls">{tr("STARTTLS — port 587")}</SelectItem>
               </SelectContent>
             </Select>
           </Field>
-          <Field label="Username">
+          <Field label={tr("Username")}>
             <Input value={draft.smtp_user} onChange={(e) => setDraft({ ...draft, smtp_user: e.target.value })} autoComplete="off" />
           </Field>
-          <Field label="Password">
+          <Field label={tr("Password")}>
             <div className="flex gap-2">
               <Input
                 type={showPass ? "text" : "password"}
@@ -540,28 +542,27 @@ export default function AdminOrderEmail() {
                   setPassInput(e.target.value);
                 }}
                 onFocus={() => setPassEditing(true)}
-                placeholder={draft.smtp_pass ? "Stored — type to replace" : "SMTP password"}
+                placeholder={draft.smtp_pass ? tr("Stored — type to replace") : tr("SMTP password")}
                 autoComplete="new-password"
               />
-              <Button type="button" variant="outline" size="icon" onClick={() => setShowPass((v) => !v)} aria-label="Toggle password visibility">
+              <Button type="button" variant="outline" size="icon" onClick={() => setShowPass((v) => !v)} aria-label={tr("Toggle password visibility")}>
                 {showPass ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
               </Button>
             </div>
           </Field>
-          <Field label="From email">
+          <Field label={tr("From email")}>
             <Input value={draft.from_email} onChange={(e) => setDraft({ ...draft, from_email: e.target.value })} placeholder="no-reply@curemedkw.com" />
           </Field>
-          <Field label="From name">
+          <Field label={tr("From name")}>
             <Input value={draft.from_name} onChange={(e) => setDraft({ ...draft, from_name: e.target.value })} />
           </Field>
-          <Field label="Reply-to (optional)">
+          <Field label={tr("Reply-to (optional)")}>
             <Input value={draft.reply_to} onChange={(e) => setDraft({ ...draft, reply_to: e.target.value })} placeholder="support@curemedkw.com" />
           </Field>
         </div>
         {draft.smtp_port !== 465 && (
           <p className="text-xs text-amber-600 dark:text-amber-500 pt-1">
-            Gmail requires SSL/TLS on port 465 — STARTTLS on 587 is not negotiated by the mail
-            library this function uses, and sends will fail.
+            {tr("Gmail requires SSL/TLS on port 465 — STARTTLS on 587 is not negotiated by the mail library this function uses, and sends will fail.")}
           </p>
         )}
       </SectionCard>
@@ -569,19 +570,19 @@ export default function AdminOrderEmail() {
 
       <div className="grid gap-6 lg:grid-cols-2 items-start">
         <SectionCard
-          title="Templates"
+          title={tr("Templates")}
           description={legacy
-            ? "Customize customer and admin templates. Cash on delivery uses built-in confirmation templates."
-            : "Customize customer emails in English and Arabic. Cash on delivery uses built-in confirmation templates."}
+            ? tr("Customize customer and admin templates. Cash on delivery uses built-in confirmation templates.")
+            : tr("Customize customer emails in English and Arabic. Cash on delivery uses built-in confirmation templates.")}
         >
-          <Field label="Storefront URL">
+          <Field label={tr("Storefront URL")}>
             <Input value={draft.storefront_url} onChange={(e) => setDraft({ ...draft, storefront_url: e.target.value })} placeholder="https://curemedkw.com" />
           </Field>
           <div className="flex flex-wrap items-center gap-3">
             <Tabs value={audienceTab} onValueChange={(v) => setAudienceTab(v as EmailAudience)}>
               <TabsList>
-                <TabsTrigger value="customer">Customer</TabsTrigger>
-                {legacy && <TabsTrigger value="admin">Admin</TabsTrigger>}
+                <TabsTrigger value="customer">{tr("Customer")}</TabsTrigger>
+                {legacy && <TabsTrigger value="admin">{tr("Admin")}</TabsTrigger>}
               </TabsList>
             </Tabs>
             <div className="flex items-center gap-1 rounded-md border border-border overflow-hidden text-xs">
@@ -626,51 +627,51 @@ export default function AdminOrderEmail() {
 
         <div className="lg:sticky lg:top-6 space-y-4">
           <EmailLivePreview html={previewHtml} />
-          {(inbox || legacy) && <SectionCard title="Send a test" description={inbox
-            ? "Uses the sample order and sends only to the permitted address you enter."
-            : "Use the sample order or enter a real order ID."}>
+          {(inbox || legacy) && <SectionCard title={tr("Send a test")} description={inbox
+            ? tr("Uses the sample order and sends only to the permitted address you enter.")
+            : tr("Use the sample order or enter a real order ID.")}>
             <div className="grid gap-3">
-              <Field label="Send to" htmlFor="order-email-test-address">
+              <Field label={tr("Send to")} htmlFor="order-email-test-address">
                 <Input id="order-email-test-address" value={testTo} onChange={(e) => setTestTo(e.target.value)}
                   placeholder="you@example.com" type="email" required={inbox} disabled={sendingTest} />
               </Field>
               {inbox && testAddress && !permittedTestAddress && (
-                <p className="text-xs text-destructive">Enter a valid test address other than the order inbox or company info mailbox.</p>
+                <p className="text-xs text-destructive">{tr("Enter a valid test address other than the order inbox or company info mailbox.")}</p>
               )}
-              {legacy && <Field label="Order id (optional)" htmlFor="order-email-test-order">
+              {legacy && <Field label={tr("Order id (optional)")} htmlFor="order-email-test-order">
                 <Input id="order-email-test-order" value={testOrderId} onChange={(e) => setTestOrderId(e.target.value)}
-                  placeholder="Render a real order's line items" disabled={sendingTest} />
+                  placeholder={tr("Render a real order's line items")} disabled={sendingTest} />
               </Field>}
               <p className="text-xs text-muted-foreground">
-                Sends the <strong>{audienceTab}</strong> template in <strong>{previewLang.toUpperCase()}</strong>.
+                {tr("Sends the")} <strong>{audienceTab}</strong> {tr("template in")} <strong>{previewLang.toUpperCase()}</strong>.
               </p>
               <Button type="button" variant="outline" onClick={sendTest}
                 disabled={!canTest || sendingTest || savingProvider || providerQ.isFetching}>
                 {sendingTest ? <Loader2 className="h-4 w-4 mr-2 animate-spin" /> : <Send className="h-4 w-4 mr-2" />}
-                Send test
+                {tr("Send test")}
               </Button>
             </div>
           </SectionCard>}
         </div>
       </div>
 
-      {legacy && <SectionCard title="Recent sends" description="One row per email. Written even when a send fails.">
+      {legacy && <SectionCard title={tr("Recent sends")} description={tr("One row per email. Written even when a send fails.")}>
         {logsQ.isLoading ? (
           <div className="flex items-center gap-2 text-sm text-muted-foreground">
-            <Loader2 className="h-4 w-4 animate-spin" /> Loading…
+            <Loader2 className="h-4 w-4 animate-spin" /> {tr("Loading…")}
           </div>
         ) : (logsQ.data ?? []).length === 0 ? (
-          <p className="text-sm text-muted-foreground">No emails sent yet.</p>
+          <p className="text-sm text-muted-foreground">{tr("No emails sent yet.")}</p>
         ) : (
           <div className="overflow-x-auto">
             <table className="w-full text-sm">
               <thead>
-                <tr className="text-left text-xs text-muted-foreground border-b border-border">
-                  <th className="py-2 pr-4 font-medium">When</th>
-                  <th className="py-2 pr-4 font-medium">Audience</th>
-                  <th className="py-2 pr-4 font-medium">Lang</th>
-                  <th className="py-2 pr-4 font-medium">Recipient</th>
-                  <th className="py-2 pr-4 font-medium">Status</th>
+                <tr className="text-start text-xs text-muted-foreground border-b border-border">
+                  <th className="py-2 pr-4 font-medium">{tr("When")}</th>
+                  <th className="py-2 pr-4 font-medium">{tr("Audience")}</th>
+                  <th className="py-2 pr-4 font-medium">{tr("Lang")}</th>
+                  <th className="py-2 pr-4 font-medium">{tr("Recipient")}</th>
+                  <th className="py-2 pr-4 font-medium">{tr("Status")}</th>
                 </tr>
               </thead>
               <tbody>
@@ -731,6 +732,7 @@ function AudienceControl({
   lang: EmailLang;
   onLang: (v: EmailLang) => void;
 }) {
+  const tr = useAdminText();
   return (
     <div className="rounded-xl border border-border p-4 space-y-3">
       <div className="flex items-center justify-between gap-3">
@@ -745,7 +747,7 @@ function AudienceControl({
           <SelectValue />
         </SelectTrigger>
         <SelectContent>
-          <SelectItem value="en">English</SelectItem>
+          <SelectItem value="en">{tr("English")}</SelectItem>
           <SelectItem value="ar">العربية</SelectItem>
         </SelectContent>
       </Select>
@@ -774,6 +776,7 @@ function TemplateForm({
   onResetSubject: () => void;
   onResetHtml: () => void;
 }) {
+  const tr = useAdminText();
   const htmlRef = useRef<HTMLTextAreaElement>(null);
 
   const insertToken = (token: string) => {
@@ -793,10 +796,10 @@ function TemplateForm({
     <div className="space-y-4" key={templateKey}>
       <div className="space-y-1.5">
         <div className="flex items-center justify-between">
-          <Label className="text-xs">Subject</Label>
+          <Label className="text-xs">{tr("Subject")}</Label>
           {isCustomSubject && (
             <button type="button" onClick={onResetSubject} className="text-xs text-muted-foreground hover:text-foreground inline-flex items-center gap-1">
-              <RotateCcw className="h-3 w-3" /> Reset to default
+              <RotateCcw className="h-3 w-3" /> {tr("Reset to default")}
             </button>
           )}
         </div>
@@ -805,10 +808,10 @@ function TemplateForm({
 
       <div className="space-y-1.5">
         <div className="flex items-center justify-between">
-          <Label className="text-xs">HTML body</Label>
+          <Label className="text-xs">{tr("HTML body")}</Label>
           {isCustomHtml && (
             <button type="button" onClick={onResetHtml} className="text-xs text-muted-foreground hover:text-foreground inline-flex items-center gap-1">
-              <RotateCcw className="h-3 w-3" /> Reset to default
+              <RotateCcw className="h-3 w-3" /> {tr("Reset to default")}
             </button>
           )}
         </div>
@@ -823,7 +826,7 @@ function TemplateForm({
       </div>
 
       <div className="space-y-1.5">
-        <Label className="text-xs">Placeholders — click to insert</Label>
+        <Label className="text-xs">{tr("Placeholders — click to insert")}</Label>
         <div className="flex flex-wrap gap-1.5">
           {ORDER_EMAIL_TOKENS.map((token) => (
             <button

@@ -1,3 +1,4 @@
+import { useAdminText } from "@/lib/adminText";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { Plus, Package, Search, Star, Trash2, Pencil, Loader2, ExternalLink, ChevronDown, Check, ArrowUp, ArrowDown, ArrowUpDown, X } from "lucide-react";
@@ -61,6 +62,7 @@ function readStoredFilters(): Partial<StoredFilters> {
 }
 
 export default function AdminProducts() {
+  const tr = useAdminText();
   const { dir } = useI18n();
   const [searchParams, setSearchParams] = useSearchParams();
   const [stored] = useState(readStoredFilters);
@@ -165,7 +167,7 @@ export default function AdminProducts() {
     return sorted;
   }, [brandScoped, q, catFilter, priceMin, priceMax, featuredFilter, stockFilter, sort, categories]);
 
-  const remove = (id: string, name: string) => { if (confirm(`Delete "${name}"?`)) { del.mutate(id, { onSuccess: () => toast.success("Product deleted") }); } };
+  const remove = (id: string, name: string) => { if (confirm(dir === "rtl" ? `حذف «${name}»؟` : `Delete "${name}"?`)) { del.mutate(id, { onSuccess: () => toast.success(tr("Product deleted")) }); } };
   const setBrand = (b: string) => { const next = new URLSearchParams(searchParams); if (b === "all") next.delete("brand"); else next.set("brand", b); setSearchParams(next); };
 
   const cycleSort = (key: SortKey) => {
@@ -201,7 +203,7 @@ export default function AdminProducts() {
   const bulkRemove = () => {
     const ids = selectedIds;
     if (!ids.length) return;
-    if (!confirm(`Delete ${ids.length} product${ids.length === 1 ? "" : "s"}?`)) return;
+    if (!confirm(dir === "rtl" ? `حذف المنتجات المحددة وعددها ${ids.length}؟` : `Delete ${ids.length} product${ids.length === 1 ? "" : "s"}?`)) return;
     bulkDel.mutate(ids, {
       onSuccess: () => { toast.success(`Deleted ${ids.length}`); setSelected(new Set()); },
       onError: (e) => toast.error(e.message),
@@ -232,16 +234,16 @@ export default function AdminProducts() {
         eyebrowIcon={Package}
         title={
           <span className="inline-flex items-center gap-3">
-            Products
+            {tr("Products")}
             <span className="inline-flex items-center justify-center min-w-[2rem] h-8 px-2.5 rounded-full bg-brand/10 text-brand text-base font-semibold tabular-nums align-middle">
               {allProducts.length}
             </span>
           </span>
         }
-        subtitle="Manage products across all four brands"
+        subtitle={tr("Manage products across all four brands")}
         gradient="sky-violet-pink"
         actions={
-          <Button asChild className="bg-brand hover:bg-brand/90 text-white gap-2"><Link to="/admin/products/new"><Plus className="h-4 w-4" /> Add product</Link></Button>
+          <Button asChild className="bg-brand hover:bg-brand/90 text-white gap-2"><Link to="/admin/products/new"><Plus className="h-4 w-4" /> {tr("Add product")}</Link></Button>
         }
       />
 
@@ -249,11 +251,11 @@ export default function AdminProducts() {
         <div className="flex flex-wrap gap-3 items-center">
           <div className="relative w-full min-w-0 md:w-auto md:flex-[1_1_16rem]">
             <Search className="pointer-events-none absolute start-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
-            <Input type="search" aria-label="Search products" value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search by name, SKU, category…" className="ps-9" />
+            <Input type="search" aria-label={tr("Search products")} value={q} onChange={(e) => setQ(e.target.value)} placeholder={tr("Search by name, SKU, category…")} className="ps-9" />
           </div>
           <div className="flex min-w-0 flex-wrap gap-1.5">
             <Chip active={brandFilter === "all"} onClick={() => setBrand("all")}>
-              All brands
+              {tr("All brands")}
               <CountBadge active={brandFilter === "all"} count={allProducts.length} />
             </Chip>
             {BRAND_LIST.map((b) => {
@@ -268,7 +270,7 @@ export default function AdminProducts() {
           </div>
           {selectedIds.length > 0 && (
             <Button variant="destructive" size="sm" onClick={bulkRemove} className="gap-1.5">
-              <Trash2 className="h-3.5 w-3.5" /> Delete {selectedIds.length}
+              <Trash2 className="h-3.5 w-3.5" /> {tr("Delete")} {selectedIds.length}
             </Button>
           )}
         </div>
@@ -286,29 +288,29 @@ export default function AdminProducts() {
             onChange={(mn, mx) => { setPriceMin(mn); setPriceMax(mx); }}
           />
           <Segmented
-            label="Featured"
+            label={tr("Featured")}
             value={featuredFilter}
             options={[
-              { v: "all", label: "All" },
-              { v: "yes", label: "Featured" },
-              { v: "no", label: "Not featured" },
+              { v: "all", label: tr("All") },
+              { v: "yes", label: tr("Featured") },
+              { v: "no", label: tr("Not featured") },
             ]}
             onChange={(v) => setFeaturedFilter(v as FeaturedFilter)}
           />
           <Segmented
-            label="Stock"
+            label={tr("Stock")}
             value={stockFilter}
             options={[
-              { v: "all", label: "All" },
-              { v: "in_stock", label: "In stock" },
-              { v: "low_stock", label: "Low" },
-              { v: "out_of_stock", label: "Out" },
+              { v: "all", label: tr("All") },
+              { v: "in_stock", label: tr("In stock") },
+              { v: "low_stock", label: tr("Low") },
+              { v: "out_of_stock", label: tr("Out") },
             ]}
             onChange={(v) => setStockFilter(v as StockFilter)}
           />
           {hasExtraFilters && (
             <Button variant="ghost" size="sm" className="h-8 gap-1" onClick={clearAllFilters}>
-              <X className="h-3.5 w-3.5" /> Clear filters
+              <X className="h-3.5 w-3.5" /> {tr("Clear filters")}
             </Button>
           )}
         </div>
@@ -317,35 +319,35 @@ export default function AdminProducts() {
           <div className="flex flex-wrap gap-1.5 items-center">
             {selectedCategories.map(({ id, nameEn }) => (
               <ActiveChip key={id} onRemove={() => setCatFilter((prev) => { const n = new Set(prev); n.delete(id); return n; })}>
-                Category: {nameEn}
+                {tr("Category:")} {nameEn}
               </ActiveChip>
             ))}
             {(priceMin.trim() !== "" || priceMax.trim() !== "") && (
               <ActiveChip onRemove={() => { setPriceMin(""); setPriceMax(""); }}>
-                Price: {priceMin || "0"}–{priceMax || "∞"} KD
+                {tr("Price:")} {priceMin || "0"}–{priceMax || "∞"} {tr("KD")}
               </ActiveChip>
             )}
             {featuredFilter !== "all" && (
               <ActiveChip onRemove={() => setFeaturedFilter("all")}>
-                {featuredFilter === "yes" ? "Featured" : "Not featured"}
+                {featuredFilter === "yes" ? tr("Featured") : tr("Not featured")}
               </ActiveChip>
             )}
             {stockFilter !== "all" && (
               <ActiveChip onRemove={() => setStockFilter("all")}>
-                Stock: {stockFilter === "in_stock" ? "In stock" : stockFilter === "low_stock" ? "Low" : "Out"}
+                {tr("Stock:")} {stockFilter === "in_stock" ? tr("In stock") : stockFilter === "low_stock" ? "Low" : "Out"}
               </ActiveChip>
             )}
           </div>
         )}
       </Card>
-      <Card className="admin-results min-w-0" ref={paging.resultsRef} role="region" aria-label="Product results" tabIndex={-1}>
+      <Card className="admin-results min-w-0" ref={paging.resultsRef} role="region" aria-label={tr("Product results")} tabIndex={-1}>
         <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 px-3 py-2 sm:px-4">
           <label className="inline-flex min-h-9 items-center gap-2 text-sm">
             <Checkbox checked={allChecked} disabled={list.length === 0} onCheckedChange={toggleAll} />
-            Select all filtered products
+            {tr("Select all filtered products")}
           </label>
           <label className="admin-results-sort w-full min-w-0 items-center gap-2 text-sm sm:w-auto">
-            Sort by
+            {tr("Sort by")}
             <select
               className="h-9 min-w-0 flex-1 rounded-md border border-input bg-background px-2"
               value={sort ? `${sort.key}:${sort.dir}` : ""}
@@ -354,19 +356,19 @@ export default function AdminProducts() {
                 setSort(option ? { key: option.key, dir: option.dir } : null);
               }}
             >
-              <option value="">Recently updated</option>
-              {SORT_OPTIONS.map(({ value, label }) => <option value={value} key={value}>{label}</option>)}
+              <option value="">{tr("Recently updated")}</option>
+              {SORT_OPTIONS.map(({ value, label }) => <option value={value} key={value}>{tr(label)}</option>)}
             </select>
           </label>
         </div>
-        <table role="table" aria-label="Products" className="admin-products-table w-full table-fixed text-sm">
+        <table role="table" aria-label={tr("Products")} className="admin-products-table w-full table-fixed text-sm">
           <thead role="rowgroup" className="bg-muted/50 text-xs uppercase tracking-wider text-muted-foreground">
             <tr role="row">
               <th scope="col" className="w-10 px-2 py-3 text-start">#</th>
               {SORT_COLUMNS.map(({ key, label, width }) => (
-                <SortTH key={key} label={label} sortKey={key} sort={sort} onClick={cycleSort} width={width} />
+                <SortTH key={key} label={tr(label)} sortKey={key} sort={sort} onClick={cycleSort} width={width} />
               ))}
-              <th scope="col" className="w-[8.5rem] px-2 py-3 text-end">Actions</th>
+              <th scope="col" className="w-[8.5rem] px-2 py-3 text-end">{tr("Actions")}</th>
             </tr>
           </thead>
           <tbody role="rowgroup">
@@ -375,7 +377,7 @@ export default function AdminProducts() {
                 <td role="cell" className="admin-result-index px-2 py-3 font-mono text-xs text-muted-foreground tabular-nums">{paging.pagination.start + i + 1}</td>
                 <td role="cell" className="admin-result-product px-2 py-3">
                   <div className="flex min-w-0 items-center gap-2">
-                    <Checkbox className="shrink-0" aria-label={`Select ${p.name}`} checked={selected.has(p.id)} onCheckedChange={() => toggleOne(p.id)} />
+                    <Checkbox className="shrink-0" aria-label={`${tr("Select")} ${p.name}`} checked={selected.has(p.id)} onCheckedChange={() => toggleOne(p.id)} />
                     <Link to={`/admin/products/${p.slug || p.id}`} className="flex min-w-0 items-center gap-2">
                       <img src={p.mainImage} alt="" className="h-9 w-9 rounded-md object-cover shrink-0" />
                       <div className="min-w-0 [overflow-wrap:anywhere]">
@@ -386,54 +388,54 @@ export default function AdminProducts() {
                   </div>
                 </td>
                 <td role="cell" className="px-2 py-3">
-                  <ResultLabel>Brand</ResultLabel>
+                  <ResultLabel>{tr("Brand")}</ResultLabel>
                   <InlineBrandCell product={p} dir={dir} />
                 </td>
                 <td role="cell" className="px-2 py-3">
-                  <ResultLabel>Category</ResultLabel>
+                  <ResultLabel>{tr("Category")}</ResultLabel>
                   <InlineCategoriesCell product={p} categories={categories} />
                 </td>
                 <td role="cell" className="px-2 py-3">
-                  <ResultLabel>Price</ResultLabel>
+                  <ResultLabel>{tr("Price")}</ResultLabel>
                   <InlinePriceCell
-                    label="Price"
+                    label={tr("Price")}
                     value={p.price}
                     saving={updateProduct.isPending}
                     onSave={(v) =>
                       updateProduct.mutateAsync({ id: p.id, patch: { price: v ?? 0 } })
-                        .then(() => toast.success("Price updated"))
+                        .then(() => toast.success(tr("Price updated")))
                         .catch((e) => toast.error(e.message))
                     }
                   />
                 </td>
                 <td role="cell" className="px-2 py-3">
-                  <ResultLabel>Original price</ResultLabel>
+                  <ResultLabel>{tr("Original price")}</ResultLabel>
                   <InlinePriceCell
-                    label="Original price"
+                    label={tr("Original price")}
                     value={p.originalPrice}
                     allowEmpty
                     saving={updateProduct.isPending}
                     onSave={(v) =>
                       updateProduct.mutateAsync({ id: p.id, patch: { originalPrice: v } })
-                        .then(() => toast.success("Original price updated"))
+                        .then(() => toast.success(tr("Original price updated")))
                         .catch((e) => toast.error(e.message))
                     }
                   />
                 </td>
-                <td role="cell" className="px-2 py-3"><ResultLabel>Stock</ResultLabel><StockPill status={p.stockStatus} /></td>
-                <td role="cell" className="px-2 py-3"><ResultLabel>Featured</ResultLabel><FeaturedToggleCell id={p.id} featured={p.featured} /></td>
+                <td role="cell" className="px-2 py-3"><ResultLabel>{tr("Stock")}</ResultLabel><StockPill status={p.stockStatus} /></td>
+                <td role="cell" className="px-2 py-3"><ResultLabel>{tr("Featured")}</ResultLabel><FeaturedToggleCell id={p.id} featured={p.featured} /></td>
                 <td role="cell" className="admin-result-actions px-2 py-3 text-end"><div className="inline-flex flex-wrap justify-end gap-1">
-                  <Button asChild variant="ghost" size="icon" className="h-9 w-9" title="View product page" aria-label="View product page">
+                  <Button asChild variant="ghost" size="icon" className="h-9 w-9" title={tr("View product page")} aria-label={tr("View product page")}>
                     <Link to={`/${BRANDS[p.brand].slug}/product/${p.slug}`}>
                       <ExternalLink className="h-3.5 w-3.5" />
                     </Link>
                   </Button>
-                  <Button asChild variant="ghost" size="icon" className="h-9 w-9" title="Edit product" aria-label="Edit product"><Link to={`/admin/products/${p.slug || p.id}`}><Pencil className="h-3.5 w-3.5" /></Link></Button>
-                  <Button variant="ghost" size="icon" onClick={() => remove(p.id, p.name)} className="h-9 w-9 text-destructive hover:text-destructive" title="Delete product" aria-label="Delete product"><Trash2 className="h-3.5 w-3.5" /></Button>
+                  <Button asChild variant="ghost" size="icon" className="h-9 w-9" title={tr("Edit product")} aria-label={tr("Edit product")}><Link to={`/admin/products/${p.slug || p.id}`}><Pencil className="h-3.5 w-3.5" /></Link></Button>
+                  <Button variant="ghost" size="icon" onClick={() => remove(p.id, p.name)} className="h-9 w-9 text-destructive hover:text-destructive" title={tr("Delete product")} aria-label={tr("Delete product")}><Trash2 className="h-3.5 w-3.5" /></Button>
                 </div></td>
               </tr>
             ))}
-            {list.length === 0 && <tr role="row"><td role="cell" colSpan={9} className="admin-result-message text-center py-12 text-muted-foreground">No products found.</td></tr>}
+            {list.length === 0 && <tr role="row"><td role="cell" colSpan={9} className="admin-result-message text-center py-12 text-muted-foreground">{tr("No products found.")}</td></tr>}
           </tbody>
         </table>
         <AdminResultsPagination {...paging.pagination} />
@@ -490,10 +492,11 @@ function Segmented({ label, value, options, onChange }: { label: string; value: 
 }
 
 function ActiveChip({ children, onRemove }: { children: React.ReactNode; onRemove: () => void }) {
+  const tr = useAdminText();
   return (
     <span className="inline-flex max-w-full items-center gap-1 px-2 py-1 rounded-full bg-brand/10 text-brand text-xs font-medium">
       <span className="min-w-0 [overflow-wrap:anywhere]">{children}</span>
-      <button type="button" onClick={onRemove} className="shrink-0 hover:bg-brand/20 rounded-full p-0.5" title="Remove">
+      <button type="button" onClick={onRemove} className="shrink-0 hover:bg-brand/20 rounded-full p-0.5" title={tr("Remove")}>
         <X className="h-3 w-3" />
       </button>
     </span>
@@ -501,6 +504,7 @@ function ActiveChip({ children, onRemove }: { children: React.ReactNode; onRemov
 }
 
 function PriceFilterPopover({ min, max, onChange }: { min: string; max: string; onChange: (mn: string, mx: string) => void }) {
+  const tr = useAdminText();
   const [open, setOpen] = useState(false);
   const [mn, setMn] = useState(min);
   const [mx, setMx] = useState(max);
@@ -516,20 +520,20 @@ function PriceFilterPopover({ min, max, onChange }: { min: string; max: string; 
             active ? "bg-brand/10 text-brand border-brand/30" : "bg-background",
           )}
         >
-          Price{active ? `: ${min || "0"}–${max || "∞"}` : ""}
+          {tr("Price")}{active ? `: ${min || "0"}–${max || "∞"}` : ""}
           <ChevronDown className="h-3.5 w-3.5" />
         </button>
       </PopoverTrigger>
       <PopoverContent className="w-64 max-w-[calc(100vw-1.5rem)] p-3" align="start">
-        <p className="text-xs font-medium mb-2">Price range (KD)</p>
+        <p className="text-xs font-medium mb-2">{tr("Price range (KD)")}</p>
         <div className="flex items-center gap-2">
-          <Input type="number" placeholder="Min" value={mn} onChange={(e) => setMn(e.target.value)} className="h-8 text-sm" />
+          <Input type="number" placeholder={tr("Min")} value={mn} onChange={(e) => setMn(e.target.value)} className="h-8 text-sm" />
           <span className="text-muted-foreground">–</span>
-          <Input type="number" placeholder="Max" value={mx} onChange={(e) => setMx(e.target.value)} className="h-8 text-sm" />
+          <Input type="number" placeholder={tr("Max")} value={mx} onChange={(e) => setMx(e.target.value)} className="h-8 text-sm" />
         </div>
         <div className="flex justify-between gap-2 mt-3">
-          <Button variant="ghost" size="sm" className="h-7" onClick={() => { setMn(""); setMx(""); onChange("", ""); setOpen(false); }}>Clear</Button>
-          <Button size="sm" className="h-7" onClick={() => { onChange(mn, mx); setOpen(false); }}>Apply</Button>
+          <Button variant="ghost" size="sm" className="h-7" onClick={() => { setMn(""); setMx(""); onChange("", ""); setOpen(false); }}>{tr("Clear")}</Button>
+          <Button size="sm" className="h-7" onClick={() => { onChange(mn, mx); setOpen(false); }}>{tr("Apply")}</Button>
         </div>
       </PopoverContent>
     </Popover>
@@ -537,6 +541,7 @@ function PriceFilterPopover({ min, max, onChange }: { min: string; max: string; 
 }
 
 function CategoryFilterPopover({ categories, counts, selected, onChange }: { categories: Category[]; counts: Map<string, number>; selected: Set<string>; onChange: (s: Set<string>) => void }) {
+  const tr = useAdminText();
   const [open, setOpen] = useState(false);
   const [search, setSearch] = useState("");
   const [draft, setDraft] = useState<Set<string>>(selected);
@@ -565,16 +570,16 @@ function CategoryFilterPopover({ categories, counts, selected, onChange }: { cat
             active ? "bg-brand/10 text-brand border-brand/30" : "bg-background",
           )}
         >
-          Category{active ? ` (${selected.size})` : ""}
+          {tr("Category")}{active ? ` (${selected.size})` : ""}
           <ChevronDown className="h-3.5 w-3.5" />
         </button>
       </PopoverTrigger>
       <PopoverContent className="flex max-h-[var(--radix-popover-content-available-height)] w-72 max-w-[calc(100vw-1.5rem)] flex-col overflow-y-auto p-0" align="start">
         <div className="p-2 border-b">
-          <Input value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Search categories…" className="h-8 text-sm" autoFocus />
+          <Input value={search} onChange={(e) => setSearch(e.target.value)} placeholder={tr("Search categories…")} className="h-8 text-sm" autoFocus />
         </div>
         <div className="min-h-0 max-h-64 overflow-y-auto py-1">
-          {visible.length === 0 && <p className="px-3 py-4 text-sm text-muted-foreground text-center">No categories</p>}
+          {visible.length === 0 && <p className="px-3 py-4 text-sm text-muted-foreground text-center">{tr("No categories")}</p>}
           {visible.map((c) => {
             const checked = draft.has(c.id);
             const count = counts.get(c.id) || 0;
@@ -598,8 +603,8 @@ function CategoryFilterPopover({ categories, counts, selected, onChange }: { cat
           })}
         </div>
         <div className="flex items-center justify-between gap-2 p-2 border-t">
-          <Button variant="ghost" size="sm" className="h-7" onClick={() => setDraft(new Set())}>Clear</Button>
-          <Button size="sm" className="h-7" onClick={apply}>Apply</Button>
+          <Button variant="ghost" size="sm" className="h-7" onClick={() => setDraft(new Set())}>{tr("Clear")}</Button>
+          <Button size="sm" className="h-7" onClick={apply}>{tr("Apply")}</Button>
         </div>
       </PopoverContent>
     </Popover>
@@ -620,6 +625,7 @@ function InlinePriceCell({
   allowEmpty?: boolean;
   saving?: boolean;
 }) {
+  const tr = useAdminText();
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState<string>(value === null ? "" : value.toFixed(2));
   const [busy, setBusy] = useState(false);
@@ -646,7 +652,7 @@ function InlinePriceCell({
     } else {
       const n = Number(trimmed);
       if (Number.isNaN(n) || n < 0) {
-        toast.error("Enter a valid price");
+        toast.error(tr("Enter a valid price"));
         setDraft(value === null ? "" : value.toFixed(2));
         setEditing(false);
         return;
@@ -728,6 +734,7 @@ function Chip({ active, onClick, children }: { active: boolean; onClick: () => v
 }
 
 function FeaturedToggleCell({ id, featured }: { id: string; featured: boolean }) {
+  const tr = useAdminText();
   const updateProduct = useUpdateProduct();
   const [busy, setBusy] = useState(false);
   const toggle = async (e: React.MouseEvent) => {
@@ -749,7 +756,7 @@ function FeaturedToggleCell({ id, featured }: { id: string; featured: boolean })
       type="button"
       onClick={toggle}
       disabled={busy}
-      title={featured ? "Click to remove from featured" : "Click to feature on home page"}
+      title={featured ? tr("Click to remove from featured") : tr("Click to feature on home page")}
       aria-pressed={featured}
       className="inline-flex items-center justify-center h-9 w-9 rounded-md hover:bg-muted/60 transition-colors disabled:opacity-60"
     >
@@ -768,16 +775,18 @@ function FeaturedToggleCell({ id, featured }: { id: string; featured: boolean })
 }
 
 function StockPill({ status }: { status: string }) {
+  const tr = useAdminText();
   const map: Record<string, { label: string; cls: string }> = {
-    in_stock: { label: "In stock", cls: "bg-green-500/10 text-green-700 dark:text-green-400" },
-    low_stock: { label: "Low", cls: "bg-amber-500/10 text-amber-700 dark:text-amber-400" },
-    out_of_stock: { label: "Out", cls: "bg-red-500/10 text-red-700 dark:text-red-400" },
+    in_stock: { label: tr("In stock"), cls: "bg-green-500/10 text-green-700 dark:text-green-400" },
+    low_stock: { label: tr("Low"), cls: "bg-amber-500/10 text-amber-700 dark:text-amber-400" },
+    out_of_stock: { label: tr("Out"), cls: "bg-red-500/10 text-red-700 dark:text-red-400" },
   };
   const m = map[status] || map.in_stock;
   return <span className={cn("px-2 py-0.5 text-xs font-medium rounded-full", m.cls)}>{m.label}</span>;
 }
 
 function InlineBrandCell({ product, dir }: { product: Product; dir: "ltr" | "rtl" }) {
+  const tr = useAdminText();
   const updateProduct = useUpdateProduct();
   const [busy, setBusy] = useState(false);
   const onChange = async (next: string) => {
@@ -785,7 +794,7 @@ function InlineBrandCell({ product, dir }: { product: Product; dir: "ltr" | "rtl
     setBusy(true);
     try {
       await updateProduct.mutateAsync({ id: product.id, patch: { brand: next as BrandKey } });
-      toast.success("Brand updated");
+      toast.success(tr("Brand updated"));
     } catch (err) {
       toast.error((err as Error | null)?.message || "Failed to update brand");
     } finally {
@@ -810,6 +819,7 @@ function InlineBrandCell({ product, dir }: { product: Product; dir: "ltr" | "rtl
 }
 
 function InlineCategoriesCell({ product, categories }: { product: Product; categories: Category[] }) {
+  const tr = useAdminText();
   const updateProduct = useUpdateProduct();
   const initial = useMemo(() => {
     const ids = product.categoryIds && product.categoryIds.length > 0
@@ -850,7 +860,7 @@ function InlineCategoriesCell({ product, categories }: { product: Product; categ
     setBusy(true);
     try {
       await updateProduct.mutateAsync({ id: product.id, patch: { categoryIds: Array.from(draft) } });
-      toast.success("Categories updated");
+      toast.success(tr("Categories updated"));
     } catch (err) {
       toast.error((err as Error | null)?.message || "Failed to update categories");
     } finally {
@@ -873,7 +883,7 @@ function InlineCategoriesCell({ product, categories }: { product: Product; categ
             type="button"
             disabled={busy}
             className="inline-flex h-8 w-full min-w-0 items-center gap-1 rounded-md border border-input bg-background px-2 text-start text-sm transition-colors hover:bg-muted/60"
-            title="Click to edit categories"
+            title={tr("Click to edit categories")}
           >
             <span className={cn("truncate flex-1", selectedCats.length === 0 && "text-muted-foreground")}>{summary}</span>
             <ChevronDown className="h-3.5 w-3.5 text-muted-foreground shrink-0" />
@@ -884,14 +894,14 @@ function InlineCategoriesCell({ product, categories }: { product: Product; categ
             <Input
               value={search}
               onChange={(e) => setSearch(e.target.value)}
-              placeholder="Search categories…"
+              placeholder={tr("Search categories…")}
               className="h-8 text-sm"
               autoFocus
             />
           </div>
           <div className="min-h-0 max-h-64 overflow-y-auto py-1">
             {filtered.length === 0 && (
-              <p className="px-3 py-4 text-sm text-muted-foreground text-center">No categories</p>
+              <p className="px-3 py-4 text-sm text-muted-foreground text-center">{tr("No categories")}</p>
             )}
             {filtered.map((c) => {
               const checked = draft.has(c.id);
@@ -914,8 +924,8 @@ function InlineCategoriesCell({ product, categories }: { product: Product; categ
             })}
           </div>
           <div className="flex items-center justify-between gap-2 p-2 border-t">
-            <span className="text-xs text-muted-foreground">{draft.size} selected</span>
-            <Button size="sm" className="h-7" onClick={commit}>Done</Button>
+            <span className="text-xs text-muted-foreground">{draft.size} {tr("selected")}</span>
+            <Button size="sm" className="h-7" onClick={commit}>{tr("Done")}</Button>
           </div>
         </PopoverContent>
       </Popover>

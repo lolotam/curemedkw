@@ -1,3 +1,4 @@
+import { useAdminText } from "@/lib/adminText";
 import { useId, useRef, useState, useSyncExternalStore } from "react";
 import { PackageCheck } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -45,6 +46,7 @@ const stateLabels = {
 };
 
 export function ShipaPackingPanel({ order, initiallyOpen }: { order: Order; initiallyOpen: boolean }) {
+  const tr = useAdminText();
   const id = useId();
   const [open, setOpen] = useState(initiallyOpen);
   const [fields, setFields] = useState({ weightKg: "", lengthCm: "", widthCm: "", heightCm: "" });
@@ -153,7 +155,7 @@ export function ShipaPackingPanel({ order, initiallyOpen }: { order: Order; init
     return (
       <Button type="button" variant="outline" className="w-full sm:w-auto" onClick={() => setOpen(true)}>
         <PackageCheck className="mr-2 h-4 w-4" aria-hidden="true" />
-        Ready for Pickup
+        {tr("Ready for Pickup")}
       </Button>
     );
   }
@@ -161,33 +163,33 @@ export function ShipaPackingPanel({ order, initiallyOpen }: { order: Order; init
   return (
     <section className="min-w-0 space-y-4 rounded-xl border border-border p-4" aria-labelledby={id}>
       <div className="space-y-1">
-        <h3 id={id} className="font-semibold">Ready for Pickup</h3>
-        <p className="text-sm text-muted-foreground">Shipa sandbox · One parcel</p>
+        <h3 id={id} className="font-semibold">{tr("Ready for Pickup")}</h3>
+        <p className="text-sm text-muted-foreground">{tr("Shipa sandbox · One parcel")}</p>
       </div>
 
       {receipt ? (
         <div className="space-y-3 text-sm">
-          <p role="status">{busy === "create" ? "Creating sandbox shipment..." : receiptMessages[receipt.status]}</p>
-          {receipt.reference && <p className="break-all">Shipa reference: {receipt.reference}</p>}
+          <p role="status">{busy === "create" ? tr("Creating sandbox shipment...") : receiptMessages[receipt.status]}</p>
+          {receipt.reference && <p className="break-all">{tr("Shipa reference:")} {receipt.reference}</p>}
           {busy !== "create" && receipt.status !== "created" && (
             <Button type="button" variant="outline" className="w-full sm:w-auto" disabled={!!busy} onClick={checkStatus}>
-              {busy === "read" ? "Checking shipment…" : "Check shipment status"}
+              {busy === "read" ? tr("Checking shipment…") : tr("Check shipment status")}
             </Button>
           )}
           {busy !== "create" && receipt.status === "uncertain" && !receipt.shipmentId && (
-            <p className="text-muted-foreground">Find this order by order number in Shipa sandbox operations to reconcile it.</p>
+            <p className="text-muted-foreground">{tr("Find this order by order number in Shipa sandbox operations to reconcile it.")}</p>
           )}
         </div>
       ) : (
         <>
           <p className="break-words text-sm">
-            <span className="font-medium">Destination</span>{" "}
+            <span className="font-medium">{tr("Destination")}</span>{" "}
             {[order.customerName, order.customerPhone, order.governorate, order.city, order.area,
               order.block && `Block ${order.block}`, order.street && `Street ${order.street}`,
               order.building && `Building ${order.building}`, order.addressLine].filter(Boolean).join(", ")}
           </p>
           <fieldset disabled={!!busy} className="grid grid-cols-1 gap-3 min-[360px]:grid-cols-2 sm:grid-cols-4">
-            <legend className="mb-2 text-sm font-medium">Packed parcel measurements</legend>
+            <legend className="mb-2 text-sm font-medium">{tr("Packed parcel measurements")}</legend>
             {(Object.keys(parcelFields) as ParcelField[]).map((field) => (
               <div key={field} className="min-w-0 space-y-1.5">
                 <Label htmlFor={`${id}-${field}`}>{parcelFields[field]}</Label>
@@ -201,35 +203,35 @@ export function ShipaPackingPanel({ order, initiallyOpen }: { order: Order; init
           </fieldset>
           <Button type="button" variant="outline" className="w-full sm:w-auto"
             disabled={!!busy || !validParcel || !eligible} onClick={review}>
-            {busy === "preview" ? "Reviewing parcel…" : "Review parcel"}
+            {busy === "preview" ? tr("Reviewing parcel…") : tr("Review parcel")}
           </Button>
 
           {currentPreview && (
             <div className="space-y-3 border-t border-border pt-4 text-sm">
-              {currentPreview.accepted ? <p role="status">Shipa reviewed the parcel and destination.</p> : (
-                <ul className="list-disc space-y-1 pl-5" aria-label="Shipa review findings">
+              {currentPreview.accepted ? <p role="status">{tr("Shipa reviewed the parcel and destination.")}</p> : (
+                <ul className="list-disc space-y-1 pl-5" aria-label={tr("Shipa review findings")}>
                   {currentPreview.reasons.map((item) => <li key={item}>{packingReasonLabels[item]}</li>)}
                 </ul>
               )}
               {reviewable && (
                 <fieldset disabled={!!busy} className="space-y-3">
                   <div className="space-y-1.5">
-                    <Label htmlFor={`${id}-reason`}>Review reason</Label>
+                    <Label htmlFor={`${id}-reason`}>{tr("Review reason")}</Label>
                     <Textarea id={`${id}-reason`} rows={2} maxLength={1000} value={reason}
                       onChange={(event) => setReason(event.target.value)} />
                   </div>
                   <label className="flex items-start gap-2">
                     <input type="checkbox" className="mt-1" checked={acknowledgePricing}
                       onChange={(event) => setAcknowledgePricing(event.target.checked)} />
-                    I reviewed the paid pricing, discounts and totals.
+                    {tr("I reviewed the paid pricing, discounts and totals.")}
                   </label>
                   <label className="flex items-start gap-2">
                     <input type="checkbox" className="mt-1" checked={packed}
                       onChange={(event) => setPacked(event.target.checked)} />
-                    I checked the destination and confirm the parcel is packed for pickup.
+                    {tr("I checked the destination and confirm the parcel is packed for pickup.")}
                   </label>
                   <Button type="button" className="w-full sm:w-auto" disabled={!!busy || !ready} onClick={book}>
-                    {busy === "create" ? "Creating sandbox shipment…" : "Create sandbox shipment"}
+                    {busy === "create" ? tr("Creating sandbox shipment…") : tr("Create sandbox shipment")}
                   </Button>
                 </fieldset>
               )}

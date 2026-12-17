@@ -1,3 +1,4 @@
+import { useAdminText } from "@/lib/adminText";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { cn } from "@/lib/utils";
 
@@ -25,6 +26,7 @@ export default function BeforeAfterSlider({
   className,
   aspectClassName = "aspect-square",
 }: Props) {
+  const tr = useAdminText();
   const containerRef = useRef<HTMLDivElement>(null);
   const draggingRef = useRef(false);
   const [pos, setPos] = useState(50); // percentage 0-100, position of divider from left
@@ -112,7 +114,7 @@ export default function BeforeAfterSlider({
       {/* Handle */}
       <button
         type="button"
-        aria-label="Drag to compare"
+        aria-label={tr("Drag to compare")}
         onKeyDown={onKey}
         className="absolute top-1/2 z-20 grid h-8 w-8 -translate-x-1/2 -translate-y-1/2 cursor-ew-resize place-items-center rounded-full border border-border bg-background shadow-md focus:outline-none focus:ring-2 focus:ring-ring"
         style={{ left: `${pos}%` }}

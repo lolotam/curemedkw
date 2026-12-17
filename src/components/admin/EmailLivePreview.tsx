@@ -1,3 +1,4 @@
+import { useAdminText } from "@/lib/adminText";
 import { useEffect, useState } from "react";
 import { Monitor, Smartphone } from "lucide-react";
 import { cn } from "@/lib/utils";
@@ -27,6 +28,7 @@ export function EmailLivePreview({
   debounceMs = 200,
   className,
 }: EmailLivePreviewProps) {
+  const tr = useAdminText();
   const [srcDoc, setSrcDoc] = useState(html);
   const [width, setWidth] = useState<"desktop" | "mobile">("desktop");
 
@@ -39,11 +41,11 @@ export function EmailLivePreview({
   return (
     <div className={cn("rounded-2xl border border-border bg-card overflow-hidden", className)}>
       <div className="flex items-center justify-between gap-2 px-4 py-2 border-b border-border bg-muted/40">
-        <span className="text-xs font-semibold text-muted-foreground">Live preview</span>
+        <span className="text-xs font-semibold text-muted-foreground">{tr("Live preview")}</span>
         <div className="flex items-center gap-1 rounded-md border border-border overflow-hidden text-[11px]">
           {([
-            { key: "desktop", icon: Monitor, label: "Desktop" },
-            { key: "mobile", icon: Smartphone, label: "Mobile" },
+            { key: "desktop", icon: Monitor, label: tr("Desktop") },
+            { key: "mobile", icon: Smartphone, label: tr("Mobile") },
           ] as const).map(({ key, icon: Icon, label }) => (
             <button
               key={key}
@@ -66,7 +68,7 @@ export function EmailLivePreview({
 
       <div className="bg-[#f6f7fb] p-3 flex justify-center">
         <iframe
-          title="Email preview"
+          title={tr("Email preview")}
           sandbox=""
           srcDoc={srcDoc}
           className={cn(

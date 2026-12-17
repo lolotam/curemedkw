@@ -1,3 +1,4 @@
+import { useAdminText } from "@/lib/adminText";
 import { useEffect, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
@@ -77,14 +78,16 @@ const TEMPLATE_FIELDS: { eventKey: string; placeholders: string }[] = [
 ];
 
 export default function AdminWhatsApp() {
+  const tr = useAdminText();
   return <Tabs defaultValue="direct" className="space-y-5">
-    <TabsList><TabsTrigger value="postora">Postora connector</TabsTrigger><TabsTrigger value="direct">Direct API (Evolution)</TabsTrigger></TabsList>
+    <TabsList><TabsTrigger value="postora">{tr("Postora connector")}</TabsTrigger><TabsTrigger value="direct">{tr("Direct API (Evolution)")}</TabsTrigger></TabsList>
     <TabsContent value="postora"><PostoraSettings /></TabsContent>
     <TabsContent value="direct"><WhatsAppDirectSettings /></TabsContent>
   </Tabs>;
 }
 
 function PostoraSettings() {
+  const tr = useAdminText();
   const qc = useQueryClient();
   const [s, setS] = useState<WaSettings>(DEFAULT);
   const [newNum, setNewNum] = useState("");
@@ -140,13 +143,13 @@ function PostoraSettings() {
     setKeyInput("");
     setKeyEditing(false);
     setShowKey(false);
-    toast.success("Settings saved");
+    toast.success(tr("Settings saved"));
     qc.invalidateQueries({ queryKey: ["wa_settings"] });
   };
 
   const addNumber = () => {
     const n = newNum.replace(/[^\d+]/g, "");
-    if (n.length < 6) return toast.error("Enter a valid number with country code");
+    if (n.length < 6) return toast.error(tr("Enter a valid number with country code"));
     if (s.admin_numbers.includes(n)) return;
     setS({ ...s, admin_numbers: [...s.admin_numbers, n] });
     setNewNum("");
@@ -167,7 +170,7 @@ function PostoraSettings() {
   };
 
   const sendTest = async () => {
-    if (!testTo) return toast.error("Enter a test number");
+    if (!testTo) return toast.error(tr("Enter a test number"));
     setSendingTest(true);
     const { data, error } = await supabase.functions.invoke("send-whatsapp", {
       body: { event: "test", to: [testTo], data: {} },
@@ -175,7 +178,7 @@ function PostoraSettings() {
     setSendingTest(false);
     if (error) return toast.error(error.message);
     if ((data as any)?.skipped) toast.message(`Skipped: ${(data as any).reason}`);
-    else toast.success("Test sent — check WhatsApp & the log below");
+    else toast.success(tr("Test sent — check WhatsApp & the log below"));
     qc.invalidateQueries({ queryKey: ["wa_logs"] });
   };
 
@@ -186,8 +189,8 @@ function PostoraSettings() {
           <MessageCircle className="h-5 w-5" />
         </div>
         <div>
-          <h1 className="text-2xl font-bold">WhatsApp (Postora)</h1>
-          <p className="text-sm text-muted-foreground">Order alerts & customer messages via your Postora WhatsApp account.</p>
+          <h1 className="text-2xl font-bold">{tr("WhatsApp (Postora)")}</h1>
+          <p className="text-sm text-muted-foreground">{tr("Order alerts & customer messages via your Postora WhatsApp account.")}</p>
         </div>
       </header>
 
@@ -195,19 +198,19 @@ function PostoraSettings() {
       <div className="rounded-2xl border border-border bg-card p-5 space-y-4">
         <div className="flex items-center justify-between">
           <div>
-            <Label className="text-base">Integration enabled</Label>
-            <p className="text-xs text-muted-foreground">If off, no messages will be sent.</p>
+            <Label className="text-base">{tr("Integration enabled")}</Label>
+            <p className="text-xs text-muted-foreground">{tr("If off, no messages will be sent.")}</p>
           </div>
           <Switch checked={s.enabled} onCheckedChange={(v) => setS({ ...s, enabled: v })} />
         </div>
         <div className="grid sm:grid-cols-2 gap-4">
           <div>
-            <Label>Default message language</Label>
+            <Label>{tr("Default message language")}</Label>
             <Select value={s.language} onValueChange={(v: "ar" | "en") => setS({ ...s, language: v })}>
               <SelectTrigger className="mt-1.5"><SelectValue /></SelectTrigger>
               <SelectContent>
-                <SelectItem value="ar">Arabic</SelectItem>
-                <SelectItem value="en">English</SelectItem>
+                <SelectItem value="ar">{tr("Arabic")}</SelectItem>
+                <SelectItem value="en">{tr("English")}</SelectItem>
               </SelectContent>
             </Select>
           </div>
@@ -219,21 +222,21 @@ function PostoraSettings() {
         <div className="flex items-center justify-between gap-3">
           <div className="flex items-center gap-2">
             <KeyRound className="h-4 w-4 text-muted-foreground" />
-            <Label className="text-base">Postora API key</Label>
+            <Label className="text-base">{tr("Postora API key")}</Label>
           </div>
           <Badge variant={s.api_key ? "default" : "secondary"}>
-            {s.api_key ? `Key set •••• ${s.api_key.slice(-4)}` : "No key"}
+            {s.api_key ? `Key set •••• ${s.api_key.slice(-4)}` : tr("No key")}
           </Badge>
         </div>
         <p className="text-xs text-muted-foreground">
-          Paste the API key from your Postora account. Saved to the database and used by all WhatsApp messages — switch accounts anytime by pasting a new key and hitting Save.
+          {tr("Paste the API key from your Postora account. Saved to the database and used by all WhatsApp messages — switch accounts anytime by pasting a new key and hitting Save.")}
         </p>
         {keyEditing ? (
           <div className="flex gap-2">
             <div className="relative flex-1">
               <Input
                 type={showKey ? "text" : "password"}
-                placeholder="Paste new Postora API key"
+                placeholder={tr("Paste new Postora API key")}
                 value={keyInput}
                 onChange={(e) => setKeyInput(e.target.value)}
                 autoComplete="off"
@@ -243,7 +246,7 @@ function PostoraSettings() {
                 type="button"
                 onClick={() => setShowKey((v) => !v)}
                 className="absolute right-2 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground"
-                aria-label={showKey ? "Hide key" : "Show key"}
+                aria-label={showKey ? tr("Hide key") : tr("Show key")}
               >
                 {showKey ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
               </button>
@@ -253,16 +256,16 @@ function PostoraSettings() {
               variant="outline"
               onClick={() => { setKeyEditing(false); setKeyInput(""); setShowKey(false); }}
             >
-              Cancel
+              {tr("Cancel")}
             </Button>
           </div>
         ) : (
           <Button type="button" variant="outline" onClick={() => setKeyEditing(true)}>
-            {s.api_key ? "Replace key" : "Add key"}
+            {s.api_key ? tr("Replace key") : tr("Add key")}
           </Button>
         )}
         {keyEditing && (
-          <p className="text-xs text-muted-foreground">Click <b>Save settings</b> below to apply the new key.</p>
+          <p className="text-xs text-muted-foreground">{tr("Click")} <b>{tr("Save settings")}</b> {tr("below to apply the new key.")}</p>
         )}
       </div>
 
@@ -270,10 +273,10 @@ function PostoraSettings() {
       <div className="rounded-2xl border border-border bg-card p-5 space-y-4">
         <div className="flex items-center gap-2">
           <Wifi className="h-4 w-4 text-muted-foreground" />
-          <Label className="text-base">Connection</Label>
+          <Label className="text-base">{tr("Connection")}</Label>
         </div>
         <div>
-          <Label className="text-sm">Postora endpoint</Label>
+          <Label className="text-sm">{tr("Postora endpoint")}</Label>
           <Input
             className="mt-1.5 font-mono text-xs"
             placeholder="https://api.postora.cloud/functions/v1/ecommerce-whatsapp-api"
@@ -281,18 +284,17 @@ function PostoraSettings() {
             onChange={(e) => setS({ ...s, endpoint: e.target.value })}
           />
           <p className="text-xs text-muted-foreground mt-1.5">
-            Leave blank to use the built-in default. Only <code>api.postora.cloud</code> and{" "}
-            <code>postora.cloud</code> over HTTPS are accepted — any other host is ignored and
-            the default is used, so this field cannot redirect your API key elsewhere.
+            {tr("Leave blank to use the built-in default. Only")} <code>api.postora.cloud</code> {tr("and")}{" "}
+            <code>postora.cloud</code> {tr("over HTTPS are accepted — any other host is ignored and the default is used, so this field cannot redirect your API key elsewhere.")}
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-3">
           <Button type="button" variant="outline" onClick={testConnection} disabled={checking}>
             {checking ? <Loader2 className="h-4 w-4 animate-spin" /> : <Wifi className="h-4 w-4" />}
-            <span className="ml-2">Test connection</span>
+            <span className="ml-2">{tr("Test connection")}</span>
           </Button>
           <p className="text-xs text-muted-foreground flex-1 min-w-[16rem]">
-            Checks the <b>saved</b> key without sending a message — save first if you just edited it.
+            {tr("Checks the saved key without sending a message — save first if you just edited it.")}
           </p>
         </div>
 
@@ -306,14 +308,14 @@ function PostoraSettings() {
               {health.ok
                 ? <CheckCircle2 className="h-4 w-4 text-emerald-600" />
                 : <AlertTriangle className="h-4 w-4 text-destructive" />}
-              {health.ok ? "Ready to send" : "Not ready"}
+              {health.ok ? tr("Ready to send") : tr("Not ready")}
             </div>
             <ul className="text-xs text-muted-foreground space-y-1">
-              <li>Endpoint reachable: <b>{health.reason === "unreachable" ? "no" : "yes"}</b></li>
-              <li>API key valid: <b>{health.api_key_valid ? "yes" : "no"}</b></li>
+              <li>{tr("Endpoint reachable:")} <b>{health.reason === "unreachable" ? tr("no") : tr("yes")}</b></li>
+              <li>{tr("API key valid:")} <b>{health.api_key_valid ? tr("yes") : tr("no")}</b></li>
               <li>
-                WhatsApp account connected:{" "}
-                <b>{health.whatsapp_connected ? `yes — ${health.account?.username ?? ""}` : "no"}</b>
+                {tr("WhatsApp account connected:")}{" "}
+                <b>{health.whatsapp_connected ? `yes — ${health.account?.username ?? ""}` : tr("no")}</b>
               </li>
               {health.message && <li className="text-destructive break-words">{health.message}</li>}
             </ul>
@@ -324,7 +326,7 @@ function PostoraSettings() {
                 rel="noreferrer"
                 className="inline-flex items-center gap-1 text-xs text-brand hover:underline"
               >
-                Connect WhatsApp in Postora <ExternalLink className="h-3 w-3" />
+                {tr("Connect WhatsApp in Postora")} <ExternalLink className="h-3 w-3" />
               </a>
             )}
           </div>
@@ -333,8 +335,8 @@ function PostoraSettings() {
 
       {/* Admin numbers */}
       <div className="rounded-2xl border border-border bg-card p-5 space-y-3">
-        <Label className="text-base">Admin WhatsApp numbers</Label>
-        <p className="text-xs text-muted-foreground">Include country code, no spaces. e.g. 96560003759</p>
+        <Label className="text-base">{tr("Admin WhatsApp numbers")}</Label>
+        <p className="text-xs text-muted-foreground">{tr("Include country code, no spaces. e.g. 96560003759")}</p>
         <div className="flex gap-2">
           <Input
             placeholder="96560003759"
@@ -348,8 +350,8 @@ function PostoraSettings() {
           {s.admin_numbers.length === 0 && (
             <p className={`text-xs ${s.events.admin_new_order ? "text-destructive" : "text-muted-foreground"}`}>
               {s.events.admin_new_order
-                ? "No admin numbers — the new-order alert is on but has nowhere to send."
-                : "No admin numbers yet."}
+                ? tr("No admin numbers — the new-order alert is on but has nowhere to send.")
+                : tr("No admin numbers yet.")}
             </p>
           )}
           {s.admin_numbers.map((n) => (
@@ -365,12 +367,12 @@ function PostoraSettings() {
 
       {/* Events */}
       <div className="rounded-2xl border border-border bg-card p-5 space-y-4">
-        <Label className="text-base">Events</Label>
+        <Label className="text-base">{tr("Events")}</Label>
         {EVENTS.map((ev) => (
           <div key={ev.key} className="flex items-start justify-between gap-4 py-2 border-b border-border last:border-0">
             <div>
-              <p className="font-medium text-sm">{ev.label}</p>
-              <p className="text-xs text-muted-foreground">{ev.hint}</p>
+              <p className="font-medium text-sm">{tr(ev.label)}</p>
+              <p className="text-xs text-muted-foreground">{tr(ev.hint)}</p>
             </div>
             <Switch
               checked={s.events[ev.key]}
@@ -382,8 +384,8 @@ function PostoraSettings() {
 
       {/* Templates */}
       <div className="rounded-2xl border border-border bg-card p-5 space-y-4">
-        <Label className="text-base">Custom templates (optional)</Label>
-        <p className="text-xs text-muted-foreground">Leave blank to use defaults. Suffix is the language code.</p>
+        <Label className="text-base">{tr("Custom templates (optional)")}</Label>
+        <p className="text-xs text-muted-foreground">{tr("Leave blank to use defaults. Suffix is the language code.")}</p>
         {TEMPLATE_FIELDS.map((f) => (
           <div key={f.eventKey} className="space-y-2">
             <Label className="text-sm">{f.eventKey} — {s.language}</Label>
@@ -400,17 +402,17 @@ function PostoraSettings() {
       <div className="flex gap-3">
         <Button onClick={save} disabled={saving} className="bg-brand hover:bg-brand/90 text-white">
           {saving && <Loader2 className="h-4 w-4 mr-2 animate-spin" />}
-          Save settings
+          {tr("Save settings")}
         </Button>
       </div>
 
       <div className="rounded-2xl border border-border bg-card p-5 space-y-3">
-        <Label className="text-base">Send a test message</Label>
+        <Label className="text-base">{tr("Send a test message")}</Label>
         <div className="flex gap-2">
           <Input placeholder="96560003759" value={testTo} onChange={(e) => setTestTo(e.target.value)} />
           <Button onClick={sendTest} disabled={sendingTest} variant="outline">
             {sendingTest ? <Loader2 className="h-4 w-4 animate-spin" /> : <Send className="h-4 w-4" />}
-            <span className="ml-2">Send</span>
+            <span className="ml-2">{tr("Send")}</span>
           </Button>
         </div>
       </div>
@@ -418,23 +420,23 @@ function PostoraSettings() {
       {/* Logs */}
       <div className="rounded-2xl border border-border bg-card p-5">
         <div className="flex items-center justify-between mb-3">
-          <Label className="text-base">Recent activity</Label>
-          <Button size="sm" variant="ghost" onClick={() => logsQ.refetch()}>Refresh</Button>
+          <Label className="text-base">{tr("Recent activity")}</Label>
+          <Button size="sm" variant="ghost" onClick={() => logsQ.refetch()}>{tr("Refresh")}</Button>
         </div>
         <div className="overflow-x-auto">
           <table className="w-full text-sm">
             <thead className="text-xs uppercase text-muted-foreground border-b border-border">
               <tr>
-                <th className="text-left py-2 pr-3">Time</th>
-                <th className="text-left py-2 pr-3">Event</th>
-                <th className="text-left py-2 pr-3">Recipient</th>
-                <th className="text-left py-2 pr-3">Status</th>
-                <th className="text-left py-2">Error</th>
+                <th className="text-start py-2 pr-3">{tr("Time")}</th>
+                <th className="text-start py-2 pr-3">{tr("Event")}</th>
+                <th className="text-start py-2 pr-3">{tr("Recipient")}</th>
+                <th className="text-start py-2 pr-3">{tr("Status")}</th>
+                <th className="text-start py-2">{tr("Error")}</th>
               </tr>
             </thead>
             <tbody>
               {(logsQ.data ?? []).length === 0 && (
-                <tr><td colSpan={5} className="py-6 text-center text-muted-foreground text-xs">No messages sent yet.</td></tr>
+                <tr><td colSpan={5} className="py-6 text-center text-muted-foreground text-xs">{tr("No messages sent yet.")}</td></tr>
               )}
               {(logsQ.data ?? []).map((l: any) => (
                 <tr key={l.id} className="border-b border-border/50">

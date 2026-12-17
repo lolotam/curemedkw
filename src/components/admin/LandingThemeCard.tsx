@@ -1,3 +1,4 @@
+import { useAdminText } from "@/lib/adminText";
 import { useRef, useState } from "react";
 import { ArrowLeft, ArrowRight, Layout, Plus, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -42,6 +43,7 @@ export function LandingThemeCard({
   onThemeChange,
   onAssetsChange,
 }: Props) {
+  const tr = useAdminText();
   const selected = findLandingTheme(theme);
 
   const setSection = (sectionId: string, urls: string[]) =>
@@ -58,11 +60,11 @@ export function LandingThemeCard({
     <Card className="p-6 space-y-4">
       <div className="flex items-center gap-2">
         <Layout className="h-4 w-4 text-brand" />
-        <h2 className="font-semibold">Landing page</h2>
+        <h2 className="font-semibold">{tr("Landing page")}</h2>
       </div>
 
       <div className="space-y-1.5">
-        <Label className="text-xs">Page layout</Label>
+        <Label className="text-xs">{tr("Page layout")}</Label>
         <Select
           value={selected ? selected.id : DEFAULT_OPTION}
           onValueChange={(v) => selectTheme(v === DEFAULT_OPTION ? NO_LANDING_THEME : v)}
@@ -71,7 +73,7 @@ export function LandingThemeCard({
             <SelectValue />
           </SelectTrigger>
           <SelectContent>
-            <SelectItem value={DEFAULT_OPTION}>Default product page</SelectItem>
+            <SelectItem value={DEFAULT_OPTION}>{tr("Default product page")}</SelectItem>
             {LANDING_THEMES.map((themeOption) => (
               <SelectItem key={themeOption.id} value={themeOption.id}>
                 {themeOption.label}
@@ -82,16 +84,14 @@ export function LandingThemeCard({
         <p className="text-[11px] text-muted-foreground">
           {selected
             ? selected.description
-            : "The standard two-column product page with gallery, price and details."}
+            : tr("The standard two-column product page with gallery, price and details.")}
         </p>
       </div>
 
       {selected && (
         <div className="space-y-5 border-t border-border pt-4">
           <p className="text-[11px] text-muted-foreground">
-            Section headings and text come from this product's own fields — name,
-            short description, Benefits, Ingredients and How to use. Upload the
-            imagery for each section below. Sections with no images are skipped.
+            {tr("Section headings and text come from this product's own fields — name, short description, Benefits, Ingredients and How to use. Upload the imagery for each section below. Sections with no images are skipped.")}
           </p>
           {selected.sections.map((section) => (
             <SectionUploader
@@ -122,6 +122,7 @@ function SectionUploader({
   productSlug: string;
   onChange: (urls: string[]) => void;
 }) {
+  const tr = useAdminText();
   const input = useRef<HTMLInputElement>(null);
   const [busy, setBusy] = useState(false);
   const full = urls.length >= section.max;
@@ -189,14 +190,14 @@ function SectionUploader({
             onClick={() => input.current?.click()}
             className="gap-1.5"
           >
-            <Plus className="h-3.5 w-3.5" /> {busy ? "Uploading…" : "Upload"}
+            <Plus className="h-3.5 w-3.5" /> {busy ? tr("Uploading…") : tr("Upload")}
           </Button>
         </div>
       </div>
 
       {urls.length === 0 ? (
         <p className="rounded-lg bg-muted/30 p-4 text-center text-xs text-muted-foreground">
-          No images — this section will not appear on the page.
+          {tr("No images — this section will not appear on the page.")}
         </p>
       ) : (
         <div className={cn("grid gap-2", section.max > 1 ? "grid-cols-3" : "grid-cols-1")}>
@@ -222,7 +223,7 @@ function SectionUploader({
                       className="h-7 w-7"
                       disabled={i === 0}
                       onClick={() => move(i, i - 1)}
-                      title="Move earlier"
+                      title={tr("Move earlier")}
                     >
                       <ArrowLeft className="h-3 w-3" />
                     </Button>
@@ -233,7 +234,7 @@ function SectionUploader({
                       className="h-7 w-7"
                       disabled={i === urls.length - 1}
                       onClick={() => move(i, i + 1)}
-                      title="Move later"
+                      title={tr("Move later")}
                     >
                       <ArrowRight className="h-3 w-3" />
                     </Button>
@@ -245,7 +246,7 @@ function SectionUploader({
                   variant="destructive"
                   className="h-7 w-7"
                   onClick={() => onChange(urls.filter((_, idx) => idx !== i))}
-                  title="Remove"
+                  title={tr("Remove")}
                 >
                   <X className="h-3 w-3" />
                 </Button>

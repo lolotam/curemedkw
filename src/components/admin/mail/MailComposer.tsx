@@ -1,3 +1,4 @@
+import { useAdminText } from "@/lib/adminText";
 import { useEffect, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Paperclip, Save, Send, Sparkles, X } from "lucide-react";
@@ -19,6 +20,7 @@ const TITLES = { compose: "New message", reply: "Reply", forward: "Forward email
 export function MailComposer({ seed, enabled, onClose, notify }: {
   seed: ComposerSeed; enabled: boolean; onClose: () => void; notify: (message: string) => void;
 }) {
+  const tr = useAdminText();
   const client = useQueryClient();
   const [payload, setPayload] = useState(seed.payload);
   const [saved, setSaved] = useState(seed.saved === true);
@@ -284,39 +286,39 @@ export function MailComposer({ seed, enabled, onClose, notify }: {
         }
       }}>
       <header className="border-b bg-muted/40 px-4 py-4 pe-12 sm:px-6">
-        <DialogTitle>{TITLES[payload.mode]}</DialogTitle>
-        <DialogDescription className="mt-1">From and Reply-To <bdi className="break-all font-medium">{MAIL_SENDER}</bdi></DialogDescription>
+        <DialogTitle>{tr(TITLES[payload.mode])}</DialogTitle>
+        <DialogDescription className="mt-1">{tr("From and Reply-To")} <bdi className="break-all font-medium">{MAIL_SENDER}</bdi></DialogDescription>
       </header>
       <form className="min-w-0 space-y-4 p-4 sm:p-6" onSubmit={(event) => event.preventDefault()}>
         <div className="grid gap-3 text-sm">
-          {replyThread ? <p className="break-all"><span className="font-medium">To</span> <bdi>{to || "Loading recipient…"}</bdi></p>
-            : <label className="grid gap-1.5 font-medium">To
+          {replyThread ? <p className="break-all"><span className="font-medium">{tr("To")}</span> <bdi>{to || tr("Loading recipient…")}</bdi></p>
+            : <label className="grid gap-1.5 font-medium">{tr("To")}
               <Input type="email" value={payload.to} autoComplete="off" maxLength={HEADER_LIMIT} disabled={!!working}
                 placeholder="name@example.com" onChange={(event) => update({ to: event.target.value })} />
-              {payload.to.trim() && !validMailRecipient(payload.to) && <span className="font-normal text-destructive">Enter one external recipient address.</span>}
+              {payload.to.trim() && !validMailRecipient(payload.to) && <span className="font-normal text-destructive">{tr("Enter one external recipient address.")}</span>}
             </label>}
-          {!replyThread && <label className="grid gap-1.5 font-medium">Subject
+          {!replyThread && <label className="grid gap-1.5 font-medium">{tr("Subject")}
             <Input value={payload.subject} maxLength={HEADER_LIMIT} disabled={!!working} dir="auto" onChange={(event) => update({ subject: event.target.value })} />
           </label>}
         </div>
-        {seed.quoteTrimmed && <p role="status" className="text-sm text-muted-foreground">The quoted email was shortened to fit the message limit.</p>}
+        {seed.quoteTrimmed && <p role="status" className="text-sm text-muted-foreground">{tr("The quoted email was shortened to fit the message limit.")}</p>}
         {replyThread && !canReply && <p role="status" className="text-sm text-muted-foreground">
-          {details.isPending ? "Checking reply availability…" : "Replying is unavailable for this conversation."}
+          {details.isPending ? tr("Checking reply availability…") : tr("Replying is unavailable for this conversation.")}
         </p>}
         <MailEditor value={payload.body} onChange={(body) => update({ body })} disabled={!!working}
-          label={replyThread ? "Reply message" : "Message"} />
+          label={replyThread ? tr("Reply message") : tr("Message")} />
         <div className="flex flex-wrap items-center gap-2">
           <input ref={input} type="file" multiple accept={FILE_ACCEPT} hidden onChange={(event) => {
             addFiles(Array.from(event.target.files ?? []));
             event.target.value = "";
           }} />
           <Button type="button" size="sm" variant="outline" onClick={() => input.current?.click()} disabled={!!working}>
-            <Paperclip aria-hidden="true" className="mr-2 h-4 w-4" /> Attach files
+            <Paperclip aria-hidden="true" className="mr-2 h-4 w-4" /> {tr("Attach files")}
           </Button>
-          <span className="text-xs text-muted-foreground">{files.length + forwardIndices.length} / 10 files · 10 MB total</span>
+          <span className="text-xs text-muted-foreground">{files.length + forwardIndices.length} {tr("/ 10 files · 10 MB total")}</span>
         </div>
-        {payload.reattach && <p className="text-sm text-muted-foreground">This draft previously had attachments. Reattach any files you want to send.</p>}
-        {files.length > 0 && <ul className="flex flex-wrap gap-2" aria-label="Attached files">{files.map((file, index) =>
+        {payload.reattach && <p className="text-sm text-muted-foreground">{tr("This draft previously had attachments. Reattach any files you want to send.")}</p>}
+        {files.length > 0 && <ul className="flex flex-wrap gap-2" aria-label={tr("Attached files")}>{files.map((file, index) =>
           <li key={index} className="flex min-w-0 max-w-full items-center gap-2 rounded-lg border bg-muted/25 px-2 text-sm">
             <bdi className="truncate">{file.name}</bdi><Button type="button" variant="ghost" size="icon" className="h-8 w-8 shrink-0"
               disabled={!!working} aria-label={"Remove " + file.name} onClick={() => { setFiles(files.filter((_, i) => i !== index)); setClean(false); setError(""); }}>
@@ -324,45 +326,45 @@ export function MailComposer({ seed, enabled, onClose, notify }: {
             </Button>
           </li>)}</ul>}
         {seed.forwardFiles && seed.forwardFiles.attachments.length > 0 && <fieldset className="space-y-2 text-sm" disabled={!!working}>
-          <legend className="mb-1 font-medium">Include original attachments</legend>
+          <legend className="mb-1 font-medium">{tr("Include original attachments")}</legend>
           {seed.forwardFiles.attachments.map((name, index) =>
             <label key={index} className="flex items-start gap-2 break-all">
               <input className="mt-1 accent-primary" type="checkbox" checked={forwardIndices.includes(index)}
                 disabled={!allowedFile(name)} onChange={() => toggleForwardFile(index)} />
-              <bdi>{name}</bdi>{!allowedFile(name) && <span className="text-muted-foreground">(unsupported)</span>}
+              <bdi>{name}</bdi>{!allowedFile(name) && <span className="text-muted-foreground">{tr("(unsupported)")}</span>}
             </label>)}
         </fieldset>}
         {!aiMode && enabled && canReply && <div className="flex flex-wrap gap-2">
           {latestIncoming && <Button type="button" size="sm" variant="ghost" disabled={!!working} onClick={() => setAiMode("suggest")}>
-            <Sparkles aria-hidden="true" className="mr-2 h-4 w-4" /> Suggest a reply
+            <Sparkles aria-hidden="true" className="mr-2 h-4 w-4" /> {tr("Suggest a reply")}
           </Button>}
           <Button type="button" size="sm" variant="ghost" disabled={!!working || !payload.body.trim()} onClick={() => setAiMode("rewrite")}>
-            <Sparkles aria-hidden="true" className="mr-2 h-4 w-4" /> Rewrite with AI
+            <Sparkles aria-hidden="true" className="mr-2 h-4 w-4" /> {tr("Rewrite with AI")}
           </Button>
         </div>}
         {aiMode && canReply && <MailAiPanel mode={aiMode} source={aiMode === "suggest" ? latestIncoming?.body ?? "" : payload.body}
           threadId={replyThread} onClose={() => setAiMode(null)} onInsert={(body) => { update({ body }); setAiMode(null); }} />}
         {!!locked && <p role="status" className="rounded-lg border bg-muted/40 p-3 text-sm">
-          {deliveryPending ? "Delivery pending." : "Delivery is pending or uncertain."} Sending is paused to avoid a duplicate.
-          {replyThread ? " Check the conversation for updates." : " Check All mail for updates."}
+          {deliveryPending ? tr("Delivery pending.") : tr("Delivery is pending or uncertain.")} {tr("Sending is paused to avoid a duplicate.")}
+          {replyThread ? tr("Check the conversation for updates.") : tr("Check All mail for updates.")}
           {pending && <Button type="button" variant="outline" size="sm" disabled={!!working}
-            className="ms-2" onClick={() => void checkDelivery()}>Check delivery</Button>}
+            className="ms-2" onClick={() => void checkDelivery()}>{tr("Check delivery")}</Button>}
         </p>}
-        {alreadySent && <p role="status" className="text-sm">This draft was already sent.</p>}
+        {alreadySent && <p role="status" className="text-sm">{tr("This draft was already sent.")}</p>}
         {notice && <p role="status" className="text-sm">{notice}</p>}
         {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
-        {confirmClose && <div className="flex flex-wrap items-center gap-2 rounded-lg border p-3 text-sm" role="group" aria-label="Unsaved changes">
-          <span>Close and discard unsaved changes?</span>
-          <Button type="button" size="sm" disabled={!!working || alreadySent} onClick={() => void saveDraft(true)}>Save and close</Button>
-          <Button type="button" size="sm" variant="outline" disabled={!!working} onClick={onClose}>Discard changes</Button>
-          <Button type="button" size="sm" variant="ghost" disabled={!!working} onClick={() => setConfirmClose(false)}>Keep editing</Button>
+        {confirmClose && <div className="flex flex-wrap items-center gap-2 rounded-lg border p-3 text-sm" role="group" aria-label={tr("Unsaved changes")}>
+          <span>{tr("Close and discard unsaved changes?")}</span>
+          <Button type="button" size="sm" disabled={!!working || alreadySent} onClick={() => void saveDraft(true)}>{tr("Save and close")}</Button>
+          <Button type="button" size="sm" variant="outline" disabled={!!working} onClick={onClose}>{tr("Discard changes")}</Button>
+          <Button type="button" size="sm" variant="ghost" disabled={!!working} onClick={() => setConfirmClose(false)}>{tr("Keep editing")}</Button>
         </div>}
         <footer className="flex flex-wrap items-center gap-2 border-t pt-4">
           <Button type="button" disabled={!canSend} onClick={() => void send()}>
-            <Send aria-hidden="true" className="mr-2 h-4 w-4" /> {working === "send" ? "Sending…" : replyThread ? "Send reply" : "Send email"}
+            <Send aria-hidden="true" className="mr-2 h-4 w-4" /> {working === "send" ? tr("Sending…") : tr(replyThread ? "Send reply" : "Send email")}
           </Button>
           <Button type="button" variant="outline" disabled={!!working || alreadySent} onClick={() => void saveDraft()}>
-            <Save aria-hidden="true" className="mr-2 h-4 w-4" /> {working === "save" ? "Saving…" : "Save draft"}
+            <Save aria-hidden="true" className="mr-2 h-4 w-4" /> {working === "save" ? tr("Saving…") : tr("Save draft")}
           </Button>
         </footer>
       </form>

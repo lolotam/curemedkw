@@ -1,3 +1,4 @@
+import { useAdminText } from "@/lib/adminText";
 import { useEffect, useMemo, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import {
@@ -68,6 +69,7 @@ function formatPricePerM(value?: string | number) {
 }
 
 export default function AdminModels() {
+  const tr = useAdminText();
   const { slots, setSlot, resetSlot, resetAll } = useAiModels();
   const cache = useQueryClient();
   const [syncing, setSyncing] = useState(false);
@@ -85,8 +87,8 @@ export default function AdminModels() {
       }));
       setSyncResults(results);
       await cache.invalidateQueries({ queryKey: ["provider-models"] });
-      if (results.some(result => result.count === null)) toast.error("Some providers could not sync. Their saved models were retained.");
-      else toast.success("All provider model catalogs updated and saved.");
+      if (results.some(result => result.count === null)) toast.error(tr("Some providers could not sync. Their saved models were retained."));
+      else toast.success(tr("All provider model catalogs updated and saved."));
     } finally { setSyncing(false); }
   }
 
@@ -95,17 +97,17 @@ export default function AdminModels() {
       <AdminPageHeader
         eyebrow="AI"
         eyebrowIcon={Sparkles}
-        title="AI Models"
-        subtitle="Configure AI providers and models for chat (used by AI product import) and image generation. Within each tab, models are tried top-to-bottom — Primary first, then Fallback #2, then #3."
+        title={tr("AI Models")}
+        subtitle={tr("Configure AI providers and models for chat (used by AI product import) and image generation. Within each tab, models are tried top-to-bottom — Primary first, then Fallback #2, then #3.")}
         gradient="indigo-violet-purple"
         actions={<Button onClick={() => void syncAllProviders()} disabled={syncing} className="gap-2">
           <RefreshCw className={`h-4 w-4 ${syncing ? "animate-spin" : ""}`} />
-          {syncing ? "Syncing providers…" : "Sync / refresh all providers"}
+          {syncing ? tr("Syncing providers…") : tr("Sync / refresh all providers")}
         </Button>}
       />
       {syncResults.length > 0 && <div role="status" className="mb-5 flex flex-wrap gap-2">
         {syncResults.map(result => <Badge key={result.provider} variant={result.count === null ? "destructive" : "secondary"}>
-          {PROVIDER_LABELS[result.provider]}: {result.count === null ? "Sync failed — previous catalog retained" : `${result.count} models saved`}
+          {PROVIDER_LABELS[result.provider]}: {result.count === null ? tr("Sync failed — previous catalog retained") : `${result.count} models saved`}
         </Badge>)}
       </div>}
 
@@ -116,13 +118,13 @@ export default function AdminModels() {
         </div>
         <div className="flex-1 min-w-0">
           <div className="flex items-center gap-2">
-            <h2 className="font-semibold text-base">Multi-provider gateway</h2>
+            <h2 className="font-semibold text-base">{tr("Multi-provider gateway")}</h2>
             <Badge variant="secondary" className="gap-1 text-[10px]">
-              <CheckCircle2 className="h-3 w-3" /> Active
+              <CheckCircle2 className="h-3 w-3" /> {tr("Active")}
             </Badge>
           </div>
           <p className="text-xs text-muted-foreground mt-0.5">
-            OpenRouter, OpenAI, Google, Anthropic, and Atlas Cloud. Each provider uses its own configured API key secret.
+            {tr("OpenRouter, OpenAI, Google, Anthropic, and Atlas Cloud. Each provider uses its own configured API key secret.")}
           </p>
         </div>
       </Card>
@@ -130,13 +132,13 @@ export default function AdminModels() {
       <Tabs defaultValue="chat" className="w-full">
         <TabsList className="grid w-full max-w-lg grid-cols-3 mb-6">
           <TabsTrigger value="chat" className="gap-1.5">
-            <MessageSquare className="h-3.5 w-3.5" /> Chat Models
+            <MessageSquare className="h-3.5 w-3.5" /> {tr("Chat Models")}
           </TabsTrigger>
           <TabsTrigger value="image" className="gap-1.5">
-            <ImageIcon className="h-3.5 w-3.5" /> Image Models
+            <ImageIcon className="h-3.5 w-3.5" /> {tr("Image Models")}
           </TabsTrigger>
           <TabsTrigger value="prompts" className="gap-1.5">
-            <FileText className="h-3.5 w-3.5" /> Prompt Templates
+            <FileText className="h-3.5 w-3.5" /> {tr("Prompt Templates")}
           </TabsTrigger>
         </TabsList>
 
@@ -176,7 +178,7 @@ export default function AdminModels() {
 
       <div className="mt-6 flex justify-end">
         <Button variant="outline" size="sm" onClick={resetAll} className="gap-1.5">
-          <RotateCcw className="h-3.5 w-3.5" /> Reset all to defaults
+          <RotateCcw className="h-3.5 w-3.5" /> {tr("Reset all to defaults")}
         </Button>
       </div>
     </div>
@@ -200,6 +202,7 @@ function SlotCard({
   onReset: () => void;
   isDefault: boolean;
 }) {
+  const tr = useAdminText();
   return (
     <Card className="p-5">
       <div className="flex items-start gap-4">
@@ -220,7 +223,7 @@ function SlotCard({
               <Cpu className="h-4 w-4 text-muted-foreground" />
               <h3 className="font-semibold text-sm">{label}</h3>
               {index === 0 && (
-                <Badge variant="default" className="text-[10px]">Primary</Badge>
+                <Badge variant="default" className="text-[10px]">{tr("Primary")}</Badge>
               )}
             </div>
             <div className="flex items-center gap-3">
@@ -231,7 +234,7 @@ function SlotCard({
                   onClick={onReset}
                   className="text-xs text-muted-foreground hover:text-foreground inline-flex items-center gap-1"
                 >
-                  <RotateCcw className="h-3 w-3" /> Reset to default
+                  <RotateCcw className="h-3 w-3" /> {tr("Reset to default")}
                 </button>
               )}
             </div>
@@ -276,7 +279,7 @@ function ProviderSelect({
           aria-expanded={open}
           className="w-full justify-between font-normal h-11"
         >
-          <span className="truncate text-left">{PROVIDER_LABELS[value]}</span>
+          <span className="truncate text-start">{PROVIDER_LABELS[value]}</span>
           <ChevronsUpDown className="h-4 w-4 opacity-50 shrink-0 ml-2" />
         </Button>
       </PopoverTrigger>
@@ -324,6 +327,7 @@ function ModelSelect({
   value: string;
   onChange: (id: string) => void;
 }) {
+  const tr = useAdminText();
   const [open, setOpen] = useState(false);
   const { data, isLoading, error, refetch, isRefetching } = useProviderModels(provider);
 
@@ -342,11 +346,11 @@ function ModelSelect({
             {(error as Error).message || "Failed to load models"}
           </p>
           <p className="text-[10px] text-muted-foreground mt-0.5">
-            Check that the provider's API key secret is configured.
+            {tr("Check that the provider's API key secret is configured.")}
           </p>
         </div>
         <Button size="sm" variant="outline" onClick={() => refetch()} disabled={isRefetching}>
-          Retry
+          {tr("Retry")}
         </Button>
       </div>
     );
@@ -364,9 +368,9 @@ function ModelSelect({
             className="w-full justify-between font-normal h-11"
             disabled={isLoading}
           >
-            <span className="truncate text-left">
+            <span className="truncate text-start">
               {isLoading
-                ? "Loading models…"
+                ? tr("Loading models…")
                 : selected
                   ? selected.name
                   : value || `Pick a ${kind} model`}
@@ -381,7 +385,7 @@ function ModelSelect({
           <Command>
             <CommandInput placeholder={`Search ${kind} models…`} />
             <CommandList className="max-h-80">
-              <CommandEmpty>No {kind} models found.</CommandEmpty>
+              <CommandEmpty>{tr("No")} {kind} {tr("models found.")}</CommandEmpty>
               <CommandGroup>
                 {filtered.map((m) => (
                   <CommandItem
@@ -416,9 +420,9 @@ function ModelSelect({
         <Skeleton className="h-9" />
       ) : selected && (selected.context_length || selected.pricing) ? (
         <div className="grid grid-cols-3 gap-2">
-          <Meta label="Context" value={selected.context_length ? `${selected.context_length.toLocaleString()} tok` : "—"} />
-          <Meta label="In / 1M" value={formatPricePerM(selected.pricing?.prompt)} />
-          <Meta label="Out / 1M" value={formatPricePerM(selected.pricing?.completion)} />
+          <Meta label={tr("Context")} value={selected.context_length ? `${selected.context_length.toLocaleString()} tok` : "—"} />
+          <Meta label={tr("In / 1M")} value={formatPricePerM(selected.pricing?.prompt)} />
+          <Meta label={tr("Out / 1M")} value={formatPricePerM(selected.pricing?.completion)} />
         </div>
       ) : null}
     </div>
@@ -435,11 +439,12 @@ function Meta({ label, value }: { label: string; value: string }) {
 }
 
 function TestConnectionButton({ slot, kind }: { slot: Slot; kind: ModelKind }) {
+  const tr = useAdminText();
   const [loading, setLoading] = useState(false);
   const disabled = loading || !slot.model;
   const onClick = async () => {
     if (!slot.model) {
-      toast.error("Pick a model first");
+      toast.error(tr("Pick a model first"));
       return;
     }
     setLoading(true);
@@ -468,12 +473,13 @@ function TestConnectionButton({ slot, kind }: { slot: Slot; kind: ModelKind }) {
       className="text-xs text-muted-foreground hover:text-foreground inline-flex items-center gap-1 disabled:opacity-50"
     >
       {loading ? <Loader2 className="h-3 w-3 animate-spin" /> : <Zap className="h-3 w-3" />}
-      Test connection
+      {tr("Test connection")}
     </button>
   );
 }
 
 function UpscalePromptCard() {
+  const tr = useAdminText();
   const { prompt, loading, save, reset } = useUpscalePrompt();
   const [draft, setDraft] = useState(prompt);
   useEffect(() => { setDraft(prompt); }, [prompt]);
@@ -488,9 +494,9 @@ function UpscalePromptCard() {
         <div className="flex-1 min-w-0 space-y-3">
           <div className="flex items-center justify-between gap-3 flex-wrap">
             <div>
-              <h3 className="font-semibold text-sm">AI Upscaling Prompt</h3>
+              <h3 className="font-semibold text-sm">{tr("AI Upscaling Prompt")}</h3>
               <p className="text-xs text-muted-foreground mt-0.5">
-                Used when admins choose the AI engine in the image upscaler. Keep it focused on preserving product details.
+                {tr("Used when admins choose the AI engine in the image upscaler. Keep it focused on preserving product details.")}
               </p>
             </div>
             {!isDefault && (
@@ -499,7 +505,7 @@ function UpscalePromptCard() {
                 onClick={reset}
                 className="text-xs text-muted-foreground hover:text-foreground inline-flex items-center gap-1"
               >
-                <RotateCcw className="h-3 w-3" /> Reset to default
+                <RotateCcw className="h-3 w-3" /> {tr("Reset to default")}
               </button>
             )}
           </div>
@@ -512,7 +518,7 @@ function UpscalePromptCard() {
           />
           <div className="flex justify-end">
             <Button size="sm" onClick={() => save(draft)} disabled={!dirty || loading}>
-              Save prompt
+              {tr("Save prompt")}
             </Button>
           </div>
         </div>
@@ -522,6 +528,7 @@ function UpscalePromptCard() {
 }
 
 function LongDescPromptCard() {
+  const tr = useAdminText();
   const { prompt, loading, save, reset } = useLongDescPrompt();
   const [draft, setDraft] = useState(prompt);
   useEffect(() => { setDraft(prompt); }, [prompt]);
@@ -536,9 +543,9 @@ function LongDescPromptCard() {
         <div className="flex-1 min-w-0 space-y-3">
           <div className="flex items-center justify-between gap-3 flex-wrap">
             <div>
-              <h3 className="font-semibold text-sm">Long Description Prompt</h3>
+              <h3 className="font-semibold text-sm">{tr("Long Description Prompt")}</h3>
               <p className="text-xs text-muted-foreground mt-0.5">
-                Used when admins click "AI Rewrite" on a product's long description.
+                {tr("Used when admins click \"AI Rewrite\" on a product's long description.")}
               </p>
             </div>
             {!isDefault && (
@@ -547,7 +554,7 @@ function LongDescPromptCard() {
                 onClick={reset}
                 className="text-xs text-muted-foreground hover:text-foreground inline-flex items-center gap-1"
               >
-                <RotateCcw className="h-3 w-3" /> Reset to default
+                <RotateCcw className="h-3 w-3" /> {tr("Reset to default")}
               </button>
             )}
           </div>
@@ -560,7 +567,7 @@ function LongDescPromptCard() {
           />
           <div className="flex justify-end">
             <Button size="sm" onClick={() => save(draft)} disabled={!dirty || loading}>
-              Save prompt
+              {tr("Save prompt")}
             </Button>
           </div>
         </div>
@@ -570,6 +577,7 @@ function LongDescPromptCard() {
 }
 
 function ScrapingEndpointCard() {
+  const tr = useAdminText();
   const { endpoint, loading, save } = useScrapeEndpoint();
   const [testing, setTesting] = useState(false);
 
@@ -599,9 +607,9 @@ function ScrapingEndpointCard() {
         </div>
         <div className="flex-1 min-w-0 space-y-3">
           <div>
-            <h3 className="font-semibold text-sm">Scraping Endpoint</h3>
+            <h3 className="font-semibold text-sm">{tr("Scraping Endpoint")}</h3>
             <p className="text-xs text-muted-foreground mt-0.5">
-              Choose which Firecrawl instance to use for AI product import.
+              {tr("Choose which Firecrawl instance to use for AI product import.")}
             </p>
           </div>
 
@@ -620,10 +628,10 @@ function ScrapingEndpointCard() {
                 />
                 <div className="flex-1 min-w-0">
                   <div className="text-sm font-medium">Self-hosted — firecrawl.curemedkw.com</div>
-                  <div className="text-xs text-muted-foreground">Free, runs on your server. No API credits used.</div>
+                  <div className="text-xs text-muted-foreground">{tr("Free, runs on your server. No API credits used.")}</div>
                 </div>
                 {endpoint === "self-hosted" && (
-                  <Badge variant="secondary" className="text-[10px] shrink-0">Active</Badge>
+                  <Badge variant="secondary" className="text-[10px] shrink-0">{tr("Active")}</Badge>
                 )}
               </label>
 
@@ -637,11 +645,11 @@ function ScrapingEndpointCard() {
                   className="accent-brand"
                 />
                 <div className="flex-1 min-w-0">
-                  <div className="text-sm font-medium">Cloud — api.firecrawl.dev</div>
-                  <div className="text-xs text-muted-foreground">Official Firecrawl API (uses API credits).</div>
+                  <div className="text-sm font-medium">{tr("Cloud — api.firecrawl.dev")}</div>
+                  <div className="text-xs text-muted-foreground">{tr("Official Firecrawl API (uses API credits).")}</div>
                 </div>
                 {endpoint === "cloud" && (
-                  <Badge variant="secondary" className="text-[10px] shrink-0">Active</Badge>
+                  <Badge variant="secondary" className="text-[10px] shrink-0">{tr("Active")}</Badge>
                 )}
               </label>
             </div>
@@ -655,7 +663,7 @@ function ScrapingEndpointCard() {
               className="text-xs text-muted-foreground hover:text-foreground inline-flex items-center gap-1 disabled:opacity-50"
             >
               {testing ? <Loader2 className="h-3 w-3 animate-spin" /> : <Zap className="h-3 w-3" />}
-              Test connection
+              {tr("Test connection")}
             </button>
           </div>
         </div>

@@ -1,3 +1,5 @@
+import { AdminPreferences } from "@/components/admin/AdminPreferences";
+import { useAdminText } from "@/lib/adminText";
 import { useEffect, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { Button } from "@/components/ui/button";
@@ -14,6 +16,7 @@ import { useBrandingLogo, useBrandingLogoRemoveBg } from "@/lib/db";
 import { Loader2, Eye, EyeOff } from "lucide-react";
 
 export default function AdminLogin() {
+  const tr = useAdminText();
   const navigate = useNavigate();
   const { t } = useI18n();
   const { user, loading } = useAdminSession();
@@ -38,7 +41,7 @@ export default function AdminLogin() {
       if (mode === "signin") {
         const { error } = await supabase.auth.signInWithPassword({ email, password });
         if (error) throw error;
-        toast.success("Signed in");
+        toast.success(tr("Signed in"));
         navigate("/admin", { replace: true });
       } else {
         const redirectUrl = `${window.location.origin}/admin`;
@@ -48,7 +51,7 @@ export default function AdminLogin() {
           options: { emailRedirectTo: redirectUrl },
         });
         if (error) throw error;
-        toast.success("Account created. Check your email to confirm, then sign in.");
+        toast.success(tr("Account created. Check your email to confirm, then sign in."));
         setMode("signin");
       }
     } catch (err: any) {
@@ -77,24 +80,25 @@ export default function AdminLogin() {
   return (
     <div data-brand="curemed" className="min-h-screen flex items-center justify-center bg-brand-soft p-4">
       <Card className="w-full max-w-md p-8">
+        <div className="flex justify-end mb-2"><AdminPreferences /></div>
         <div className="text-center mb-6">
           <img
             src={logoSrc}
-            alt="Curemed"
+            alt={tr("Curemed")}
             className={`h-24 w-auto mx-auto object-contain brand-logo-img ${removeBg ? "brand-logo-img--remove-white" : ""}`}
           />
           <h1 className="mt-5 text-2xl font-bold">
-            {mode === "signin" ? t("admin.login.title") : "Create admin account"}
+            {mode === "signin" ? t("admin.login.title") : tr("Create admin account")}
           </h1>
           <p className="mt-1 text-sm text-muted-foreground">
             {mode === "signin"
-              ? "Sign in with your admin account to continue."
-              : "Create your account, then a site administrator will grant you access."}
+              ? tr("Sign in with your admin account to continue.")
+              : tr("Create your account, then a site administrator will grant you access.")}
           </p>
         </div>
         <form onSubmit={submit} className="space-y-4">
           <div className="space-y-1.5">
-            <Label htmlFor="email">Email</Label>
+            <Label htmlFor="email">{tr("Email")}</Label>
             <Input id="email" type="email" autoComplete="email" value={email}
               onChange={(e) => setEmail(e.target.value)} required autoFocus />
           </div>
@@ -114,7 +118,7 @@ export default function AdminLogin() {
               <button
                 type="button"
                 onClick={() => setShowPassword((v) => !v)}
-                aria-label={showPassword ? "Hide password" : "Show password"}
+                aria-label={showPassword ? tr("Hide password") : tr("Show password")}
                 aria-pressed={showPassword}
                 className="absolute right-2 top-1/2 -translate-y-1/2 p-1.5 rounded-md text-muted-foreground hover:text-foreground hover:bg-muted transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                 tabIndex={-1}
@@ -125,13 +129,13 @@ export default function AdminLogin() {
           </div>
           <Button type="submit" disabled={busy} className="w-full bg-brand hover:bg-brand/90 text-white">
             {busy && <Loader2 className="h-4 w-4 animate-spin mr-2" />}
-            {mode === "signin" ? "Sign in" : "Create account"}
+            {mode === "signin" ? tr("Sign in") : tr("Create account")}
           </Button>
         </form>
 
         <div className="relative my-5">
           <div className="absolute inset-0 flex items-center"><span className="w-full border-t" /></div>
-          <div className="relative flex justify-center text-xs"><span className="bg-card px-2 text-muted-foreground">or</span></div>
+          <div className="relative flex justify-center text-xs"><span className="bg-card px-2 text-muted-foreground">{tr("or")}</span></div>
         </div>
 
         <Button type="button" variant="outline" disabled={busy} onClick={signInWithGoogle} className="w-full">
@@ -141,17 +145,17 @@ export default function AdminLogin() {
             <path fill="#FBBC05" d="M5.84 14.1A6.6 6.6 0 0 1 5.5 12c0-.73.13-1.44.34-2.1V7.06H2.18A10.99 10.99 0 0 0 1 12c0 1.77.42 3.45 1.18 4.94l3.66-2.84z"/>
             <path fill="#EA4335" d="M12 5.38c1.62 0 3.06.56 4.21 1.64l3.15-3.15C17.45 2.09 14.97 1 12 1 7.7 1 3.99 3.47 2.18 7.06l3.66 2.84C6.71 7.31 9.14 5.38 12 5.38z"/>
           </svg>
-          Continue with Google
+          {tr("Continue with Google")}
         </Button>
 
         <p className="mt-5 text-center text-sm text-muted-foreground">
           {mode === "signin" ? (
-            <>Need an account?{" "}
-              <button type="button" onClick={() => setMode("signup")} className="text-brand font-medium hover:underline">Sign up</button>
+            <>{tr("Need an account?")}{" "}
+              <button type="button" onClick={() => setMode("signup")} className="text-brand font-medium hover:underline">{tr("Sign up")}</button>
             </>
           ) : (
-            <>Have an account?{" "}
-              <button type="button" onClick={() => setMode("signin")} className="text-brand font-medium hover:underline">Sign in</button>
+            <>{tr("Have an account?")}{" "}
+              <button type="button" onClick={() => setMode("signin")} className="text-brand font-medium hover:underline">{tr("Sign in")}</button>
             </>
           )}
         </p>

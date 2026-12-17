@@ -1,3 +1,4 @@
+import { useAdminText } from "@/lib/adminText";
 import { useMemo, useState } from "react";
 import { RefreshCw, ChevronDown, Trash2, ScrollText } from "lucide-react";
 import { AdminPageHeader } from "@/components/admin/AdminPageHeader";
@@ -30,6 +31,7 @@ const STATUS_COLORS: Record<string, string> = {
 };
 
 function LogDetailsDialog({ log, onClose }: { log: AppLog | null; onClose: () => void }) {
+  const tr = useAdminText();
   if (!log) return null;
   return (
     <Dialog open={!!log} onOpenChange={(open) => { if (!open) onClose(); }}>
@@ -45,37 +47,37 @@ function LogDetailsDialog({ log, onClose }: { log: AppLog | null; onClose: () =>
         <div className="space-y-3 text-sm">
           <div className="grid grid-cols-2 gap-3">
             <div>
-              <p className="text-xs text-muted-foreground mb-1">Timestamp</p>
+              <p className="text-xs text-muted-foreground mb-1">{tr("Timestamp")}</p>
               <p className="font-mono">{format(new Date(log.createdAt), "dd MMM yyyy HH:mm:ss")}</p>
             </div>
             <div>
-              <p className="text-xs text-muted-foreground mb-1">Status</p>
+              <p className="text-xs text-muted-foreground mb-1">{tr("Status")}</p>
               <span className={`inline-flex items-center px-2 py-0.5 rounded text-xs font-semibold ${STATUS_COLORS[log.status] ?? ""}`}>
                 {log.status}
               </span>
             </div>
             {log.userEmail && (
               <div>
-                <p className="text-xs text-muted-foreground mb-1">User</p>
+                <p className="text-xs text-muted-foreground mb-1">{tr("User")}</p>
                 <p className="truncate">{log.userEmail}</p>
               </div>
             )}
             {log.durationMs != null && (
               <div>
-                <p className="text-xs text-muted-foreground mb-1">Duration</p>
-                <p>{log.durationMs} ms</p>
+                <p className="text-xs text-muted-foreground mb-1">{tr("Duration")}</p>
+                <p>{log.durationMs} {tr("ms")}</p>
               </div>
             )}
           </div>
           {log.errorMessage && (
             <div>
-              <p className="text-xs text-muted-foreground mb-1">Error</p>
+              <p className="text-xs text-muted-foreground mb-1">{tr("Error")}</p>
               <p className="text-red-600 dark:text-red-400 font-mono text-xs bg-red-50 dark:bg-red-950/30 rounded p-2 whitespace-pre-wrap break-all">{log.errorMessage}</p>
             </div>
           )}
           {log.metadata && Object.keys(log.metadata).length > 0 && (
             <div>
-              <p className="text-xs text-muted-foreground mb-1">Metadata</p>
+              <p className="text-xs text-muted-foreground mb-1">{tr("Metadata")}</p>
               <pre className="bg-muted rounded p-3 text-xs overflow-auto max-h-64 font-mono whitespace-pre-wrap break-all">
                 {JSON.stringify(log.metadata, null, 2)}
               </pre>
@@ -88,6 +90,7 @@ function LogDetailsDialog({ log, onClose }: { log: AppLog | null; onClose: () =>
 }
 
 export default function AdminLogs() {
+  const tr = useAdminText();
   const today = new Date().toISOString().slice(0, 10);
   const sevenDaysAgo = new Date(Date.now() - 7 * 24 * 60 * 60 * 1000).toISOString().slice(0, 10);
 
@@ -157,8 +160,8 @@ export default function AdminLogs() {
       <AdminPageHeader
         eyebrow="Logs"
         eyebrowIcon={ScrollText}
-        title="Operation Logs"
-        subtitle="Track all app operations, AI calls, orders, auth events, and errors"
+        title={tr("Operation Logs")}
+        subtitle={tr("Track all app operations, AI calls, orders, auth events, and errors")}
         gradient="indigo-violet-purple"
         actions={
           <>
@@ -170,12 +173,12 @@ export default function AdminLogs() {
                 disabled={bulkDel.isPending}
                 className="gap-1.5"
               >
-                <Trash2 className="h-3.5 w-3.5" /> Delete {selected.size}
+                <Trash2 className="h-3.5 w-3.5" /> {tr("Delete")} {selected.size}
               </Button>
             )}
             <Button variant="outline" size="sm" onClick={() => refetch()} disabled={isFetching} className="gap-1.5">
               <RefreshCw className={`h-4 w-4 ${isFetching ? "animate-spin" : ""}`} />
-              Refresh
+              {tr("Refresh")}
             </Button>
           </>
         }
@@ -186,59 +189,59 @@ export default function AdminLogs() {
       <div className="bg-card border border-border rounded-xl p-4 space-y-3">
         <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
           <div className="space-y-1">
-            <label className="text-xs font-medium text-muted-foreground">From</label>
+            <label className="text-xs font-medium text-muted-foreground">{tr("From")}</label>
             <Input type="date" value={dateFrom} onChange={(e) => setDateFrom(e.target.value)} className="text-sm" />
           </div>
           <div className="space-y-1">
-            <label className="text-xs font-medium text-muted-foreground">To</label>
+            <label className="text-xs font-medium text-muted-foreground">{tr("To")}</label>
             <Input type="date" value={dateTo} onChange={(e) => setDateTo(e.target.value)} className="text-sm" />
           </div>
           <div className="space-y-1">
-            <label className="text-xs font-medium text-muted-foreground">Category</label>
+            <label className="text-xs font-medium text-muted-foreground">{tr("Category")}</label>
             <Select value={category} onValueChange={setCategory}>
               <SelectTrigger className="text-sm">
-                <SelectValue placeholder="All categories" />
+                <SelectValue placeholder={tr("All categories")} />
               </SelectTrigger>
               <SelectContent>
-                <SelectItem value="all">All categories</SelectItem>
-                <SelectItem value="auth">Auth</SelectItem>
-                <SelectItem value="ai">AI</SelectItem>
-                <SelectItem value="order">Order</SelectItem>
-                <SelectItem value="cart">Cart</SelectItem>
-                <SelectItem value="scrape">Scrape</SelectItem>
-                <SelectItem value="admin">Admin</SelectItem>
-                <SelectItem value="whatsapp">WhatsApp</SelectItem>
+                <SelectItem value="all">{tr("All categories")}</SelectItem>
+                <SelectItem value="auth">{tr("Auth")}</SelectItem>
+                <SelectItem value="ai">{tr("AI")}</SelectItem>
+                <SelectItem value="order">{tr("Order")}</SelectItem>
+                <SelectItem value="cart">{tr("Cart")}</SelectItem>
+                <SelectItem value="scrape">{tr("Scrape")}</SelectItem>
+                <SelectItem value="admin">{tr("Admin")}</SelectItem>
+                <SelectItem value="whatsapp">{tr("WhatsApp")}</SelectItem>
               </SelectContent>
             </Select>
           </div>
           <div className="space-y-1">
-            <label className="text-xs font-medium text-muted-foreground">Status</label>
+            <label className="text-xs font-medium text-muted-foreground">{tr("Status")}</label>
             <Select value={status} onValueChange={setStatus}>
               <SelectTrigger className="text-sm">
-                <SelectValue placeholder="All statuses" />
+                <SelectValue placeholder={tr("All statuses")} />
               </SelectTrigger>
               <SelectContent>
-                <SelectItem value="all">All statuses</SelectItem>
-                <SelectItem value="success">Success</SelectItem>
-                <SelectItem value="failed">Failed</SelectItem>
-                <SelectItem value="info">Info</SelectItem>
+                <SelectItem value="all">{tr("All statuses")}</SelectItem>
+                <SelectItem value="success">{tr("Success")}</SelectItem>
+                <SelectItem value="failed">{tr("Failed")}</SelectItem>
+                <SelectItem value="info">{tr("Info")}</SelectItem>
               </SelectContent>
             </Select>
           </div>
         </div>
         <div className="flex gap-3 items-end">
           <div className="flex-1 space-y-1">
-            <label className="text-xs font-medium text-muted-foreground">User email</label>
-            <Input placeholder="Filter by user email..." value={userSearch} onChange={(e) => setUserSearch(e.target.value)} className="text-sm" />
+            <label className="text-xs font-medium text-muted-foreground">{tr("User email")}</label>
+            <Input placeholder={tr("Filter by user email...")} value={userSearch} onChange={(e) => setUserSearch(e.target.value)} className="text-sm" />
           </div>
-          <Button variant="ghost" size="sm" onClick={clearFilters}>Clear filters</Button>
+          <Button variant="ghost" size="sm" onClick={clearFilters}>{tr("Clear filters")}</Button>
         </div>
       </div>
 
       {/* Count */}
       <p className="text-sm text-muted-foreground">
-        Showing <span className="font-semibold text-foreground">{filtered.length}</span> of <span className="font-semibold text-foreground">{logs.length}</span> logs
-        {logs.length === 1000 && <span className="text-amber-500 ml-1">(limit reached — narrow date range)</span>}
+        {tr("Showing")} <span className="font-semibold text-foreground">{filtered.length}</span> {tr("of")} <span className="font-semibold text-foreground">{logs.length}</span> {tr("logs")}
+        {logs.length === 1000 && <span className="text-amber-500 ml-1">{tr("(limit reached — narrow date range)")}</span>}
       </p>
 
       {/* Table */}
@@ -247,14 +250,14 @@ export default function AdminLogs() {
           <TableHeader>
             <TableRow className="bg-muted/50">
               <TableHead className="w-10">
-                <Checkbox checked={allChecked} onCheckedChange={toggleAll} aria-label="Select all" />
+                <Checkbox checked={allChecked} onCheckedChange={toggleAll} aria-label={tr("Select all")} />
               </TableHead>
-              <TableHead className="text-xs w-44">Timestamp</TableHead>
-              <TableHead className="text-xs w-28">Category</TableHead>
-              <TableHead className="text-xs">Operation</TableHead>
-              <TableHead className="text-xs w-24">Status</TableHead>
-              <TableHead className="text-xs">User</TableHead>
-              <TableHead className="text-xs w-20">Details</TableHead>
+              <TableHead className="text-xs w-44">{tr("Timestamp")}</TableHead>
+              <TableHead className="text-xs w-28">{tr("Category")}</TableHead>
+              <TableHead className="text-xs">{tr("Operation")}</TableHead>
+              <TableHead className="text-xs w-24">{tr("Status")}</TableHead>
+              <TableHead className="text-xs">{tr("User")}</TableHead>
+              <TableHead className="text-xs w-20">{tr("Details")}</TableHead>
             </TableRow>
           </TableHeader>
           <TableBody>
@@ -267,7 +270,7 @@ export default function AdminLogs() {
             ) : filtered.length === 0 ? (
               <TableRow>
                 <TableCell colSpan={7} className="h-40 text-center text-muted-foreground text-sm">
-                  No logs found for the selected filters
+                  {tr("No logs found for the selected filters")}
                 </TableCell>
               </TableRow>
             ) : (
@@ -277,7 +280,7 @@ export default function AdminLogs() {
                     <Checkbox
                       checked={selected.has(log.id)}
                       onCheckedChange={() => toggleOne(log.id)}
-                      aria-label="Select row"
+                      aria-label={tr("Select row")}
                     />
                   </TableCell>
                   <TableCell className="font-mono text-xs text-muted-foreground whitespace-nowrap">
@@ -304,7 +307,7 @@ export default function AdminLogs() {
                       className="h-7 px-2 text-xs gap-1"
                       onClick={() => setSelectedLog(log)}
                     >
-                      View <ChevronDown className="h-3 w-3" />
+                      {tr("View")} <ChevronDown className="h-3 w-3" />
                     </Button>
                   </TableCell>
                 </TableRow>

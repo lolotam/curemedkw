@@ -1,3 +1,4 @@
+import { useAdminText } from "@/lib/adminText";
 import { ChevronDown, Inbox } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { cn } from "@/lib/utils";
@@ -14,17 +15,18 @@ export function ShipaOperationsRows({
   tab: "shipments" | "tracking" | "activity" | "exceptions";
   rows: ShipaOperationsRow[];
 }) {
+  const tr = useAdminText();
   if (!rows.length) {
     return (
       <div className="rounded-2xl border border-dashed bg-card px-4 py-10 text-center">
         <Inbox className="mx-auto mb-3 h-6 w-6 text-muted-foreground" aria-hidden />
-        <p className="text-sm font-medium">{tab === "exceptions" ? "No matching exceptions" : "No matching orders"}</p>
+        <p className="text-sm font-medium">{tab === "exceptions" ? tr("No matching exceptions") : tr("No matching orders")}</p>
       </div>
     );
   }
 
   return (
-    <ul className="space-y-3" aria-label={tab === "exceptions" ? "Orders with exceptions" : "Sandbox orders"}>
+    <ul className="space-y-3" aria-label={tab === "exceptions" ? tr("Orders with exceptions") : tr("Sandbox orders")}>
       {rows.map((row) => (
         <li key={row.order_id} className="rounded-2xl border bg-card shadow-sm">
           {tab === "tracking" || tab === "activity" ? (
@@ -41,17 +43,17 @@ export function ShipaOperationsRows({
             <article className="p-4 sm:p-5">
               <OrderHeading row={row} />
               <dl className="mt-4 grid gap-3 border-t pt-3 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
-                <OrderFact label="Order placed" value={formatShipaOperationsTime(row.created_at)} />
-                <OrderFact label="Shipa reference" value={row.shipa_ref} />
-                <OrderFact label="Customer reference" value={row.customer_ref} />
-                <OrderFact label="Shipment ID" value={row.shipment_id} />
-                <OrderFact label="Provider status" value={row.provider_status} />
-                <OrderFact label="Last synced" value={row.synced_at ? formatShipaOperationsTime(row.synced_at) : null} />
-                <OrderFact label="Attempts" value={row.attempts} />
+                <OrderFact label={tr("Order placed")} value={formatShipaOperationsTime(row.created_at)} />
+                <OrderFact label={tr("Shipa reference")} value={row.shipa_ref} />
+                <OrderFact label={tr("Customer reference")} value={row.customer_ref} />
+                <OrderFact label={tr("Shipment ID")} value={row.shipment_id} />
+                <OrderFact label={tr("Provider status")} value={row.provider_status} />
+                <OrderFact label={tr("Last synced")} value={row.synced_at ? formatShipaOperationsTime(row.synced_at) : null} />
+                <OrderFact label={tr("Attempts")} value={row.attempts} />
               </dl>
               {row.last_error && (
                 <p className="mt-3 break-words rounded-lg bg-destructive/10 px-3 py-2 text-sm">
-                  <strong>Last error </strong>{row.last_error}
+                  <strong>{tr("Last error")} </strong>{row.last_error}
                 </p>
               )}
             </article>
@@ -84,8 +86,9 @@ function OrderFact({ label, value }: { label: string; value: string | number | n
 }
 
 function TrackingTimeline({ row }: { row: ShipaOperationsRow }) {
+  const tr = useAdminText();
   if (!row.story.length) {
-    return <p className="text-sm text-muted-foreground">No tracking updates recorded.</p>;
+    return <p className="text-sm text-muted-foreground">{tr("No tracking updates recorded.")}</p>;
   }
 
   return (
@@ -97,7 +100,7 @@ function TrackingTimeline({ row }: { row: ShipaOperationsRow }) {
           <p className="break-words font-medium">{entry.status ?? "Status unavailable"}</p>
           {entry.statusCode && <p className="break-words text-muted-foreground">{entry.statusCode}</p>}
           <p className="text-xs text-muted-foreground">
-            {entry.date === null ? "Provider time unavailable" : `Raw provider time ${entry.date}`}
+            {entry.date === null ? tr("Provider time unavailable") : `Raw provider time ${entry.date}`}
           </p>
         </li>
       ))}
@@ -106,10 +109,11 @@ function TrackingTimeline({ row }: { row: ShipaOperationsRow }) {
 }
 
 function ActivityLog({ row }: { row: ShipaOperationsRow }) {
+  const tr = useAdminText();
   return (
     <div className="grid gap-5 sm:grid-cols-2">
       <section>
-        <h3 className="mb-2 text-sm font-semibold">Shipment events</h3>
+        <h3 className="mb-2 text-sm font-semibold">{tr("Shipment events")}</h3>
         {row.events.length ? (
           <ul className="divide-y rounded-lg border px-3">
             {row.events.map((event, index) => (
@@ -122,10 +126,10 @@ function ActivityLog({ row }: { row: ShipaOperationsRow }) {
               </li>
             ))}
           </ul>
-        ) : <p className="text-sm text-muted-foreground">No events recorded.</p>}
+        ) : <p className="text-sm text-muted-foreground">{tr("No events recorded.")}</p>}
       </section>
       <section>
-        <h3 className="mb-2 text-sm font-semibold">Mock notifications</h3>
+        <h3 className="mb-2 text-sm font-semibold">{tr("Mock notifications")}</h3>
         {row.notices.length ? (
           <ul className="space-y-2 text-sm">
             {row.notices.map(({ channel, stage }, index) => (
@@ -133,12 +137,12 @@ function ActivityLog({ row }: { row: ShipaOperationsRow }) {
                 <Badge variant="secondary">{channel}</Badge><span>{stage}</span>
                 <p className="w-full break-words text-muted-foreground">
                   {channel === "email" && <strong>CureMed Kuwait · delivery update<br /></strong>}
-                  Order {row.order_number} — {stateLabel(stage).toLowerCase()}. Shipa reference {row.shipa_ref}.
+                  {tr("Order")} {row.order_number} — {stateLabel(stage).toLowerCase()}{tr(". Shipa reference")} {row.shipa_ref}.
                 </p>
               </li>
             ))}
           </ul>
-        ) : <p className="text-sm text-muted-foreground">No mock notifications recorded.</p>}
+        ) : <p className="text-sm text-muted-foreground">{tr("No mock notifications recorded.")}</p>}
       </section>
     </div>
   );

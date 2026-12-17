@@ -1,3 +1,4 @@
+import { useAdminText } from "@/lib/adminText";
 import { useEffect, useRef, useState } from "react";
 import { Sparkles, Loader2, Link2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -17,6 +18,7 @@ export interface ProductImportFromUrlProps {
 const ACTIVE_URL_KEY = "lov:scrape:activeUrl";
 
 export function ProductImportFromUrl({ onImported }: ProductImportFromUrlProps) {
+  const tr = useAdminText();
   const [url, setUrl] = useState("");
   const [activeUrl, setActiveUrl] = useState<string | null>(() => {
     // Reconnect to any persisted scrape job (running or finished but unhandled).
@@ -84,7 +86,7 @@ export function ProductImportFromUrl({ onImported }: ProductImportFromUrlProps) 
   const run = () => {
     const trimmed = url.trim();
     if (!/^https?:\/\//i.test(trimmed)) {
-      toast.error("Enter a valid http(s) product URL");
+      toast.error(tr("Enter a valid http(s) product URL"));
       return;
     }
     setActiveUrl(trimmed);
@@ -98,16 +100,14 @@ export function ProductImportFromUrl({ onImported }: ProductImportFromUrlProps) 
     <Card className="p-6 space-y-4 border-brand/40 bg-gradient-to-br from-brand/5 to-transparent">
       <div className="flex items-center gap-2">
         <Sparkles className="h-4 w-4 text-brand" />
-        <h2 className="font-semibold">Import from URL (AI)</h2>
+        <h2 className="font-semibold">{tr("Import from URL (AI)")}</h2>
       </div>
       <p className="text-xs text-muted-foreground -mt-2">
-        Paste a product page URL. Firecrawl scrapes it and an AI model fills in every field below.
-        If the primary model is rate-limited or fails, the 2nd then 3rd model is tried automatically.
-        Jobs continue running if you switch tabs or navigate away.
+        {tr("Paste a product page URL. Firecrawl scrapes it and an AI model fills in every field below. If the primary model is rate-limited or fails, the 2nd then 3rd model is tried automatically. Jobs continue running if you switch tabs or navigate away.")}
       </p>
 
       <div className="flex items-center gap-4 text-xs">
-        <span className="text-muted-foreground font-medium shrink-0">Scraping endpoint:</span>
+        <span className="text-muted-foreground font-medium shrink-0">{tr("Scraping endpoint:")}</span>
         <label className="flex items-center gap-1.5 cursor-pointer select-none">
           <input
             type="radio"
@@ -118,7 +118,7 @@ export function ProductImportFromUrl({ onImported }: ProductImportFromUrlProps) 
             disabled={busy}
             className="accent-brand"
           />
-          Self-hosted
+          {tr("Self-hosted")}
         </label>
         <label className="flex items-center gap-1.5 cursor-pointer select-none">
           <input
@@ -130,13 +130,13 @@ export function ProductImportFromUrl({ onImported }: ProductImportFromUrlProps) 
             disabled={busy}
             className="accent-brand"
           />
-          Cloud
+          {tr("Cloud")}
         </label>
       </div>
 
       <div className="grid gap-3 sm:grid-cols-[1fr_auto] items-end">
         <div className="space-y-1.5">
-          <Label className="text-xs">Product URL</Label>
+          <Label className="text-xs">{tr("Product URL")}</Label>
           <div className="relative">
             <Link2 className="h-4 w-4 absolute left-3 top-1/2 -translate-y-1/2 text-muted-foreground" />
             <Input
@@ -157,10 +157,10 @@ export function ProductImportFromUrl({ onImported }: ProductImportFromUrlProps) 
         >
           {busy ? <Loader2 className="h-4 w-4 animate-spin" /> : <Sparkles className="h-4 w-4" />}
           {phase === "scraping"
-            ? "Scraping page…"
+            ? tr("Scraping page…")
             : phase === "extracting"
-              ? "Extracting fields…"
-              : "Scrape & fill"}
+              ? tr("Extracting fields…")
+              : tr("Scrape & fill")}
         </Button>
       </div>
     </Card>

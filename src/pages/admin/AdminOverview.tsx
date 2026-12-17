@@ -1,3 +1,4 @@
+import { useAdminText } from "@/lib/adminText";
 import { Link } from "react-router-dom";
 import {
   Package,
@@ -46,6 +47,7 @@ function Icon3D({ icon: Icon, variant }: { icon: LucideIcon; variant: GradientKe
 }
 
 export default function AdminOverview() {
+  const tr = useAdminText();
   const { data: allProducts = [] } = useProducts();
   const { data: allMessages = [] } = useMessages();
   const { data: allSubs = [] } = useSubscribers();
@@ -57,12 +59,12 @@ export default function AdminOverview() {
     .reduce((sum, o) => sum + (o.total ?? 0), 0);
 
   const stats: { icon: LucideIcon; label: string; value: string | number; variant: GradientKey; sub?: string }[] = [
-    { icon: Package, label: "Products", value: allProducts.length, variant: "sky", sub: `${allProducts.filter((p) => p.featured).length} featured` },
-    { icon: ShoppingBag, label: "Orders", value: allOrders.length, variant: "violet", sub: `${newOrders} new` },
-    { icon: TrendingUp, label: "Revenue (paid)", value: `${revenue.toFixed(3)} KD`, variant: "emerald" },
-    { icon: Mail, label: "Unread messages", value: unread, variant: "rose" },
-    { icon: Users, label: "Subscribers", value: allSubs.length, variant: "amber" },
-    { icon: Sparkles, label: "Featured", value: allProducts.filter((p) => p.featured).length, variant: "indigo" },
+    { icon: Package, label: tr("Products"), value: allProducts.length, variant: "sky", sub: `${allProducts.filter((p) => p.featured).length} ${tr("featured")}` },
+    { icon: ShoppingBag, label: tr("Orders"), value: allOrders.length, variant: "violet", sub: `${newOrders} ${tr("new")}` },
+    { icon: TrendingUp, label: tr("Revenue (paid)"), value: `${revenue.toFixed(3)} ${tr("KD")}`, variant: "emerald" },
+    { icon: Mail, label: tr("Unread messages"), value: unread, variant: "rose" },
+    { icon: Users, label: tr("Subscribers"), value: allSubs.length, variant: "amber" },
+    { icon: Sparkles, label: tr("Featured"), value: allProducts.filter((p) => p.featured).length, variant: "indigo" },
   ];
 
   return (
@@ -71,14 +73,14 @@ export default function AdminOverview() {
         {/* Header */}
         <div className="mb-10 animate-fade-in">
           <span className="inline-flex items-center gap-2 rounded-full border border-border/60 bg-background/70 px-3 py-1 text-[10px] font-semibold uppercase tracking-[0.2em] text-brand backdrop-blur-md shadow-sm">
-            <Sparkles className="h-3 w-3" /> Dashboard
+            <Sparkles className="h-3 w-3" /> {tr("Dashboard")}
           </span>
           <h1 className="mt-4 text-4xl md:text-5xl font-bold tracking-tight">
             <span className="bg-gradient-to-r from-sky-500 via-violet-500 to-pink-500 bg-clip-text text-transparent">
-              Overview
+              {tr("Overview")}
             </span>
           </h1>
-          <p className="text-muted-foreground mt-2 text-base">A snapshot of your Curemed site</p>
+          <p className="text-muted-foreground mt-2 text-base">{tr("A snapshot of your Curemed site")}</p>
         </div>
 
 
@@ -96,9 +98,9 @@ export default function AdminOverview() {
             <div className="absolute -inset-0.5 rounded-3xl bg-gradient-to-br from-sky-400 via-violet-500 to-pink-500 opacity-50 blur transition-opacity duration-500 group-hover:opacity-90" />
             <div className="relative rounded-3xl border border-border/60 bg-card/90 p-7 backdrop-blur-md shadow-xl">
               <div className="flex items-center justify-between mb-6">
-                <h2 className="text-lg font-bold tracking-tight">Products by brand</h2>
+                <h2 className="text-lg font-bold tracking-tight">{tr("Products by brand")}</h2>
                 <Link to="/admin/products" className="text-xs font-semibold text-brand hover:underline inline-flex items-center gap-1">
-                  View all <ArrowUpRight className="h-3 w-3" />
+                  {tr("View all")} <ArrowUpRight className="h-3 w-3" />
                 </Link>
               </div>
               <div className="space-y-4">
@@ -141,9 +143,9 @@ export default function AdminOverview() {
             <div className="absolute -inset-0.5 rounded-3xl bg-gradient-to-br from-rose-400 via-pink-500 to-fuchsia-500 opacity-50 blur transition-opacity duration-500 group-hover:opacity-90" />
             <div className="relative rounded-3xl border border-border/60 bg-card/90 p-7 backdrop-blur-md shadow-xl">
               <div className="flex items-center justify-between mb-6">
-                <h2 className="text-lg font-bold tracking-tight">Recent messages</h2>
+                <h2 className="text-lg font-bold tracking-tight">{tr("Recent messages")}</h2>
                 <Link to="/admin/messages" className="text-xs font-semibold text-brand hover:underline inline-flex items-center gap-1">
-                  View all <ArrowUpRight className="h-3 w-3" />
+                  {tr("View all")} <ArrowUpRight className="h-3 w-3" />
                 </Link>
               </div>
               <div className="space-y-3">
@@ -157,7 +159,7 @@ export default function AdminOverview() {
                       <p className="font-semibold text-sm">{m.name}</p>
                       {!m.read && (
                         <span className="text-[10px] font-bold text-white bg-gradient-to-r from-rose-500 to-pink-500 px-2 py-0.5 rounded-full shadow-sm shadow-rose-500/40 animate-pulse">
-                          NEW
+                          {tr("NEW")}
                         </span>
                       )}
                     </div>
@@ -165,7 +167,7 @@ export default function AdminOverview() {
                   </Link>
                 ))}
                 {allMessages.length === 0 && (
-                  <p className="text-sm text-muted-foreground py-8 text-center">No messages yet.</p>
+                  <p className="text-sm text-muted-foreground py-8 text-center">{tr("No messages yet.")}</p>
                 )}
               </div>
             </div>

@@ -96,7 +96,7 @@ describe("WhatsAppDirectSettings", () => {
     });
     renderSettings(true);
     await screen.findByText(TRANSLATIONS["admin.whatsapp.statusDisconnected"].ar);
-    fireEvent.click(screen.getByRole("button", { name: "Show pairing code" }));
+    fireEvent.click(screen.getByRole("button", { name: "عرض رمز الربط" }));
     expect(await screen.findByText(/رفض Evolution طلب الربط/)).toBeInTheDocument();
     expect(screen.queryByText(/private provider detail/)).toBeNull();
     expect(screen.getByRole("button", { name: TRANSLATIONS["admin.whatsapp.sync"].ar })).toBeDisabled();

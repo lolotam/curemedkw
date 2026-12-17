@@ -1,3 +1,4 @@
+import { useAdminText } from "@/lib/adminText";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate, useParams } from "react-router-dom";
 import { ArrowLeft, Upload, X, Star, Trash2, Plus, Languages, Download, Eye, Check, ChevronsUpDown, Sparkles, Package } from "lucide-react";
@@ -97,6 +98,7 @@ function clearDraft(id: string) {
 }
 
 export default function AdminProductEditor() {
+  const tr = useAdminText();
   const { id } = useParams<{ id: string }>();
   const navigate = useNavigate();
   const isNew = !id || id === "new";
@@ -129,8 +131,8 @@ export default function AdminProductEditor() {
       qc.invalidateQueries({ queryKey: ["products"] });
       qc.invalidateQueries({ queryKey: ["product", productId] });
       if (!opts.silent) {
-        if ((data as any)?.skipped) toast.info("Already translated. Click again to overwrite.");
-        else toast.success("Translated to Arabic");
+        if ((data as any)?.skipped) toast.info(tr("Already translated. Click again to overwrite."));
+        else toast.success(tr("Translated to Arabic"));
       }
       if (!(data as any)?.skipped) {
         logOperation({ category: "admin", operation: "product_translated", status: "success", metadata: { productId } });
@@ -160,7 +162,7 @@ export default function AdminProductEditor() {
   useEffect(() => {
     if (isNew || hydrated) return;
     if (!isLoading && !existing) {
-      toast.error("Product not found");
+      toast.error(tr("Product not found"));
       navigate("/admin/products");
       return;
     }
@@ -173,7 +175,7 @@ export default function AdminProductEditor() {
       }
       setHydrated(true);
     }
-  }, [existing, isLoading, isNew, navigate, hydrated, draftKey]);
+  }, [existing, isLoading, isNew, navigate, hydrated, draftKey, tr]);
 
   // Autosave the in-progress form to localStorage so scraped/edited data
   // survives navigation and page reload until the product is saved.
@@ -224,7 +226,7 @@ export default function AdminProductEditor() {
   const downloadAll = () => {
     const urls = [form.mainImage, ...form.gallery].filter((u) => u && !u.startsWith("data:"));
     if (!urls.length) {
-      toast.info("No downloadable images");
+      toast.info(tr("No downloadable images"));
       return;
     }
     downloadImagesAsZip(urls, `${baseName}-all.zip`, baseName);
@@ -420,7 +422,7 @@ export default function AdminProductEditor() {
   const save = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!form.name.trim() || !form.sku.trim()) {
-      toast.error("Name and SKU are required");
+      toast.error(tr("Name and SKU are required"));
       return;
     }
     if (priceError) {
@@ -430,7 +432,7 @@ export default function AdminProductEditor() {
     try {
       if (isNew) {
         const created = await createMut.mutateAsync(form);
-        toast.success("Product created");
+        toast.success(tr("Product created"));
         clearDraft("new");
         clearDraft(created.id);
         // Auto-translate new product in background
@@ -438,7 +440,7 @@ export default function AdminProductEditor() {
         navigate(`/admin/products/${created.slug || created.id}`);
       } else if (existing?.id) {
         const updated = await updateMut.mutateAsync({ id: existing.id, patch: form });
-        toast.success("Product updated");
+        toast.success(tr("Product updated"));
         clearDraft(existing.id);
         if (id) clearDraft(id);
         // Auto-translate after edit, only if Arabic name still missing
@@ -461,7 +463,7 @@ export default function AdminProductEditor() {
     if (confirm(`Delete "${form.name}"?`)) {
       try {
         await deleteMut.mutateAsync(existing.id);
-        toast.success("Deleted");
+        toast.success(tr("Deleted"));
         clearDraft(existing.id);
         if (id) clearDraft(id);
         navigate("/admin/products");
@@ -478,7 +480,7 @@ export default function AdminProductEditor() {
       const { id: _i, createdAt: _c, updatedAt: _u, ...rest } = existing;
       setForm(rest);
     }
-    toast.success("Draft discarded");
+    toast.success(tr("Draft discarded"));
   };
 
   return (
@@ -486,16 +488,16 @@ export default function AdminProductEditor() {
       <AdminPageHeader
         eyebrow={isNew ? "New product" : "Edit product"}
         eyebrowIcon={Package}
-        title={isNew ? "Add product" : "Edit product"}
+        title={isNew ? tr("Add product") : tr("Edit product")}
         gradient="violet-fuchsia-pink"
         actions={
           <>
             <Button type="button" variant="ghost" size="sm" onClick={() => navigate("/admin/products")} className="gap-1">
-              <ArrowLeft className="h-4 w-4" /> Back
+              <ArrowLeft className="h-4 w-4" /> {tr("Back")}
             </Button>
             {!isNew && (
               <Button type="button" variant="outline" onClick={remove} className="gap-1.5 text-destructive hover:text-destructive">
-                <Trash2 className="h-4 w-4" /> Delete
+                <Trash2 className="h-4 w-4" /> {tr("Delete")}
               </Button>
             )}
             {!isNew && id && (
@@ -507,10 +509,10 @@ export default function AdminProductEditor() {
                 className="gap-1.5"
               >
                 <Languages className="h-4 w-4" />
-                {translating ? "Translating…" : "Translate to Arabic"}
+                {translating ? tr("Translating…") : tr("Translate to Arabic")}
               </Button>
             )}
-            <Button type="submit" disabled={!!priceError} className="bg-brand hover:bg-brand/90 text-white">Save</Button>
+            <Button type="submit" disabled={!!priceError} className="bg-brand hover:bg-brand/90 text-white">{tr("Save")}</Button>
           </>
         }
       />
@@ -519,11 +521,11 @@ export default function AdminProductEditor() {
       {draftRestored && (
         <div className="mb-6 flex items-center justify-between gap-3 rounded-lg border border-brand/40 bg-brand/5 px-4 py-2.5">
           <p className="text-sm">
-            <span className="font-medium text-brand">Draft restored</span>
-            <span className="text-muted-foreground"> — your unsaved changes were recovered. Save to keep them, or discard to start fresh.</span>
+            <span className="font-medium text-brand">{tr("Draft restored")}</span>
+            <span className="text-muted-foreground"> {tr("— your unsaved changes were recovered. Save to keep them, or discard to start fresh.")}</span>
           </p>
           <Button type="button" variant="ghost" size="sm" onClick={discardDraft} className="h-8 text-xs">
-            Discard draft
+            {tr("Discard draft")}
           </Button>
         </div>
       )}
@@ -534,12 +536,12 @@ export default function AdminProductEditor() {
 
           {/* Core */}
           <Card className="p-6 space-y-4">
-            <h2 className="font-semibold">Core</h2>
+            <h2 className="font-semibold">{tr("Core")}</h2>
             <div className="grid gap-4 sm:grid-cols-2">
-              <Field label="Name *">
+              <Field label={tr("Name *")}>
                 <Input value={form.name} onChange={(e) => update("name", e.target.value)} required />
               </Field>
-              <Field label="Brand *">
+              <Field label={tr("Brand *")}>
                 <Select value={form.brand} onValueChange={(v) => update("brand", v as BrandKey)}>
                   <SelectTrigger><SelectValue /></SelectTrigger>
                   <SelectContent>
@@ -547,7 +549,7 @@ export default function AdminProductEditor() {
                   </SelectContent>
                 </Select>
               </Field>
-              <Field label="Categories">
+              <Field label={tr("Categories")}>
                 <div className="space-y-2">
                   {form.categoryIds.length > 0 && (
                     <div className="flex flex-wrap gap-1.5">
@@ -589,7 +591,7 @@ export default function AdminProductEditor() {
                       >
                         <span className="truncate text-muted-foreground">
                           {form.categoryIds.length === 0
-                            ? "Select one or more categories"
+                            ? tr("Select one or more categories")
                             : `${form.categoryIds.length} selected — add or remove`}
                         </span>
                         <ChevronsUpDown className="h-4 w-4 opacity-50 shrink-0" />
@@ -601,14 +603,14 @@ export default function AdminProductEditor() {
                           autoFocus
                           value={catSearch}
                           onChange={(e) => setCatSearch(e.target.value)}
-                          placeholder="Search or create…"
+                          placeholder={tr("Search or create…")}
                           className="h-8"
                         />
                       </div>
                       <div className="max-h-64 overflow-y-auto py-1">
                         {filteredCategories.length === 0 && !catSearch.trim() && (
                           <p className="px-3 py-4 text-sm text-muted-foreground text-center">
-                            No categories yet.
+                            {tr("No categories yet.")}
                           </p>
                         )}
                         {filteredCategories.map((c) => {
@@ -619,7 +621,7 @@ export default function AdminProductEditor() {
                               type="button"
                               onClick={() => toggleCategory(c.id)}
                               className={cn(
-                                "w-full flex items-center gap-2 px-3 py-1.5 text-sm hover:bg-accent text-left",
+                                "w-full flex items-center gap-2 px-3 py-1.5 text-sm hover:bg-accent text-start",
                                 checked && "bg-accent/50",
                               )}
                             >
@@ -652,21 +654,21 @@ export default function AdminProductEditor() {
                               className="w-full flex items-center gap-2 px-3 py-2 text-sm border-t border-border text-brand font-medium hover:bg-accent"
                             >
                               <Plus className="h-3.5 w-3.5" />
-                              Create "{catSearch.trim()}"
+                              {tr("Create \"")}{catSearch.trim()}"
                             </button>
                           )}
                       </div>
                     </PopoverContent>
                   </Popover>
                   <p className="text-[10px] text-muted-foreground">
-                    The first selected category (★) is used as the primary category for breadcrumbs and SEO.
+                    {tr("The first selected category (★) is used as the primary category for breadcrumbs and SEO.")}
                   </p>
                   {form.category && form.categoryIds.length === 0 && (
-                    <p className="text-[10px] text-muted-foreground">Free-text: {form.category}</p>
+                    <p className="text-[10px] text-muted-foreground">{tr("Free-text:")} {form.category}</p>
                   )}
                 </div>
               </Field>
-              <Field label="Price (KD)">
+              <Field label={tr("Price (KD)")}>
                 <Input
                   type="number"
                   step="0.01"
@@ -676,13 +678,13 @@ export default function AdminProductEditor() {
                   className={priceError ? "border-destructive focus-visible:ring-destructive" : undefined}
                 />
               </Field>
-              <Field label="Original price (KD) — optional, for sale display">
+              <Field label={tr("Original price (KD) — optional, for sale display")}>
                 <Input
                   type="number"
                   step="0.01"
                   min={0}
                   value={form.originalPrice ?? ""}
-                  placeholder="Leave empty if no discount"
+                  placeholder={tr("Leave empty if no discount")}
                   onChange={(e) => {
                     const v = e.target.value;
                     update("originalPrice", v === "" ? null : (parseFloat(v) || 0));
@@ -693,25 +695,25 @@ export default function AdminProductEditor() {
                   <p className="text-[11px] text-destructive mt-1">{priceError}</p>
                 ) : form.originalPrice && form.originalPrice > form.price && form.price > 0 ? (
                   <p className="text-[11px] text-emerald-600 mt-1">
-                    Discount: -{Math.round((1 - form.price / form.originalPrice) * 100)}% (was KD {form.originalPrice.toFixed(2)} → KD {form.price.toFixed(2)})
+                    {tr("Discount: -")}{Math.round((1 - form.price / form.originalPrice) * 100)}{tr("% (was KD")} {form.originalPrice.toFixed(2)} {tr("→ KD")} {form.price.toFixed(2)})
                   </p>
                 ) : (
-                  <p className="text-[11px] text-muted-foreground mt-1">Must be higher than price to show as discounted.</p>
+                  <p className="text-[11px] text-muted-foreground mt-1">{tr("Must be higher than price to show as discounted.")}</p>
                 )}
               </Field>
-              <Field label="Short description" full>
+              <Field label={tr("Short description")} full>
                 <Textarea rows={2} value={form.shortDescription} onChange={(e) => update("shortDescription", e.target.value)} />
               </Field>
               <div className="sm:col-span-2 space-y-1.5">
                 <div className="flex items-center justify-between">
-                  <span className="text-xs font-medium leading-none peer-disabled:cursor-not-allowed peer-disabled:opacity-70">Long description</span>
+                  <span className="text-xs font-medium leading-none peer-disabled:cursor-not-allowed peer-disabled:opacity-70">{tr("Long description")}</span>
                   <button
                     type="button"
                     onClick={() => setRewriteOpen(true)}
                     className="inline-flex items-center gap-1 text-xs text-muted-foreground hover:text-foreground transition-colors"
                   >
                     <Sparkles className="h-3 w-3" />
-                    AI Rewrite
+                    {tr("AI Rewrite")}
                   </button>
                 </div>
                 <Textarea rows={5} value={form.longDescription} onChange={(e) => update("longDescription", e.target.value)} />
@@ -721,24 +723,24 @@ export default function AdminProductEditor() {
 
           {/* Media */}
           <Card className="p-6 space-y-4">
-            <h2 className="font-semibold">Media</h2>
+            <h2 className="font-semibold">{tr("Media")}</h2>
             <div className="flex items-start gap-4">
               <div className="relative h-32 w-32 rounded-lg overflow-hidden border border-border bg-muted shrink-0 group">
                 <button
                   type="button"
                   onClick={() => setPreviewSrc(form.mainImage)}
                   className="block h-full w-full focus:outline-none focus:ring-2 focus:ring-ring"
-                  title="Preview"
+                  title={tr("Preview")}
                 >
                   <img src={form.mainImage} alt="" className="h-full w-full object-cover" />
                 </button>
-                <span className="absolute top-1 left-1 bg-brand text-white text-[10px] font-bold px-1.5 py-0.5 rounded pointer-events-none">MAIN</span>
+                <span className="absolute top-1 left-1 bg-brand text-white text-[10px] font-bold px-1.5 py-0.5 rounded pointer-events-none">{tr("MAIN")}</span>
                 {isUpscaled(form.mainImage) && (
                   <Badge
                     variant="destructive"
                     className="absolute top-1.5 right-1.5 z-10 text-[9px] px-1.5 py-0 pointer-events-none"
                   >
-                    Upscaled
+                    {tr("Upscaled")}
                   </Badge>
                 )}
                 <div className="absolute inset-0 bg-black/50 opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center gap-1 pointer-events-none">
@@ -748,7 +750,7 @@ export default function AdminProductEditor() {
                     variant="secondary"
                     className="h-7 w-7 pointer-events-auto"
                     onClick={() => setPreviewSrc(form.mainImage)}
-                    title="Preview"
+                    title={tr("Preview")}
                   >
                     <Eye className="h-3.5 w-3.5" />
                   </Button>
@@ -758,7 +760,7 @@ export default function AdminProductEditor() {
                     variant="secondary"
                     className="h-7 w-7 pointer-events-auto"
                     onClick={() => downloadImage(form.mainImage, `${baseName}-main`)}
-                    title="Download"
+                    title={tr("Download")}
                   >
                     <Download className="h-3.5 w-3.5" />
                   </Button>
@@ -768,19 +770,19 @@ export default function AdminProductEditor() {
                     variant="secondary"
                     className="h-7 w-7 pointer-events-auto"
                     onClick={() => setUpscaleTarget({ url: form.mainImage, kind: "main" })}
-                    title="Upscale with AI"
+                    title={tr("Upscale with AI")}
                   >
                     <Sparkles className="h-3.5 w-3.5" />
                   </Button>
                 </div>
               </div>
               <div className="space-y-2">
-                <p className="text-sm font-medium">Main image</p>
-                <p className="text-xs text-muted-foreground">Uploads are added to the gallery. Hover any gallery image and click ★ to make it the main image.</p>
+                <p className="text-sm font-medium">{tr("Main image")}</p>
+                <p className="text-xs text-muted-foreground">{tr("Uploads are added to the gallery. Hover any gallery image and click ★ to make it the main image.")}</p>
                 <input type="file" ref={fileMain} accept="image/*" multiple onChange={uploadMain} className="hidden" />
                 <div className="flex flex-wrap gap-2">
                   <Button type="button" variant="outline" size="sm" onClick={() => fileMain.current?.click()} className="gap-1.5">
-                    <Upload className="h-3.5 w-3.5" /> Upload
+                    <Upload className="h-3.5 w-3.5" /> {tr("Upload")}
                   </Button>
                   <Button
                     type="button"
@@ -789,7 +791,7 @@ export default function AdminProductEditor() {
                     onClick={() => downloadImage(form.mainImage, `${baseName}-main`)}
                     className="gap-1.5"
                   >
-                    <Download className="h-3.5 w-3.5" /> Download
+                    <Download className="h-3.5 w-3.5" /> {tr("Download")}
                   </Button>
                 </div>
               </div>
@@ -798,14 +800,14 @@ export default function AdminProductEditor() {
             <div>
               <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
                 <div className="flex items-center gap-2">
-                  <p className="text-sm font-medium">Gallery ({form.gallery.length})</p>
+                  <p className="text-sm font-medium">{tr("Gallery (")}{form.gallery.length})</p>
                   {form.gallery.length > 0 && (
                     <>
                       <Button type="button" variant="ghost" size="sm" onClick={toggleSelectAll} className="h-7 text-xs">
-                        {allSelected ? "Clear" : "Select all"}
+                        {allSelected ? tr("Clear") : tr("Select all")}
                       </Button>
                       {selected.size > 0 && (
-                        <span className="text-xs text-muted-foreground">{selected.size} selected</span>
+                        <span className="text-xs text-muted-foreground">{selected.size} {tr("selected")}</span>
                       )}
                     </>
                   )}
@@ -819,7 +821,7 @@ export default function AdminProductEditor() {
                     onClick={downloadSelected}
                     className="gap-1.5"
                   >
-                    <Download className="h-3.5 w-3.5" /> Download selected
+                    <Download className="h-3.5 w-3.5" /> {tr("Download selected")}
                   </Button>
                   <Button
                     type="button"
@@ -829,7 +831,7 @@ export default function AdminProductEditor() {
                     onClick={downloadAll}
                     className="gap-1.5"
                   >
-                    <Download className="h-3.5 w-3.5" /> Download all
+                    <Download className="h-3.5 w-3.5" /> {tr("Download all")}
                   </Button>
                   <Button
                     type="button"
@@ -839,16 +841,16 @@ export default function AdminProductEditor() {
                     onClick={() => setBulkUpscaleOpen(true)}
                     className="gap-1.5"
                   >
-                    <Sparkles className="h-3.5 w-3.5" /> Bulk upscale
+                    <Sparkles className="h-3.5 w-3.5" /> {tr("Bulk upscale")}
                   </Button>
                   <input type="file" ref={fileGallery} accept="image/*" multiple onChange={uploadGallery} className="hidden" />
                   <Button type="button" variant="outline" size="sm" onClick={() => fileGallery.current?.click()} className="gap-1.5">
-                    <Plus className="h-3.5 w-3.5" /> Add images
+                    <Plus className="h-3.5 w-3.5" /> {tr("Add images")}
                   </Button>
                 </div>
               </div>
               {form.gallery.length === 0 ? (
-                <p className="text-xs text-muted-foreground bg-muted/30 rounded-lg p-6 text-center">No gallery images yet.</p>
+                <p className="text-xs text-muted-foreground bg-muted/30 rounded-lg p-6 text-center">{tr("No gallery images yet.")}</p>
               ) : (
                 <div className="grid grid-cols-4 gap-2">
                   {form.gallery.map((src, i) => (
@@ -863,7 +865,7 @@ export default function AdminProductEditor() {
                         type="button"
                         onClick={() => setPreviewSrc(src)}
                         className="block h-full w-full focus:outline-none"
-                        title="Preview"
+                        title={tr("Preview")}
                       >
                         <img src={src} alt="" className="h-full w-full object-cover" />
                       </button>
@@ -872,7 +874,7 @@ export default function AdminProductEditor() {
                           variant="destructive"
                           className="absolute top-1.5 right-1.5 z-10 text-[9px] px-1.5 py-0 pointer-events-none"
                         >
-                          Upscaled
+                          {tr("Upscaled")}
                         </Badge>
                       )}
                       <div
@@ -885,7 +887,7 @@ export default function AdminProductEditor() {
                         <Checkbox
                           checked={selected.has(i)}
                           onCheckedChange={() => toggleSelected(i)}
-                          aria-label="Select image"
+                          aria-label={tr("Select image")}
                         />
                       </div>
                       <div className="absolute inset-0 bg-black/60 opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center gap-1 pointer-events-none">
@@ -895,7 +897,7 @@ export default function AdminProductEditor() {
                           variant="secondary"
                           className="h-7 w-7 pointer-events-auto"
                           onClick={() => setPreviewSrc(src)}
-                          title="Preview"
+                          title={tr("Preview")}
                         >
                           <Eye className="h-3 w-3" />
                         </Button>
@@ -905,7 +907,7 @@ export default function AdminProductEditor() {
                           variant="secondary"
                           className="h-7 w-7 pointer-events-auto"
                           onClick={() => downloadImage(src, `${baseName}-${i + 1}`)}
-                          title="Download"
+                          title={tr("Download")}
                         >
                           <Download className="h-3 w-3" />
                         </Button>
@@ -915,7 +917,7 @@ export default function AdminProductEditor() {
                           variant="secondary"
                           className="h-7 w-7 pointer-events-auto"
                           onClick={() => setUpscaleTarget({ url: src, kind: "gallery", index: i })}
-                          title="Upscale with AI"
+                          title={tr("Upscale with AI")}
                         >
                           <Sparkles className="h-3 w-3" />
                         </Button>
@@ -925,7 +927,7 @@ export default function AdminProductEditor() {
                           variant="secondary"
                           className="h-7 w-7 pointer-events-auto"
                           onClick={() => setAsMain(src)}
-                          title="Set as main"
+                          title={tr("Set as main")}
                         >
                           <Star className="h-3 w-3" />
                         </Button>
@@ -935,7 +937,7 @@ export default function AdminProductEditor() {
                           variant="destructive"
                           className="h-7 w-7 pointer-events-auto"
                           onClick={() => removeGalleryAt(i)}
-                          title="Remove"
+                          title={tr("Remove")}
                         >
                           <X className="h-3 w-3" />
                         </Button>
@@ -949,21 +951,21 @@ export default function AdminProductEditor() {
 
           {/* Details */}
           <Card className="p-6 space-y-4">
-            <h2 className="font-semibold">Details</h2>
+            <h2 className="font-semibold">{tr("Details")}</h2>
             <div className="grid gap-4 sm:grid-cols-2">
-              <Field label="Size / Variant">
-                <Input value={form.size} onChange={(e) => update("size", e.target.value)} placeholder="e.g. 250ml" />
+              <Field label={tr("Size / Variant")}>
+                <Input value={form.size} onChange={(e) => update("size", e.target.value)} placeholder={tr("e.g. 250ml")} />
               </Field>
-              <Field label="SKU *">
+              <Field label={tr("SKU *")}>
                 <Input value={form.sku} onChange={(e) => update("sku", e.target.value)} required />
               </Field>
-              <Field label="Ingredients (one per line)" full>
+              <Field label={tr("Ingredients (one per line)")} full>
                 <Textarea rows={4} value={form.ingredients.join("\n")} onChange={(e) => update("ingredients", e.target.value.split("\n").map((s) => s.trim()))} />
               </Field>
-              <Field label="Benefits (one per line)" full>
+              <Field label={tr("Benefits (one per line)")} full>
                 <Textarea rows={4} value={form.benefits.join("\n")} onChange={(e) => update("benefits", e.target.value.split("\n").map((s) => s.trim()))} />
               </Field>
-              <Field label="How to use" full>
+              <Field label={tr("How to use")} full>
                 <Textarea rows={3} value={form.usage} onChange={(e) => update("usage", e.target.value)} />
               </Field>
             </div>
@@ -983,27 +985,27 @@ export default function AdminProductEditor() {
         <div className="space-y-6">
           <Card className="p-6 space-y-4">
             <h2 className="font-semibold">Meta</h2>
-            <Field label="Stock status">
+            <Field label={tr("Stock status")}>
               <Select value={form.stockStatus} onValueChange={(v: any) => update("stockStatus", v)}>
                 <SelectTrigger><SelectValue /></SelectTrigger>
                 <SelectContent>
-                  <SelectItem value="in_stock">In stock</SelectItem>
-                  <SelectItem value="low_stock">Low stock</SelectItem>
-                  <SelectItem value="out_of_stock">Out of stock</SelectItem>
+                  <SelectItem value="in_stock">{tr("In stock")}</SelectItem>
+                  <SelectItem value="low_stock">{tr("Low stock")}</SelectItem>
+                  <SelectItem value="out_of_stock">{tr("Out of stock")}</SelectItem>
                 </SelectContent>
               </Select>
             </Field>
             <div className="flex items-center justify-between">
-              <Label htmlFor="featured" className="cursor-pointer">Featured product</Label>
+              <Label htmlFor="featured" className="cursor-pointer">{tr("Featured product")}</Label>
               <Switch id="featured" checked={form.featured} onCheckedChange={(v) => update("featured", v)} />
             </div>
-            <Field label="Tags (comma-separated)">
+            <Field label={tr("Tags (comma-separated)")}>
               <Input value={form.tags.join(", ")} onChange={(e) => update("tags", e.target.value.split(",").map((s) => s.trim()).filter(Boolean))} />
             </Field>
           </Card>
 
           <Card className="p-4">
-            <p className="text-xs uppercase tracking-wider text-muted-foreground mb-3">Preview</p>
+            <p className="text-xs uppercase tracking-wider text-muted-foreground mb-3">{tr("Preview")}</p>
             <div data-brand={BRANDS[form.brand].themeAttr} className="rounded-2xl border border-border overflow-hidden bg-card">
               <div className={cn("aspect-square bg-brand-soft")}>
                 <img src={form.mainImage} alt="" className="h-full w-full object-cover" />
@@ -1011,7 +1013,7 @@ export default function AdminProductEditor() {
               <div className="p-3">
                 <p className="text-[10px] font-semibold uppercase tracking-wider text-brand">{BRANDS[form.brand].name} · {form.category}</p>
                 <p className="font-semibold text-sm mt-1 line-clamp-2">{form.name || "Product name"}</p>
-                <p className="text-sm font-bold mt-2">KD {form.price.toFixed(2)}</p>
+                <p className="text-sm font-bold mt-2">{tr("KD")} {form.price.toFixed(2)}</p>
               </div>
             </div>
           </Card>

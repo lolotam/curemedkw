@@ -1,3 +1,4 @@
+import { useAdminText } from "@/lib/adminText";
 // Shipa — the credential panel of one environment.
 //
 // This panel is the only place a plaintext API key is typed. The application
@@ -58,6 +59,7 @@ export function ShipaCredentialPanel({
   onSaveKey,
   onRemoveKey,
 }: ShipaCredentialPanelProps) {
+  const tr = useAdminText();
   const environmentLabel = environment === "live" ? "Live" : "Sandbox";
   const hasStoredKey = credential.present;
   const keyFieldId = `shipa-api-key-${environment}`;
@@ -66,49 +68,47 @@ export function ShipaCredentialPanel({
     <div className="space-y-4">
       <div className="flex flex-wrap items-center gap-2">
         <KeyRound className="h-4 w-4 text-muted-foreground" />
-        <h3 className="text-sm font-semibold">API key — {environmentLabel}</h3>
+        <h3 className="text-sm font-semibold">{tr("API key —")} {environmentLabel}</h3>
         {hasStoredKey
-          ? <Badge variant="secondary">Key stored</Badge>
-          : <Badge variant="outline">No key stored</Badge>}
+          ? <Badge variant="secondary">{tr("Key stored")}</Badge>
+          : <Badge variant="outline">{tr("No key stored")}</Badge>}
       </div>
 
       <dl className="grid gap-2 text-xs text-muted-foreground sm:grid-cols-2">
         <div>
-          <dt className="inline font-medium text-foreground">Stored key:</dt>
-          <dd className="inline">{hasStoredKey ? "present" : "not present"}</dd>
+          <dt className="inline font-medium text-foreground">{tr("Stored key:")}</dt>
+          <dd className="inline">{hasStoredKey ? tr("present") : tr("not present")}</dd>
         </div>
         <div>
-          <dt className="inline font-medium text-foreground">Rotated:</dt>
+          <dt className="inline font-medium text-foreground">{tr("Rotated:")}</dt>
           <dd className="inline">{credential.rotatedAt ?? "never"}</dd>
         </div>
         <div>
-          <dt className="inline font-medium text-foreground">Key version:</dt>
+          <dt className="inline font-medium text-foreground">{tr("Key version:")}</dt>
           <dd className="inline">{credential.keyVersion ?? "none"}</dd>
         </div>
       </dl>
 
       <div className="space-y-1.5">
-        <Label htmlFor={keyFieldId}>New API key</Label>
+        <Label htmlFor={keyFieldId}>{tr("New API key")}</Label>
         <Input
           id={keyFieldId}
           type="password"
           value={apiKeyText}
           onChange={(event) => onApiKeyText(event.target.value)}
-          placeholder="Paste a new key"
+          placeholder={tr("Paste a new key")}
           autoComplete="off"
           spellCheck={false}
           disabled={busy}
         />
         <p className="text-xs text-muted-foreground">
-          The stored key is never shown and cannot be retrieved. An empty field keeps the stored
-          key; a new key replaces it. The key is cleared as soon as the request finishes, and it is
-          never stored in the browser.
+          {tr("The stored key is never shown and cannot be retrieved. An empty field keeps the stored key; a new key replaces it. The key is cleared as soon as the request finishes, and it is never stored in the browser.")}
         </p>
       </div>
 
       <div className="flex flex-wrap items-center gap-2">
         <Button type="button" onClick={onSaveKey} disabled={busy}>
-          {apiKeyText.trim() === "" ? "Keep stored key" : "Save new key"}
+          {apiKeyText.trim() === "" ? tr("Keep stored key") : tr("Save new key")}
         </Button>
         {hasStoredKey && (
           <Button
@@ -118,29 +118,28 @@ export function ShipaCredentialPanel({
             disabled={busy}
             className="text-destructive hover:text-destructive"
           >
-            <Trash2 className="mr-2 h-4 w-4" /> Remove key
+            <Trash2 className="mr-2 h-4 w-4" /> {tr("Remove key")}
           </Button>
         )}
       </div>
 
       <p className="flex items-start gap-2 text-xs text-muted-foreground">
         <ShieldCheck className="mt-0.5 h-3.5 w-3.5 shrink-0" />
-        Shipa Delivery V2 uses an API key only; there is no app secret to enter.
+        {tr("Shipa Delivery V2 uses an API key only; there is no app secret to enter.")}
       </p>
 
       <AlertDialog open={removeConfirmOpen} onOpenChange={onRemoveConfirmOpenChange}>
         <AlertDialogContent>
           <AlertDialogHeader>
-            <AlertDialogTitle>Remove the {environmentLabel} API key?</AlertDialogTitle>
+            <AlertDialogTitle>{tr("Remove the")} {environmentLabel} {tr("API key?")}</AlertDialogTitle>
             <AlertDialogDescription>
-              The stored key of the {environmentLabel}{" "}
-              environment is removed. Orders that were already dispatched with it are not cancelled,
-              and the key cannot be restored from here — a new key must be entered again.
+              {tr("The stored key of the")} {environmentLabel}{" "}
+              {tr("environment is removed. Orders that were already dispatched with it are not cancelled, and the key cannot be restored from here — a new key must be entered again.")}
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
-            <AlertDialogCancel>Keep the key</AlertDialogCancel>
-            <AlertDialogAction onClick={onRemoveKey}>Remove the key</AlertDialogAction>
+            <AlertDialogCancel>{tr("Keep the key")}</AlertDialogCancel>
+            <AlertDialogAction onClick={onRemoveKey}>{tr("Remove the key")}</AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>

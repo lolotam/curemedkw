@@ -1,3 +1,4 @@
+import { useAdminText } from "@/lib/adminText";
 import { Link } from "react-router-dom";
 import { ArrowRight, Image as ImageIcon, Sparkles, Home, ListFilter } from "lucide-react";
 import { AdminPageHeader } from "@/components/admin/AdminPageHeader";
@@ -15,17 +16,18 @@ export const DEFAULT_HOME_CAROUSEL_AUTOSCROLL: HomeCarouselAutoscroll = {
 };
 
 export default function AdminLandingPages() {
+  const tr = useAdminText();
   return (
     <div className="p-6 md:p-10 w-full max-w-none">
       <AdminPageHeader
         eyebrow="Landing"
         eyebrowIcon={ImageIcon}
-        title="Landing Pages"
-        subtitle="Manage hero slides (images & videos) for each landing page."
+        title={tr("Landing Pages")}
+        subtitle={tr("Manage hero slides (images & videos) for each landing page.")}
         gradient="violet-fuchsia-pink"
         actions={
           <span className="text-xs font-medium text-muted-foreground bg-muted/50 rounded-full px-3 py-1.5 border border-border">
-            {HERO_PAGES.length} pages
+            {HERO_PAGES.length} {tr("pages")}
           </span>
         }
       />
@@ -33,13 +35,13 @@ export default function AdminLandingPages() {
       <div className="mb-6 rounded-xl border border-brand/30 bg-brand/5 px-4 py-3 flex items-center justify-between gap-3 flex-wrap">
         <p className="text-sm text-foreground/80 flex items-center gap-2">
           <ListFilter className="h-4 w-4 text-brand" />
-          Tip: use the unified editor with the page dropdown to switch quickly between brands.
+          {tr("Tip: use the unified editor with the page dropdown to switch quickly between brands.")}
         </p>
         <Link
           to="/admin/landing"
           className="text-sm font-semibold text-brand hover:underline inline-flex items-center gap-1"
         >
-          Open unified editor <ArrowRight className="h-3.5 w-3.5" />
+          {tr("Open unified editor")} <ArrowRight className="h-3.5 w-3.5" />
         </Link>
       </div>
 
@@ -64,6 +66,7 @@ function BrandLandingCard({
   route: string;
   index: number;
 }) {
+  const tr = useAdminText();
   const isMain = pageKey === "curemed";
   const meta = isMain ? null : BRANDS[pageKey as BrandKey];
   const tagline = meta?.tagline.en;
@@ -116,7 +119,7 @@ function BrandLandingCard({
               : "bg-white/85 text-brand ring-1 ring-black/5",
           )}
         >
-          {isMain ? <><Home className="h-2.5 w-2.5" /> Main</> : <><ImageIcon className="h-2.5 w-2.5" /> Hero</>}
+          {isMain ? <><Home className="h-2.5 w-2.5" /> {tr("Main")}</> : <><ImageIcon className="h-2.5 w-2.5" /> {tr("Hero")}</>}
         </span>
 
         {/* Logo / monogram badge */}
@@ -134,7 +137,7 @@ function BrandLandingCard({
             <div className="h-14 w-14 rounded-xl bg-white/95 backdrop-blur p-2 shadow-md ring-1 ring-black/5 flex items-center justify-center">
               <img
                 src={mainSrc}
-                alt="Curemed"
+                alt={tr("Curemed")}
                 className="max-h-full max-w-full object-contain"
                 loading="lazy"
               />
@@ -157,7 +160,7 @@ function BrandLandingCard({
 
         <div className="mt-4 flex items-center justify-between border-t border-border pt-3">
           <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-brand">
-            <ImageIcon className="h-3.5 w-3.5" /> Manage slides
+            <ImageIcon className="h-3.5 w-3.5" /> {tr("Manage slides")}
           </span>
           <ArrowRight className="h-4 w-4 text-muted-foreground transition-transform duration-300 group-hover:translate-x-1 group-hover:text-brand" />
         </div>
