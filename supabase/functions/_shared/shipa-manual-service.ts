@@ -270,6 +270,10 @@ export function createShipaManualService(
         throw error;
       }
       const dispatcher = createShipaDispatcher({
+        manualReview: {
+          expectedSettingsRevision: input.request.expectedSettingsRevision,
+          expectedInputFingerprint: input.request.expectedInputFingerprint,
+        },
         client,
         keyring,
         budget,

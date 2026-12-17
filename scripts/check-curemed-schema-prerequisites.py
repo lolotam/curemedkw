@@ -8,7 +8,7 @@ import re
 import subprocess
 
 INVENTORY = "docs/releases/curemed-schema-20261217.json"
-INVENTORY_SHA256 = "54077fe068c335189a56ed0b563c9dbd0a6011b9a6796608fa2a5c234f7a1cb6"
+INVENTORY_SHA256 = "d6fc3d3e3c84976dd2f130c23d21602cd5efc872e801a1617f4423e6167eb01c"
 FILENAME = re.compile(r"[0-9]{14}_[a-z0-9_]+\.sql\Z")
 CONTAINER = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,199}\Z")
 

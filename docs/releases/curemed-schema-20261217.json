@@ -296,9 +296,9 @@
       "ordinal": 29,
       "filename": "20261217000100_shipa_sandbox_operations.sql",
       "path": "supabase/migrations/20261217000100_shipa_sandbox_operations.sql",
-      "gitBlob": "b71490aaaa282f1d024c718426e93b203e5316e4",
-      "sha256GitBytes": "30c254faf17e58af17a30f69ce1e93590ad4acb83e6ad3fa141dd940ff3d4a98",
-      "bytes": 10119,
+      "gitBlob": "47e48050ba1a65102559adecd3aeb37ac5d27369",
+      "sha256GitBytes": "52348d9ab56e736a9c057cb57728fb6bad23b1609a516c1275d78a4c5d49d872",
+      "bytes": 11025,
       "header": "-- Internal clock, binding and redacted audit for read-only Sandbox polling.",
       "activationFunctions": []
     }

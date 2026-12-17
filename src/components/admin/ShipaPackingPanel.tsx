@@ -125,7 +125,12 @@ export function ShipaPackingPanel({ order, initiallyOpen }: { order: Order; init
     setBusy("read");
     try {
       const result = await readPacking(order.id, receipt.shipmentId);
-      if (result?.state === "created" && result.shipaRef) {
+      if (receipt.status === "not_started" && result?.state === "queued") {
+        resetReview();
+        setOpen(true);
+        setPackingReceipt(order.id, null);
+        setStatus("Dispatch did not start. Review the parcel again before booking.");
+      } else if (result?.state === "created" && result.shipaRef) {
         const created = { ...receipt, status: "created" as const, reference: result.shipaRef };
         setPackingReceipt(order.id, created);
         setStatus("");

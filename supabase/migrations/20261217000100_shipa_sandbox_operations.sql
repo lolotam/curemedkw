@@ -25,6 +25,7 @@ begin
   select s.id from public.shipments s join public.integrations i on i.id=s.integration_id
   left join private.shipa_poll p on p.shipment_id=s.id
   where s.environment='sandbox' and s.state='created' and i.environment='sandbox' and i.enabled
+   and upper(coalesce(s.provider_status,'')) not in ('DELIVERED','RETURNED','CANCELLED')
    and not coalesce(p.terminal,false) and coalesce(p.due_at,s.created_at)<=now()
   order by coalesce(p.due_at,s.created_at),s.id limit 3 for update of s skip locked
  loop
@@ -45,7 +46,7 @@ end $$;
 
 create function public.shipa_sandbox_finish(_shipment_id uuid,_lease_id uuid,_actor_id uuid,_observation jsonb,_error text)
 returns boolean language plpgsql security definer set search_path=pg_catalog,public,private,pg_temp as $$
-declare p private.shipa_poll; prior jsonb; merged jsonb; final_status text; problem text; stage text;
+declare p private.shipa_poll; prior jsonb; merged jsonb; final_status text; problem text; stage text; chunk jsonb;
 begin
  perform private.shipa_require_admin(_actor_id);
  perform 1 from public.integrations i join public.shipments s on s.integration_id=i.id
@@ -63,8 +64,19 @@ begin
  else
   if _observation is null then return false; end if;
   _observation:=jsonb_set(_observation,'{tracking}','{"available":false}');
-  perform private.shipa_validate_tracking_observation(_observation);
-  prior:=public.shipa_read_tracking_snapshot(_shipment_id,_actor_id);
+  -- Validate every event in bounded groups before trimming the merged snapshot.
+  if octet_length(_observation::text)>524288 and jsonb_typeof(_observation->'story')='array'
+     and jsonb_array_length(_observation->'story') between 1 and 2000 then
+   for chunk in select jsonb_agg(value) from jsonb_array_elements(_observation->'story')
+       with ordinality as items(value,idx) group by (idx-1)/200 loop
+    perform private.shipa_validate_tracking_observation(jsonb_set(_observation,'{story}',chunk));
+   end loop;
+  else
+   perform private.shipa_validate_tracking_observation(_observation);
+  end if;
+  prior:=coalesce(public.shipa_read_tracking_snapshot(_shipment_id,_actor_id),
+    (select jsonb_build_object('provider_status',provider_status,'story','[]'::jsonb)
+       from public.shipments where id=_shipment_id));
   select coalesce(jsonb_agg(entry order by (entry->>'date')::numeric nulls last,entry::text),'[]') into merged
     from (select entry from (
       select entry,sum(octet_length(entry::text)+2) over(order by (entry->>'date')::numeric desc nulls last,entry::text) bytes
@@ -72,9 +84,9 @@ begin
     ) sized where bytes<=510000 order by (entry->>'date')::numeric desc nulls last,entry::text limit 2000) t;
   final_status:=coalesce(_observation->>'status',prior->>'provider_status');
   -- Detail can lead the story. Allow progress at the same timestamp.
-  if prior is not null and upper(replace(final_status,' ','_')) in ('CONFIRMED','PICKED_UP','OUT_FOR_DELIVERY')
-    and array_position(array['CONFIRMED','PICKED_UP','OUT_FOR_DELIVERY'],upper(replace(final_status,' ','_'))) <
-        array_position(array['CONFIRMED','PICKED_UP','OUT_FOR_DELIVERY'],upper(replace(prior->>'provider_status',' ','_')))
+  if prior is not null and upper(replace(final_status,' ','_')) in ('CREATED','CONFIRMED','PICKED_UP','OUT_FOR_DELIVERY')
+    and array_position(array['CREATED','CONFIRMED','PICKED_UP','OUT_FOR_DELIVERY'],upper(replace(final_status,' ','_'))) <
+        array_position(array['CREATED','CONFIRMED','PICKED_UP','OUT_FOR_DELIVERY'],upper(replace(prior->>'provider_status',' ','_')))
     then final_status:=prior->>'provider_status'; end if;
   if prior is not null and (upper(prior->>'provider_status') in ('DELIVERED','RETURNED','CANCELLED')
     or (select max((value->>'date')::numeric) from jsonb_array_elements(prior->'story')) >
@@ -111,7 +123,8 @@ begin
    (s.state in ('unknown','rejected','needs_review') or p.last_error is not null
     or upper(replace(s.provider_status,' ','_')) in ('DELIVERY_FAILED','RETURNED','CANCELLED')
     or (s.state='submitting' and s.lease_expires_at<now())) exceptional,
-   (s.state='created' and not coalesce(p.terminal,false) and
+   (s.state='created' and upper(coalesce(s.provider_status,'')) not in ('DELIVERED','RETURNED','CANCELLED')
+   and not coalesce(p.terminal,false) and
      (coalesce(t.checked_at,s.updated_at)<now()-interval '1 hour'
       or s.created_at<now()-interval '48 hours')) stale,
    (o.payment_status='paid' and o.order_status not in ('cancelled','delivered') and s.shipa_ref is null

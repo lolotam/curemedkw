@@ -164,6 +164,10 @@ export type ShipaDispatchResult =
 
 /** The injected dependencies of the dispatcher. */
 export interface ShipaDispatcherOptions {
+  readonly manualReview?: {
+    readonly expectedSettingsRevision: number;
+    readonly expectedInputFingerprint: string;
+  };
   /**
    * The database client. It is the SDK RPC boundary, never a table.
    *
@@ -264,6 +268,13 @@ export function createShipaDispatcher(
     }
     if (preparation.ready === false) {
       return { status: "not_started", code: preparation.code };
+    }
+
+    // A different admin may have replaced the queued review before prepare.
+    const review = options.manualReview;
+    if (review && (review.expectedSettingsRevision !== preparation.settingsRevision ||
+      review.expectedInputFingerprint !== preparation.inputFingerprint)) {
+      return { status: "not_started", code: "context_mismatch" };
     }
 
     // 3. Validate the returned draft with the real adapter builder and

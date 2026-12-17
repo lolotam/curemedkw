@@ -66,11 +66,17 @@ BEGIN
   SELECT shipment_id INTO sid FROM tracking_cases WHERE label='created';
   SELECT jsonb_build_object('shipaRef',shipa_ref,'customerRef',customer_ref) INTO obs FROM public.shipments WHERE id=sid;
   obs:=obs||'{"status":"CONFIRMED","tracking":null,"story":[{"date":1800000000,"status":"Scheduled For Pickup","statusCode":"4"}]}'::jsonb;
-  FOR n IN 1..3 LOOP
+  FOR n IN 1..5 LOOP
     UPDATE private.shipa_poll SET due_at=now()-interval '1 minute';
     job:=public.shipa_sandbox_due(actor)->0;
     token:=(job->>'lease_id')::uuid;
     IF token IS NULL OR public.shipa_sandbox_due(actor)<>'[]' THEN RAISE EXCEPTION 'bad claim'; END IF;
+    IF n=4 THEN obs:=obs||'{"status":"Created","story":[{"date":1800000000,"status":"Created","statusCode":"1"}]}'::jsonb; END IF;
+    IF n=5 THEN
+      obs:=obs||jsonb_build_object('status','CONFIRMED','story',(select jsonb_agg(jsonb_build_object(
+        'date',i,'status',repeat('x',120),'statusCode',repeat('y',120))) from generate_series(1,1900) i));
+      IF octet_length(obs::text)<=524288 THEN RAISE EXCEPTION 'undersized fixture'; END IF;
+    END IF;
     IF n=3 THEN obs:=obs||'{"status":"RETURNED","story":[{"date":1700000000,"status":"Late","statusCode":"2"}]}'::jsonb; END IF;
     IF NOT public.shipa_sandbox_finish(sid,token,actor,obs,NULL)
       OR public.shipa_sandbox_finish(sid,token,actor,obs,NULL) THEN RAISE EXCEPTION 'bad finish'; END IF;
@@ -85,6 +91,11 @@ BEGIN
     (SELECT count(*) FROM private.shipa_mock_notice)<>4 THEN RAISE EXCEPTION 'equal-time progress'; END IF;
   PERFORM set_config('request.jwt.claim.sub',actor::text,true);
   IF public.shipa_sandbox_dashboard(1,(SELECT order_id::text FROM public.shipments WHERE id=sid),'order')#>>'{rows,0,shipment_id}' IS DISTINCT FROM sid::text THEN RAISE EXCEPTION 'lookup by order'; END IF;
+  DELETE FROM private.shipa_poll WHERE shipment_id=sid;
+  DELETE FROM private.shipa_tracking_snapshots WHERE shipment_id=sid;
+  UPDATE public.shipments SET updated_at=now()-interval '2 days' WHERE id=sid;
+  IF public.shipa_sandbox_due(actor)<>'[]' OR public.shipa_sandbox_dashboard()#>>'{counts,stale}'<>'0'
+    THEN RAISE EXCEPTION 'terminal without snapshot'; END IF;
   result:=public.shipa_sandbox_dashboard();
   IF result#>>'{counts,booked}'<>'1' OR result#>>'{counts,unshipped}'<>'1'
    OR result::text ~ 'credential|payload|tracking@example' THEN RAISE EXCEPTION 'bad dashboard'; END IF;

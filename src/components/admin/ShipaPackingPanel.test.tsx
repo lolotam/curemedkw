@@ -194,7 +194,7 @@ describe("Ready for Pickup", () => {
     },
   );
 
-  it("keeps the confirmed shipment locked when dispatch did not start", async () => {
+  it("requires a fresh review after verified queued non-dispatch", async () => {
     mocks.invoke.mockResolvedValueOnce(success(preview))
       .mockResolvedValueOnce(success({ shipment, dispatch: { status: "not_started", code: "budget_exhausted" } }))
       .mockResolvedValueOnce(success({ ...shipment, shipaRef: null }));
@@ -203,8 +203,8 @@ describe("Ready for Pickup", () => {
     fireEvent.click(confirm());
     expect(await screen.findByText(/did not start dispatch/)).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Check shipment status" }));
-    expect(await screen.findByText("Saved shipment state: Queued.")).toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: "Review parcel" })).toBeNull();
+    expect(await screen.findByRole("button", { name: "Review parcel" })).toBeVisible();
+    expect(screen.queryByRole("button", { name: "Create sandbox shipment" })).toBeNull();
     expect(mocks.invoke).toHaveBeenCalledTimes(3);
   });
 
