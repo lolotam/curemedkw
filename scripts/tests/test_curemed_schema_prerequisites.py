@@ -47,11 +47,11 @@ class SchemaPrerequisiteTests(unittest.TestCase):
             self.assertEqual(item["bytes"], len(raw), item["path"])
 
     def test_inventory_extends_previous_release_in_order(self):
-        previous = json.loads((ROOT / "docs/releases/curemed-schema-20261219.json").read_bytes())
+        previous = json.loads((ROOT / "docs/releases/curemed-schema-20261219b.json").read_bytes())
         self.assertEqual(self.items[:-1], previous["migrations"])
         self.assertEqual(
             [(item["ordinal"], item["filename"]) for item in self.items[-1:]],
-            [(34, "20261219000200_product_atlas_service_grants.sql")],
+            [(35, "20261219000300_higgsfield_safeupdate.sql")],
         )
 
     def test_shipa_sandbox_manifest_uses_current_inventory_without_studio_functions(self):
@@ -60,7 +60,7 @@ class SchemaPrerequisiteTests(unittest.TestCase):
         self.assertTrue(self.verify()["schemaReady"])
 
     def test_previous_inventory_declaration_is_refused_before_database_read(self):
-        self.manifest["schemaPrerequisites"]["inventory"] = "docs/releases/curemed-schema-20261219.json"
+        self.manifest["schemaPrerequisites"]["inventory"] = "docs/releases/curemed-schema-20261219b.json"
         with self.assertRaisesRegex(checks.SchemaReadinessError, "declaration_invalid"):
             self.verify()
         self.reader.assert_not_called()
@@ -73,7 +73,7 @@ class SchemaPrerequisiteTests(unittest.TestCase):
         result = self.verify()
         self.assertTrue(result["schemaReady"])
         self.assertFalse(result["schemaActivated"])
-        self.assertEqual(result["verifiedMigrations"], 34)
+        self.assertEqual(result["verifiedMigrations"], 35)
         self.reader.assert_called_once_with("curemed-db", [x["filename"] for x in self.items])
 
     def test_missing_checksum_or_ledger_row_refuses(self):
@@ -156,7 +156,7 @@ class SchemaPrerequisiteTests(unittest.TestCase):
         query = process.call_args.args[0][-1]
         self.assertIn("octet_length(checksum)", query)
         self.assertIn("octet_length(filename)", query)
-        self.assertIn("LIMIT 35", query)
+        self.assertIn("LIMIT 36", query)
         self.assertEqual(process.call_args.kwargs.get("stderr"), checks.subprocess.DEVNULL)
         self.assertNotIn("capture_output", process.call_args.kwargs)
 

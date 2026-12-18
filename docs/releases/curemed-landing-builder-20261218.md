@@ -100,6 +100,17 @@ The store received a JSON-RPC error from `get_profile` after a successful Clerk 
 
 Check the function backup before rollout. Confirm fresh owner consent, a saved connection and a successful read of the store's image model catalog separately. A failure at `clerk_userinfo` requires checking the status of the identity read. Do not fall back to email. If a previous binding uses another identity source, reconcile its jobs with the original credentials before replacing it. For rollback keep all encrypted records and review credential compatibility before resuming generation.
 
+### Saving the connection under safeupdate after #63
+
+Waleed approved a Heavy database correction. Astra 6.3 prepared the plan, Sol 6.2 Medium owns implementation and tests, and Carbon High reviews the change. Scope is migration `20261219000300_higgsfield_safeupdate.sql` only. Keep automatic deployment disabled and keep the current homepage and provider configuration unchanged.
+
+The PostgREST authenticator loads `safeupdate` at login. An unconditional deletion of pending OAuth states aborts the transaction at the save stage even after Clerk succeeds. Both invalidation paths must still clear every pending state across administrators because the provider binding is shared. The primary key is non-null. Preserve the function signature, caller privileges, lock order, generation check and paid-job protections.
+
+1. Reproduce the failure on a disposable Supabase PostgreSQL instance with safeupdate active. Apply the correction after the original Higgsfield migration. Run [the existing suite](../../supabase/tests/curemed-higgsfield.sql) and [the safeupdate regression](../../supabase/tests/curemed-higgsfield-safeupdate.sql) only in isolation.
+2. Verify the release [inventory](curemed-schema-20261219c.json), all existing migration checksums and the function definition. Before production DDL, take a fresh protected database backup, restore it into an isolated instance and verify the restored schema and ledger. Keep a receipt without customer data.
+3. Apply only the reviewed SQL and its matching ledger entry in one transaction. On error roll back. Check the function privileges, both predicates, migration checksum and continued safeupdate enforcement. Do not run synthetic fixture SQL on production.
+4. Start a fresh consent flow. Verify a saved encrypted binding and a separate catalog read. If recovery is needed, preserve job receipts and use a reviewed forward correction. Reverting to the original body restores the known save failure. Never disable safeupdate.
+
 ## Rollback rehearsal
 
 Pause staging publication and generation first. For content recovery, restore a known-good revision into the draft, verify it in preview, then explicitly confirm publication. To rehearse return to the legacy homepage after a first publish, roll back the app to the recorded compatible build and verify the legacy renderer and shopper journeys. Keep compatible additive schema and media during an app rollback.
