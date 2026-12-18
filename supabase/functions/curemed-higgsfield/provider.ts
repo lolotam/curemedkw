@@ -25,6 +25,14 @@ const clerkRegister = clerkIssuer + "/oauth/register";
 const clerkUserinfo = clerkIssuer + "/oauth/userinfo";
 const scope = "openid email offline_access";
 const encoder = new TextEncoder();
+// Fixed messages for generic tool-call failures; the handler maps them to fixed log reasons.
+export const providerFailures = {
+  http: "Higgsfield request failed",
+  response: "Invalid Higgsfield response",
+  tool: "Higgsfield tool failed",
+  payload: "Higgsfield tool returned no usable result",
+} as const;
+
 export const uuid = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 export const record = (value: unknown): Record<string, unknown> =>
   value && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : {};
@@ -58,7 +66,7 @@ async function request(fetcher: typeof fetch, url: URL | string, init?: RequestI
   onStatus?.(response.status);
   if (!response.ok) {
     await response.body?.cancel();
-    throw new Error("Higgsfield request failed");
+    throw new Error(providerFailures.http);
   }
   return response;
 }
@@ -182,6 +190,7 @@ type Tools = {
   get_profile: Record<string, never>;
   models_list: { type: "image"; limit: number; after?: string };
   models_get: { model_id: string };
+  media_import_url: { url: string; type: "image" };
   estimate_image_cost: { params: Params };
   generate_image: { params: { ref: string } };
   jobs_wait: { jobs: { index: number; job_id: string }[]; timeout_seconds: 0 };
@@ -365,7 +374,7 @@ export function mcp(fetcher: typeof fetch, token: string, observe?: (method: Mcp
       if (!reply.result || reply.error) break;
       return record(reply.result);
     }
-    throw new Error("Invalid Higgsfield response");
+    throw new Error(providerFailures.response);
   }
 
   async function initialize(Failure?: ResponseError) {
@@ -598,7 +607,7 @@ export function mcp(fetcher: typeof fetch, token: string, observe?: (method: Mcp
       }
     }
     const result = await post("tools/call", { name, arguments: args }, ++counter);
-    if (result.isError) throw new Error("Higgsfield tool failed");
+    if (result.isError) throw new Error(providerFailures.tool);
     let payload = record(result.structuredContent);
     if (!Object.keys(payload).length && Array.isArray(result.content)) {
       for (const item of result.content) {
@@ -608,7 +617,7 @@ export function mcp(fetcher: typeof fetch, token: string, observe?: (method: Mcp
       }
     }
     if (Object.keys(payload).length === 1 && payload.result && typeof payload.result === "object") payload = record(payload.result);
-    if (!Object.keys(payload).length || (payload.error && payload.submitted !== false)) throw new Error("Higgsfield tool returned no usable result");
+    if (!Object.keys(payload).length || (payload.error && payload.submitted !== false)) throw new Error(providerFailures.payload);
     return payload;
   }
 

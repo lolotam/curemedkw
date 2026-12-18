@@ -1,7 +1,7 @@
 import type { SupabaseClient } from "npm:@supabase/supabase-js@2";
 import { adminCallerId } from "../_shared/caller-auth.ts";
 import { corsHeaders, isAllowedOrigin } from "../_shared/cors.ts";
-import { CatalogResponseError, clerkToken, type Connection, type OAuthClient, exchange, https, mcp, ProfileResponseError, randomString, readClerkSubject, record, startOAuth, uuid, vault } from "./provider.ts";
+import { CatalogResponseError, clerkToken, type Connection, type OAuthClient, exchange, https, mcp, ProfileResponseError, providerFailures, randomString, readClerkSubject, record, startOAuth, uuid, vault } from "./provider.ts";
 import {
   InvalidModel, isQuotableModelId, jobOutcome, modelPage, modelSpec, quoteDetails, submittedIds, svgRejectsReferences, validatedFolderId, validatedSettings,
 } from "./schema.ts";
@@ -35,6 +35,34 @@ type FinishStage = typeof mcpFinishStages[keyof typeof mcpFinishStages]
 class Refusal extends Error {}
 
 const since = (ms = 0) => new Date(Date.now() + ms).toISOString();
+
+const invalidMediaId = "Higgsfield media import returned no media ID";
+function importedMediaId(payload: Record<string, unknown>): string {
+  if (typeof payload.media_id !== "string" || !uuid.test(payload.media_id)) throw new Error(invalidMediaId);
+  return payload.media_id;
+}
+
+// Known provider failures map to fixed reasons; anything else (network, timeout, redirect) is "transport".
+const quoteFailureReasons: Record<string, string> = {
+  [providerFailures.http]: "http_error",
+  [providerFailures.response]: "invalid_response",
+  [providerFailures.tool]: "tool_error",
+  [providerFailures.payload]: "malformed_payload",
+  [invalidMediaId]: "invalid_media_id",
+};
+
+// Log only fixed values when a quote step fails; provider replies may echo URLs or account details.
+async function diagnosed<T>(stage: "quote_media_import" | "quote_estimate", run: () => Promise<T>): Promise<T> {
+  try {
+    return await run();
+  } catch (error) {
+    if (!(error instanceof Refusal)) {
+      const message = error instanceof Error ? error.message : "";
+      console.error({ stage, status: null, reason: Object.hasOwn(quoteFailureReasons, message) ? quoteFailureReasons[message] : "transport" });
+    }
+    throw error;
+  }
+}
 function callbackUrl(value: string): URL | null {
   const url = https(value);
   return url && url.href === `${url.origin}/admin/models` ? url : null;
@@ -247,17 +275,22 @@ export function createHandler(db: SupabaseClient, configuration: () => Config, f
       if (references.length !== 1) throw new Refusal("invalid_reference");
       if (settings.batch_size !== undefined && settings.batch_size !== 1) throw new Refusal("invalid_settings");
     }
-    const medias = slot && references.length
-      ? (await savedReferences(config, body.productId, references, hasReferenceList))
-        .map((value) => ({ role: slot.role, value }))
+    const urls = slot && references.length
+      ? await savedReferences(config, body.productId, references, hasReferenceList)
+      : [];
+    // Higgsfield takes media IDs, not URLs, in params.medias: import each saved image first.
+    const medias = slot && urls.length
+      ? await diagnosed("quote_media_import", () => Promise.all(urls.map(async (url) => ({
+        role: slot.role, value: importedMediaId(await provider.call("media_import_url", { url, type: "image" })),
+      }))))
       : undefined;
-    const quote = quoteDetails(await provider.call("estimate_image_cost", {
+    const quote = quoteDetails(await diagnosed("quote_estimate", () => provider.call("estimate_image_cost", {
       params: {
         ...settings, model: id, prompt,
         ...(folderId !== undefined ? { folder_id: folderId } : {}),
         ...(medias ? { medias } : {}),
       },
-    }));
+    })));
     const expiresAt = since(300_000);
     read(await db.from(tables.quotes).delete().lt("expires_at", since()));
     const row = read(await db.from(tables.quotes).insert({
