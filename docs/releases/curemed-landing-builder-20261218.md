@@ -72,7 +72,7 @@ Heavy authentication follow-up to #60. Waleed selected Astra 6.3 planning, Sol 6
 
 After review and owner approval, deploy only the compatible curemed-higgsfield function. Confirm the deployed provider still supports Clerk. Start a **fresh** Connect attempt from Image Models. Let the account owner complete consent. Never copy a callback URL into a ticket, replay an authorization code or collect request and response bodies.
 
-For a failed finish, inspect only the diagnostic stage and HTTP status. A null status means no relevant HTTP response was recorded for that stage. Interpret the status in the context of the failed operation.
+For a failed finish, inspect only the diagnostic stage, HTTP status and, for profile failures, the fixed failure category when present. A null status means no relevant HTTP response was recorded for that stage. Interpret the status in the context of the failed operation.
 
 - For `state_consume`, `binding_read` and `save`, HTTP 200 means PostgREST answered successfully. The callback may still be refused because the state is missing or expired, the binding changed, or a recoverable job or active refresh prevented replacement.
 - For `token_exchange`, `mcp_initialize`, `mcp_initialized` and `mcp_profile`, a 2xx response can still accompany an invalid provider payload.
@@ -81,6 +81,16 @@ For a failed finish, inspect only the diagnostic stage and HTTP status. A null s
 Check the reported stage before changing credentials or retrying. A successful finish should emit no failure diagnostic. Verify the saved connection and load the image model catalog without starting a generation.
 
 If reverting this diagnostic change, retain the Clerk-compatible implementation from #60 or later and preserve all encrypted bindings and job receipts.
+
+### Profile response compatibility after #61
+
+Heavy authentication fix. Waleed selected Astra 6.3 planning, Sol 6.2 implementation, Carbon High review and merge after green checks. Only the curemed-higgsfield function is in deployment scope.
+
+A 200 at `mcp_profile` confirms an HTTP response, not a usable identity. Distinguish JSON-RPC failures from tool failures and unreadable results. The [MCP tool contract](https://modelcontextprotocol.io/specification/2025-06-18/server/tools) supports structured output and text content. A separate connector's successful profile read cannot verify the store's OAuth grant. Postora's payload extraction is a compatibility reference only. Never substitute a display label, email, workspace or JSON-RPC request ID for the provider's opaque account ID.
+
+The optional `reason` field at `mcp_profile` uses a fixed vocabulary. `transport` covers request, HTTP and response-read failures. `method_not_found` denotes JSON-RPC -32601 and `rpc_error` covers other valid RPC errors. `tool_error` means the tool reported failure. `malformed_envelope` and `malformed_payload` identify unusable framing and content respectively. `conflicting_identity` means the supplied IDs disagree. Never bypass identity checks to resolve a failure.
+
+Before rollout, verify the function backup and keep the storefront unchanged. After rollout, start one new consent flow. Confirm a saved binding and read the image model catalog. If the provider rejects the tool, stop and verify availability for that integration. Do not retry paid work or retain profile data in logs. Roll back to #61 if needed.
 
 ## Rollback rehearsal
 

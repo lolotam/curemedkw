@@ -108,6 +108,7 @@ function fixture(configuredHosts = ["catalog.example"], mainImage = reference, c
   };
   let receiptFailures = 0;
   let receiptWrites = 0;
+  let connectionWrites = 0;
   const databaseFailures = new Map<string, number>();
   const db = {
     from: (name: string) => new FakeTable(rows(name), (values) => {
@@ -116,6 +117,7 @@ function fixture(configuredHosts = ["catalog.example"], mainImage = reference, c
       return receiptWrites > receiptFailures;
     }, databaseFailures.get(name)),
     rpc: (name: string, args: Row) => {
+      if (name === "curemed_higgsfield_change_connection") connectionWrites++;
       const failure = databaseFailures.get(name);
       if (failure !== undefined) return Promise.resolve({ data: null, error: new Error(diagnosticSecret), status: failure });
       const binding = rows("curemed_higgsfield_connection")[0];
@@ -168,8 +170,10 @@ function fixture(configuredHosts = ["catalog.example"], mainImage = reference, c
   const requests: { name: string; args: Row }[] = [];
   const oauthCalls: URLSearchParams[] = [];
   let brokenGeneration = false;
+  let generationRejected = false;
   let brokenSetup: string | undefined;
   let profile: Row = { id: "profile-1", email: "shared@example.test" };
+  let profileReply: ((id: number) => Response) | undefined;
   let refreshable = true;
   const gates = new Map<string, { enter: () => void; resume: Promise<void> }>();
   const pause = (stage: string) => {
@@ -239,6 +243,7 @@ function fixture(configuredHosts = ["catalog.example"], mainImage = reference, c
     switch (name) {
       case "get_profile":
         assertEquals(args, {});
+        if (profileReply) return profileReply(rpc.id);
         data = profile;
         break;
       case "models_list":
@@ -258,7 +263,8 @@ function fixture(configuredHosts = ["catalog.example"], mainImage = reference, c
       case "generate_image":
         assertEquals(args, { params: { ref: "quote:test" } });
         if (brokenGeneration) throw new Error("Response lost");
-        data = batchGeneration ? { job_ids: [remoteJob, secondRemoteJob] } : { job_id: remoteJob };
+        data = generationRejected ? { submitted: false, error: diagnosticSecret }
+          : batchGeneration ? { job_ids: [remoteJob, secondRemoteJob] } : { job_id: remoteJob };
         break;
       case "jobs_wait":
         if (batchGeneration) {
@@ -274,7 +280,7 @@ function fixture(configuredHosts = ["catalog.example"], mainImage = reference, c
         break;
       default: throw new Error("Unexpected provider action");
     }
-    const result = JSON.stringify({ id: rpc.id, result: { content: [{ type: "text", text: JSON.stringify(data) }] } });
+    const result = JSON.stringify({ jsonrpc: "2.0", id: rpc.id, result: { content: [{ type: "text", text: JSON.stringify(data) }] } });
     return new Response("data: " + result + "\n\n", { headers: { "Content-Type": "text/event-stream" } });
   };
   const handle = createHandler(db, () => ({
@@ -311,13 +317,15 @@ function fixture(configuredHosts = ["catalog.example"], mainImage = reference, c
   });
   return {
     handle, send, json, start, connect, quote, snapshot, requests, oauthCalls, tables, pause, authChecks: () => authChecks,
-    databaseFailures, providerReplies,
+    databaseFailures, providerReplies, connectionWrites: () => connectionWrites,
     failReceipts: (count: number) => { receiptFailures = count; },
     receiptWrites: () => receiptWrites,
     failSetup: (stage?: string) => { brokenSetup = stage; },
     setProfile: (value: Row) => { profile = value; },
+    setProfileReply: (reply: (id: number) => Response) => { profileReply = reply; },
     disableRefresh: () => { refreshable = false; },
     loseResponse: () => { brokenGeneration = true; },
+    rejectGeneration: () => { generationRejected = true; },
     enableBatchGeneration: () => { batchGeneration = true; },
     modelUnavailable: () => { brokenModelLookup = true; },
     setModel: (model: Row) => { descriptor = model; },
@@ -422,6 +430,16 @@ Deno.test("an ambiguous provider submission never resubmits the quote", async ()
   assertEquals((await t.json("generate", quote)).status, "unknown");
   assertEquals((await t.json("generate", quote)).status, "unknown");
   assertEquals(t.requests.filter((req) => req.name === "generate_image").length, 1);
+});
+
+Deno.test("an explicit paid-tool rejection records a failed generation without resubmitting", async () => {
+  const t = fixture();
+  await t.connect();
+  const quote = await t.quote();
+  t.rejectGeneration();
+  assertEquals((await t.json("generate", quote)).status, "failed");
+  assertEquals((await t.json("generate", quote)).status, "failed");
+  assertEquals(t.requests.filter(({ name }) => name === "generate_image").length, 1);
 });
 
 for (const stage of ["initialize", "notifications/initialized"]) {
@@ -947,7 +965,7 @@ async function withDiagnosticLogs(run: (logs: unknown[][]) => Promise<void>) {
   }
 }
 
-Deno.test("OAuth finish diagnostics capture only the failed provider stage and HTTP status", async () => {
+Deno.test("OAuth finish diagnostics include a reason only for failed MCP profile requests", async () => {
   const httpFailure = (status: number) => () => new Response(diagnosticSecret, {
     status, headers: { "mcp-session-id": diagnosticSecret },
   });
@@ -960,19 +978,115 @@ Deno.test("OAuth finish diagnostics capture only the failed provider stage and H
     ["initialize", httpFailure(503), "mcp_initialize", 503],
     ["notifications/initialized", httpFailure(403), "mcp_initialized", 403],
     ["notifications/initialized", transportFailure, "mcp_initialized", null],
-    ["get_profile", httpFailure(502), "mcp_profile", 502],
-    ["get_profile", () => new Response(diagnosticSecret), "mcp_profile", 200],
+    ["get_profile", httpFailure(502), "mcp_profile", 502, "transport"],
+    ["get_profile", () => new Response(diagnosticSecret), "mcp_profile", 200, "malformed_envelope"],
   ] as const;
   await withDiagnosticLogs(async (logs) => {
-    for (const [request, reply, stage, status] of cases) {
+    for (const [request, reply, stage, status, reason] of cases) {
       const t = fixture();
       const pending = await t.start();
       t.providerReplies.set(request, reply);
       const response = await t.send("finish", pending);
       assertEquals(response.status, 502);
       assertEquals(await response.json(), { error: "provider_unavailable" });
-      assertEquals(logs.splice(0), [[{ stage, status }]]);
+      assertEquals(logs.splice(0), [[{ stage, status, ...(reason && { reason }) }]]);
       assertEquals(t.oauthCalls.length, 1);
+    }
+  });
+});
+
+function profileRpc(id: unknown, fields: Row) {
+  return { jsonrpc: "2.0", id, ...fields };
+}
+
+function profileText(payload: unknown) {
+  return { type: "text", text: JSON.stringify(payload) };
+}
+
+function profileSse(...messages: Row[]) {
+  return new Response(messages.map((message) => "data: " + JSON.stringify(message) + "\r\n\r\n").join(""), {
+    headers: { "Content-Type": "text/event-stream", "MCP-Session-Id": diagnosticSecret },
+  });
+}
+
+Deno.test("OAuth finish accepts supported profile formats and stores the exact opaque ID", async () => {
+  const identity = { id: "  profile:opaque/string-01  ", email: diagnosticSecret };
+  const results = [
+    identity,
+    { structuredContent: identity },
+    { content: [profileText(identity)] },
+    { structuredContent: { result: identity }, content: [profileText(identity)] },
+    { structuredContent: {}, content: [profileText(identity)] },
+    { content: [{ type: "text", text: "Profile details" }, profileText({ result: identity })] },
+  ];
+  const replies: ((id: number) => Response)[] = results.map((result) =>
+    (id) => Response.json(profileRpc(id, { result }))
+  );
+  replies.push((id) => profileSse(
+    profileRpc(id + 1, { result: { id: diagnosticSecret } }),
+    profileRpc(id, { result: { structuredContent: identity } }),
+  ));
+
+  await withDiagnosticLogs(async (logs) => {
+    for (const reply of replies) {
+      const t = fixture();
+      const pending = await t.start();
+      t.setProfileReply(reply);
+      const response = await t.json("finish", pending);
+      assertEquals(response, { connected: true, connectionId: (await t.snapshot()).expectedConnectionId });
+      const binding = t.tables.get("curemed_higgsfield_connection")![0];
+      const credential = await (await vault(btoa("x".repeat(32)))).open<{ profileId: string }>(
+        String(binding.sealed), String(binding.connection_id),
+      );
+      assertEquals(credential.profileId, identity.id);
+      assertEquals(t.connectionWrites(), 1);
+    }
+    assertEquals(logs, []);
+  });
+});
+
+Deno.test("OAuth finish rejects invalid profile replies without saving, leaking data, or releasing consumed state", async () => {
+  const identity = { id: diagnosticSecret };
+  const rpcError = { code: -32601, message: diagnosticSecret, data: identity };
+  const cases: [string, (id: number) => Response][] = [
+    ["method_not_found", (id) => Response.json(profileRpc(id, { error: rpcError }))],
+    ["rpc_error", (id) => Response.json(profileRpc(id, { error: { ...rpcError, code: -32000 } }))],
+    ["malformed_envelope", (id) => Response.json(profileRpc(id, { error: rpcError, result: identity }))],
+    ["malformed_envelope", (id) => Response.json(profileRpc(id, { result: identity, jsonrpc: "1.0" }))],
+    ["malformed_envelope", (id) => Response.json(profileRpc(String(id), { result: identity }))],
+    ["malformed_envelope", (id) => profileSse(profileRpc(id + 1, { result: identity }))],
+    ["malformed_envelope", (id) => profileSse(
+      profileRpc(id, { result: identity }), profileRpc(id, { result: { id: "other" } }),
+    )],
+  ];
+  for (const [reason, result] of [
+    ["tool_error", { isError: true, structuredContent: identity }],
+    ["tool_error", { content: [profileText({ ...identity, error: diagnosticSecret, submitted: false })] }],
+    ["malformed_envelope", { ...identity, content: diagnosticSecret }],
+    ["malformed_payload", { ...identity, content: [] }],
+    ["malformed_payload", { structuredContent: identity, content: [{ type: "text", text: "{" + diagnosticSecret }] }],
+    ["malformed_payload", { structuredContent: { ...identity, result: { id: "other" } } }],
+    ["conflicting_identity", { ...identity, structuredContent: { id: "other" } }],
+    ["conflicting_identity", { structuredContent: identity, content: [profileText({ id: "other" })] }],
+    ["conflicting_identity", { content: [profileText(identity), profileText({ id: "other" })] }],
+  ] as const) cases.push([reason, (id) => Response.json(profileRpc(id, { result }))]);
+
+  await withDiagnosticLogs(async (logs) => {
+    for (const [reason, reply] of cases) {
+      const t = fixture();
+      await t.connect();
+      const binding = structuredClone(t.tables.get("curemed_higgsfield_connection"));
+      const pending = await t.start();
+      t.setProfileReply(reply);
+      const response = await t.send("finish", pending);
+      assertEquals(response.status, 502);
+      assertEquals(await response.json(), { error: "provider_unavailable" });
+      assertEquals(logs.splice(0), [[{ stage: "mcp_profile", status: 200, reason }]]);
+      assertEquals(t.tables.get("curemed_higgsfield_connection"), binding);
+      assertEquals(t.connectionWrites(), 1);
+      assertEquals(await t.json("finish", pending), { error: "oauth_failed" });
+      assertEquals(logs.splice(0), [[{ stage: "state_consume", status: 200 }]]);
+      assertEquals(t.oauthCalls.length, 2);
     }
   });
 });
@@ -1070,7 +1184,7 @@ Deno.test("overlapping OAuth finishes keep their diagnostic stage and status req
       await firstResponse;
     }
     assertEquals((await firstResponse).error, "provider_unavailable");
-    assertEquals(logs, [[{ stage: "token_exchange", status: 429 }], [{ stage: "mcp_profile", status: null }]]);
+    assertEquals(logs, [[{ stage: "token_exchange", status: 429 }], [{ stage: "mcp_profile", status: null, reason: "transport" }]]);
     assertEquals(t.oauthCalls.length, 2);
   });
 });
