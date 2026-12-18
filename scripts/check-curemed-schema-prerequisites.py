@@ -7,9 +7,9 @@ from pathlib import Path
 import re
 import subprocess
 
-INVENTORY = "docs/releases/curemed-schema-20261219.json"
-INVENTORY_SHA256 = "bedf862859286f4c1ad73ace2426d3743fbb70461d85d699b6c714773071b229"
-MIGRATION_COUNT = 33
+INVENTORY = "docs/releases/curemed-schema-20261219b.json"
+INVENTORY_SHA256 = "be577b44ff9b5127f44db0cad083047d21a62d38c7f1b6709cd0b68e86fc2246"
+MIGRATION_COUNT = 34
 FILENAME = re.compile(r"[0-9]{14}_[a-z0-9_]+\.sql\Z")
 CONTAINER = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,199}\Z")
 
@@ -24,8 +24,8 @@ def read_live_ledger(container, filenames):
         raise SchemaReadinessError("schema_target_invalid")
     quoted = ",".join("'" + name + "'" for name in filenames)
     # Bound data before psql serializes it, even if an unexpected ledger lacks
-    # uniqueness or contains huge text. 34 bounded rows stay below 32KiB.
-    # A duplicate/extra row still fails the exact 33-row comparison.
+    # uniqueness or contains huge text. 35 bounded rows stay below 32KiB.
+    # A duplicate/extra row still fails the exact 34-row comparison.
     query = ("SELECT COALESCE(json_agg(json_build_object('filename',filename,'checksum',checksum)),"
              "'[]'::json)::text FROM (SELECT CASE WHEN octet_length(filename)<=200 THEN filename END AS filename,"
              "CASE WHEN octet_length(checksum)=64 THEN substring(checksum from '^[0-9a-f]{64}$') END AS checksum "
