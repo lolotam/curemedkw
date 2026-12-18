@@ -248,8 +248,11 @@ function fixture(configuredHosts = ["catalog.example"], mainImage = reference, c
     const headers = new Headers(init?.headers);
     const rpc = JSON.parse(String(init?.body));
     const stage = rpc.params?.name ?? rpc.method;
+    const args = rpc.params?.arguments ?? {};
+    const name = rpc.params?.name;
     if (clerk) assertEquals(headers.get("authorization"), refreshable ? "Bearer test-rotated-access" : "Bearer test-access");
     await waitAt(stage);
+    if (rpc.method === "tools/call") requests.push({ name, args });
     const reply = providerReplies.get(stage);
     if (reply) return reply(rpc.id);
     if (rpc.method === brokenSetup) return new Response(null, { status: 503 });
@@ -258,9 +261,10 @@ function fixture(configuredHosts = ["catalog.example"], mainImage = reference, c
     });
     assertEquals(headers.get("mcp-session-id"), "test-session");
     if (rpc.method === "notifications/initialized") return new Response(null, { status: 202 });
-    const { name, arguments: args } = rpc.params;
+    if (rpc.method === "tools/list") {
+      return Response.json({ jsonrpc: "2.0", id: rpc.id, result: { tools: [] } });
+    }
     assertEquals(headers.get("authorization"), name === "get_profile" || !refreshable ? "Bearer test-access" : "Bearer test-rotated-access");
-    requests.push({ name, args });
     let data;
     switch (name) {
       case "get_profile":
@@ -269,6 +273,8 @@ function fixture(configuredHosts = ["catalog.example"], mainImage = reference, c
         data = profile;
         break;
       case "models_list":
+        assertEquals(Object.keys(args).filter((key) => key !== "after").sort(), ["limit", "type"]);
+        assertEquals([args.type, args.limit], ["image", 40]);
         data = args.after ? { items: [{ ...sampleModel, id: "next_model" }], next_page_token: "" }
           : { items: [
             sampleModel,
@@ -280,6 +286,14 @@ function fixture(configuredHosts = ["catalog.example"], mainImage = reference, c
       case "models_get":
         if (brokenModelLookup) return new Response(null, { status: 503 });
         data = descriptor;
+        break;
+      case "models_explore":
+        if (args.action === "get") {
+          data = descriptor;
+          break;
+        }
+        data = args.after ? { items: [{ ...sampleModel, id: "next_model" }], next_page_token: "", has_more: false }
+          : { items: [sampleModel], next_page_token: "", has_more: false };
         break;
       case "estimate_image_cost": data = { quote_ref: "quote:test", cost: { credits_exact: 2.5 } }; break;
       case "generate_image":
@@ -1345,7 +1359,6 @@ Deno.test("image catalog rejects ambiguous replies and reports fixed diagnostics
     ["initialize", (id?: number) => reply(id, { error: { code: -32601, message: diagnosticSecret } }), "catalog_mcp_initialize", 200, "method_not_found"],
     ["initialize", (id?: number) => reply(id, { error: { code: -32000, message: diagnosticSecret } }), "catalog_mcp_initialize", 200, "rpc_error"],
     ["initialize", (id?: number) => reply(String(id), { result: {} }), "catalog_mcp_initialize", 200, "malformed_envelope"],
-    ["models_list", (id?: number) => reply(id, { error: { code: -32000, message: diagnosticSecret } }), "models_list", 200, "rpc_error"],
     ["models_list", (id?: number) => reply(id, { result: { structuredContent: null } }), "models_list", 200, "malformed_payload"],
     ["initialize", () => new Response(diagnosticSecret, { status: 403 }), "catalog_mcp_initialize", 403, "transport"],
     ["notifications/initialized", () => new Response(diagnosticSecret, { status: 503 }), "catalog_mcp_initialized", 503, "transport"],
@@ -1353,7 +1366,6 @@ Deno.test("image catalog rejects ambiguous replies and reports fixed diagnostics
     ["models_list", (id?: number) => reply(String(id), { result }), "models_list", 200, "malformed_envelope"],
     ["models_list", (id?: number) => reply(id, { result, jsonrpc: "1.0" }), "models_list", 200, "malformed_envelope"],
     ["models_list", (id?: number) => profileSse(profileRpc(id, { result }), profileRpc(id, { result })), "models_list", 200, "malformed_envelope"],
-    ["models_list", (id?: number) => reply(id, { error: { code: -32601, message: diagnosticSecret } }), "models_list", 200, "method_not_found"],
     ["models_list", (id?: number) => reply(id, { result: { structuredContent: result, content: [
       profileText({ error: diagnosticSecret, submitted: false }),
     ] } }), "models_list", 200, "tool_error"],
@@ -1510,6 +1522,158 @@ Deno.test("vault binds ciphertext to the state or connection identifier", async 
   const value = await crypt.seal({ token: "example" }, "connection-one");
   assertEquals(await crypt.open(value, "connection-one"), { token: "example" });
   await assertRejects(() => crypt.open(value, "connection-two"));
+});
+
+Deno.test("catalog recovers list and detail through models_explore when legacy tools fail", async () => {
+  await withDiagnosticLogs(async (logs) => {
+    const t = fixture();
+    await t.connect();
+    const rpcError = (code: number) => (id?: number) => Response.json(profileRpc(id, {
+      error: { code, message: diagnosticSecret },
+    }));
+    const rpcTool = (payload: unknown) => (id?: number) => Response.json(profileRpc(id, {
+      result: { content: [profileText(payload)] },
+    }));
+    t.providerReplies.set("models_list", rpcError(-32601));
+    t.providerReplies.set("models_explore", rpcTool({
+      items: [sampleModel, { id: "video_model", output_type: "video" }],
+      next_page_token: "page-2",
+      has_more: true,
+    }));
+    assertEquals(await t.json("models"), {
+      items: [{ id: sampleModel.id, name: sampleModel.name }],
+      next: "page-2",
+    });
+    const catalogRequests = () => t.requests.filter(({ name }) =>
+      name === "models_list" || name === "models_explore" || name === "models_get");
+    assertEquals(catalogRequests().map(({ name }) => name), ["models_list", "models_explore"]);
+    assertEquals(catalogRequests()[1].args, { action: "list", type: "image", limit: 100 });
+
+    t.providerReplies.set("models_explore", rpcTool({
+      items: [{ ...sampleModel, id: "next_model" }],
+      next_page_token: "",
+      has_more: false,
+    }));
+    assertEquals(await t.json("models", { after: "page-2" }), {
+      items: [{ id: "next_model", name: sampleModel.name }],
+      next: null,
+    });
+    assertEquals(catalogRequests()[3].args, { action: "list", type: "image", limit: 100, after: "page-2" });
+
+    t.providerReplies.set("models_get", rpcError(-32000));
+    t.providerReplies.set("models_explore", rpcTool({
+      items: [sampleModel],
+      next_page_token: "",
+      has_more: false,
+    }));
+    assertEquals(await t.json("model", { model: sampleModel.id }), modelSpec(sampleModel, sampleModel.id));
+    assertEquals(catalogRequests().slice(4).map(({ name }) => name), ["models_get", "models_explore"]);
+    assertEquals(t.requests.filter(({ name }) =>
+      name === "estimate_image_cost" || name === "generate_image").length, 0);
+    assertEquals(logs, []);
+  });
+});
+
+Deno.test("catalog discovery failures report fixed redacted reasons", async () => {
+  await withDiagnosticLogs(async (logs) => {
+    const rpcError = (code: number) => (id?: number) => Response.json(profileRpc(id, {
+      error: { code, message: diagnosticSecret },
+    }));
+    const rpcResult = (result: Row) => (id?: number) => Response.json(profileRpc(id, { result }));
+    const tool = (name: string, inputSchema: Row) => ({ name, inputSchema });
+    const listSchema = {
+      type: "object",
+      properties: {
+        type: { type: "string", enum: ["image"] },
+        limit: { type: "integer", minimum: 1, maximum: 100 },
+      },
+      required: ["type", "limit"],
+    };
+    const cases: [Record<string, (id?: number) => Response>, string, number, string][] = [
+      [
+        {
+          models_list: rpcError(-32602),
+          models_explore: rpcError(-32601),
+          "tools/list": rpcResult({ tools: [tool("models.list", listSchema)] }),
+          "models.list": rpcError(-32602),
+        },
+        "catalog_alias_retry", 200, "invalid_params",
+      ],
+      [
+        {
+          models_list: rpcError(-32601),
+          models_explore: rpcError(-32601),
+          "tools/list": rpcResult({ tools: [tool("models.list", listSchema)] }),
+          "models.list": rpcError(-32000),
+        },
+        "catalog_alias_retry", 200, "rpc_error",
+      ],
+      [
+        {
+          models_list: rpcError(-32601),
+          models_explore: rpcError(-32601),
+          "tools/list": rpcResult({ tools: [] }),
+        },
+        "catalog_mcp_discovery", 200, "tool_absent",
+      ],
+      [
+        {
+          models_list: rpcError(-32601),
+          models_explore: rpcError(-32601),
+          "tools/list": rpcError(-32601),
+        },
+        "catalog_mcp_discovery", 200, "discovery_method_not_found",
+      ],
+      [
+        {
+          models_list: rpcError(-32601),
+          models_explore: rpcError(-32601),
+          "tools/list": rpcError(-32000),
+        },
+        "catalog_mcp_discovery", 200, "discovery_rpc_error",
+      ],
+      [
+        {
+          models_list: rpcError(-32601),
+          models_explore: rpcError(-32601),
+          "tools/list": () => new Response(diagnosticSecret, { status: 503 }),
+        },
+        "catalog_mcp_discovery", 503, "discovery_transport",
+      ],
+      [
+        {
+          models_list: rpcError(-32601),
+          models_explore: rpcError(-32601),
+          "tools/list": rpcResult({ tools: diagnosticSecret }),
+        },
+        "catalog_mcp_discovery", 200, "discovery_malformed_payload",
+      ],
+      [
+        {
+          models_list: rpcError(-32601),
+          models_explore: rpcResult({ structuredContent: { notice: diagnosticSecret } }),
+          "tools/list": rpcResult({ tools: [] }),
+        },
+        "catalog_mcp_discovery", 200, "discovery_malformed_payload",
+      ],
+      [
+        {
+          models_list: rpcError(-32601),
+          models_explore: () => new Response(diagnosticSecret, { status: 503 }),
+        },
+        "catalog_models_explore", 503, "discovery_transport",
+      ],
+    ];
+    for (const [replies, stage, status, reason] of cases) {
+      const t = fixture();
+      await t.connect();
+      for (const [name, reply] of Object.entries(replies)) t.providerReplies.set(name, reply);
+      const response = await t.send("models");
+      assertEquals(response.status, 502);
+      assertEquals(await response.json(), { error: "provider_unavailable" });
+      assertEquals(logs.splice(0), [[{ stage, status, reason }]]);
+    }
+  });
 });
 
 // Pass --model-catalog=<path> to replay a local provider metadata snapshot.

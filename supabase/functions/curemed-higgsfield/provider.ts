@@ -1,4 +1,18 @@
 import { isDeepStrictEqual } from "node:util";
+import {
+  catalogRetry,
+  catalogToolAllowlist,
+  discoveryMaxPages,
+  discoveryMaxTools,
+  exploreGetArguments,
+  exploreItems,
+  exploreNextToken,
+  findCatalogModel,
+  modelsExploreListArgs,
+  modelsExploreMaxPages,
+  modelsExploreTool,
+  normalizeExplorePage,
+} from "./catalog-discovery.ts";
 
 const issuer = "https://mcp.higgsfield.ai";
 const resource = issuer + "/mcp";
@@ -173,11 +187,20 @@ type Tools = {
   jobs_wait: { jobs: { index: number; job_id: string }[]; timeout_seconds: 0 };
 };
 
-type McpMethod = "initialize" | "notifications/initialized" | "tools/call";
+type McpMethod = "initialize" | "notifications/initialized" | "tools/list" | "tools/call";
+// Catalog fallback calls report their own stage so a failed models_explore or alias retry is not blamed on models_list/models_get.
+export type McpStage = McpMethod | "catalog_explore" | "catalog_alias";
 
 type McpFailureReason =
-  | "transport" | "method_not_found" | "rpc_error" | "tool_error"
+  | "transport" | "method_not_found" | "invalid_params" | "rpc_error" | "tool_error"
   | "malformed_envelope" | "malformed_payload";
+
+export type CatalogFailureReason =
+  | McpFailureReason | "conflicting_payload"
+  | "tool_absent" | "incompatible_input_schema" | "unchanged_arguments" | "model_not_found"
+  | "discovery_transport" | "discovery_method_not_found" | "discovery_invalid_params"
+  | "discovery_rpc_error" | "discovery_tool_error" | "discovery_malformed_envelope"
+  | "discovery_malformed_payload" | "discovery_conflicting_payload" | "discovery_limit_reached";
 
 export class ProfileResponseError extends Error {
   constructor(readonly reason: McpFailureReason | "conflicting_identity") {
@@ -186,7 +209,7 @@ export class ProfileResponseError extends Error {
 }
 
 export class CatalogResponseError extends Error {
-  constructor(readonly reason: McpFailureReason | "conflicting_payload") {
+  constructor(readonly reason: CatalogFailureReason) {
     super("Invalid Higgsfield catalog response");
   }
 }
@@ -210,7 +233,11 @@ function strictRpcResult(messages: string[], id: number, Failure: ResponseError)
     if (Object.hasOwn(matched, "result") || !Number.isInteger(error.code) || typeof error.message !== "string") {
       throw new Failure("malformed_envelope");
     }
-    throw new Failure(error.code === -32601 ? "method_not_found" : "rpc_error");
+    throw new Failure(
+      error.code === -32601 ? "method_not_found"
+        : Failure === CatalogResponseError && error.code === -32602 ? "invalid_params"
+        : "rpc_error",
+    );
   }
   if (!matched.result || typeof matched.result !== "object" || Array.isArray(matched.result)) {
     throw new Failure("malformed_envelope");
@@ -219,6 +246,7 @@ function strictRpcResult(messages: string[], id: number, Failure: ResponseError)
 }
 
 function toolPayload(value: unknown, Failure: ResponseError) {
+  if (Failure === CatalogResponseError && Array.isArray(value)) return { items: value };
   let payload = record(value);
   if (Object.hasOwn(payload, "result")) {
     if (Object.keys(payload).length !== 1) throw new Failure("malformed_payload");
@@ -246,10 +274,12 @@ function toolPayloads(result: Params, Failure: ResponseError) {
   const payloads: Params[] = [];
   if (hasStructured && !(Failure === CatalogResponseError && result.structuredContent == null)) {
     const structured = result.structuredContent;
-    if (!structured || typeof structured !== "object" || Array.isArray(structured)) {
+    if (!structured || typeof structured !== "object" ||
+        (Array.isArray(structured) && Failure !== CatalogResponseError)) {
       throw new Failure("malformed_payload");
     }
-    if (Object.keys(structured).length) payloads.push(toolPayload(structured, Failure));
+    if (Array.isArray(structured)) payloads.push(toolPayload(structured, Failure));
+    else if (Object.keys(structured).length) payloads.push(toolPayload(structured, Failure));
   }
   if (hasContent) {
     if (!Array.isArray(result.content)) throw new Failure("malformed_envelope");
@@ -303,13 +333,13 @@ function readCatalog(result: Params) {
   return payload;
 }
 
-export function mcp(fetcher: typeof fetch, token: string, observe?: (method: McpMethod, status: number | null) => void) {
+export function mcp(fetcher: typeof fetch, token: string, observe?: (method: McpStage, status: number | null) => void) {
   let session: string | null = null;
   let protocol = "2025-06-18";
   let initialized = false;
   let counter = 0;
-  async function post(method: McpMethod, params?: unknown, id?: number, Failure?: ResponseError) {
-    observe?.(method, null);
+  async function post(method: McpMethod, params?: unknown, id?: number, Failure?: ResponseError, stage: McpStage = method) {
+    observe?.(stage, null);
     const headers = new Headers({
       Authorization: "Bearer " + token, "Content-Type": "application/json",
       Accept: "application/json, text/event-stream", "MCP-Protocol-Version": protocol,
@@ -317,7 +347,7 @@ export function mcp(fetcher: typeof fetch, token: string, observe?: (method: Mcp
     if (session) headers.set("Mcp-Session-Id", session);
     const response = await request(fetcher, resource, {
       method: "POST", headers, body: JSON.stringify({ jsonrpc: "2.0", method, params, id }),
-    }, observe && ((status) => observe(method, status)));
+    }, observe && ((status) => observe(stage, status)));
     session = response.headers.get("mcp-session-id") ?? session;
     if (id === undefined) {
       await response.body?.cancel();
@@ -347,14 +377,215 @@ export function mcp(fetcher: typeof fetch, token: string, observe?: (method: Mcp
     }
   }
 
+  function asCatalogError(error: unknown) {
+    return error instanceof CatalogResponseError ? error : new CatalogResponseError("transport");
+  }
+
+  function discoveryFailure(reason: CatalogFailureReason): CatalogFailureReason {
+    const mapped: Partial<Record<CatalogFailureReason, CatalogFailureReason>> = {
+      transport: "discovery_transport",
+      method_not_found: "discovery_method_not_found",
+      invalid_params: "discovery_invalid_params",
+      rpc_error: "discovery_rpc_error",
+      tool_error: "discovery_tool_error",
+      malformed_envelope: "discovery_malformed_envelope",
+      malformed_payload: "discovery_malformed_payload",
+      conflicting_payload: "discovery_conflicting_payload",
+    };
+    return mapped[reason] ?? reason;
+  }
+
+  const rpcFailures = new Set<CatalogFailureReason>(["method_not_found", "invalid_params", "rpc_error"]);
+
+  async function exploreCall(args: Record<string, unknown>) {
+    return readCatalog(await post("tools/call", { name: modelsExploreTool, arguments: args }, ++counter, CatalogResponseError, "catalog_explore"));
+  }
+
+  async function discoverTools() {
+    const schemas = new Map<string, unknown>();
+    const seen = new Set<string>();
+    let cursor: string | null = null;
+    let incomplete = false;
+    for (let page = 0; page < discoveryMaxPages; page++) {
+      let result: Params;
+      try {
+        result = await post("tools/list", cursor ? { cursor } : {}, ++counter, CatalogResponseError);
+      } catch (error) {
+        throw new CatalogResponseError(discoveryFailure(asCatalogError(error).reason));
+      }
+      if (!Array.isArray(result.tools)) throw new CatalogResponseError("discovery_malformed_payload");
+      if (result.tools.length > discoveryMaxTools) throw new CatalogResponseError("discovery_limit_reached");
+      for (const entry of result.tools) {
+        const tool = record(entry);
+        if (typeof tool.name !== "string" || !tool.name) throw new CatalogResponseError("discovery_malformed_payload");
+        if (!catalogToolAllowlist.has(tool.name)) continue;
+        if (schemas.has(tool.name)) {
+          if (!isDeepStrictEqual(schemas.get(tool.name), tool.inputSchema)) {
+            throw new CatalogResponseError("discovery_conflicting_payload");
+          }
+          continue;
+        }
+        schemas.set(tool.name, tool.inputSchema);
+      }
+      const next = result.nextCursor;
+      if (next === undefined || next === null || next === "") break;
+      if (typeof next !== "string" || next.length > 2000 || seen.has(next)) {
+        throw new CatalogResponseError("discovery_malformed_payload");
+      }
+      if (page + 1 >= discoveryMaxPages) {
+        incomplete = true;
+        break;
+      }
+      seen.add(next);
+      cursor = next;
+    }
+    return { schemas, incomplete };
+  }
+
+  async function recoverList(original: Tools["models_list"]): Promise<Params> {
+    const attempted: { name: string; arguments: Record<string, unknown> }[] = [];
+    const exploreArgs: Record<string, unknown> = {
+      ...modelsExploreListArgs,
+      ...(typeof original.after === "string" && original.after ? { after: original.after } : {}),
+    };
+    attempted.push({ name: modelsExploreTool, arguments: exploreArgs });
+    let exploreFailure: CatalogResponseError | undefined;
+    try {
+      const page = normalizeExplorePage(await exploreCall(exploreArgs), original.after);
+      if (!page) throw new CatalogResponseError("malformed_payload");
+      return page;
+    } catch (error) {
+      exploreFailure = asCatalogError(error);
+      if (exploreFailure.reason === "transport") throw new CatalogResponseError("discovery_transport");
+    }
+    const discovery = await discoverTools();
+    let lastFailure: CatalogResponseError | undefined;
+    for (;;) {
+      const retry = catalogRetry("models_list", original, discovery.schemas, attempted);
+      if (!("request" in retry)) {
+        if (lastFailure) throw lastFailure;
+        if (discovery.incomplete) throw new CatalogResponseError("discovery_limit_reached");
+        if (exploreFailure && !rpcFailures.has(exploreFailure.reason) && exploreFailure.reason !== "conflicting_payload") {
+          throw new CatalogResponseError(discoveryFailure(exploreFailure.reason));
+        }
+        throw new CatalogResponseError(retry.reason);
+      }
+      attempted.push(retry.request);
+      try {
+        return readCatalog(await post("tools/call", retry.request, ++counter, CatalogResponseError, "catalog_alias"));
+      } catch (error) {
+        const failure = asCatalogError(error);
+        if (failure.reason === "transport") throw new CatalogResponseError("discovery_transport");
+        lastFailure = failure;
+      }
+    }
+  }
+
+  async function recoverGet(original: Tools["models_get"]): Promise<Params> {
+    const attempted: { name: string; arguments: Record<string, unknown> }[] = [];
+    let exploreFailure: CatalogResponseError | undefined;
+    let pageFailure: CatalogResponseError | undefined;
+    let incomplete = false;
+    let listCompleted = false;
+    let lastToken: string | undefined;
+    const seen = new Set<string>();
+    for (let page = 0; page < modelsExploreMaxPages; page++) {
+      const args: Record<string, unknown> = {
+        ...modelsExploreListArgs,
+        ...(lastToken ? { after: lastToken } : {}),
+      };
+      attempted.push({ name: modelsExploreTool, arguments: args });
+      let payload: Params;
+      try {
+        payload = await exploreCall(args);
+      } catch (error) {
+        const failure = asCatalogError(error);
+        if (failure.reason === "transport" && page === 0) throw new CatalogResponseError("discovery_transport");
+        if (page === 0) exploreFailure = failure;
+        else {
+          pageFailure = failure;
+          incomplete = true;
+        }
+        break;
+      }
+      const items = exploreItems(payload);
+      if (!items) {
+        const failure = new CatalogResponseError("malformed_payload");
+        if (page === 0) exploreFailure = failure;
+        else {
+          pageFailure = failure;
+          incomplete = true;
+        }
+        break;
+      }
+      const match = findCatalogModel(items, original.model_id);
+      if (match.status === "found") return match.item;
+      if (match.status === "conflict") throw new CatalogResponseError("conflicting_payload");
+      const next = exploreNextToken(payload, lastToken);
+      if (!next) {
+        listCompleted = true;
+        break;
+      }
+      if (seen.has(next) || page + 1 >= modelsExploreMaxPages) {
+        incomplete = true;
+        break;
+      }
+      seen.add(next);
+      lastToken = next;
+    }
+    if (listCompleted) throw new CatalogResponseError("model_not_found");
+    const discovery = await discoverTools();
+    let lastFailure: CatalogResponseError | undefined;
+    for (;;) {
+      const retry = catalogRetry("models_get", original, discovery.schemas, attempted);
+      if (!("request" in retry)) {
+        const getArgs = exploreGetArguments(discovery.schemas.get(modelsExploreTool), original.model_id);
+        if (getArgs && !attempted.some((entry) => entry.name === modelsExploreTool && isDeepStrictEqual(entry.arguments, getArgs))) {
+          attempted.push({ name: modelsExploreTool, arguments: getArgs });
+          try {
+            return readCatalog(await post("tools/call", { name: modelsExploreTool, arguments: getArgs }, ++counter, CatalogResponseError, "catalog_explore"));
+          } catch (error) {
+            const failure = asCatalogError(error);
+            if (failure.reason === "transport") throw new CatalogResponseError("discovery_transport");
+            throw failure;
+          }
+        }
+        if (lastFailure) throw lastFailure;
+        if (discovery.incomplete) throw new CatalogResponseError("discovery_limit_reached");
+        if (pageFailure) throw new CatalogResponseError(discoveryFailure(pageFailure.reason));
+        if (incomplete) throw new CatalogResponseError("discovery_limit_reached");
+        if (exploreFailure && !rpcFailures.has(exploreFailure.reason) && exploreFailure.reason !== "conflicting_payload") {
+          throw new CatalogResponseError(discoveryFailure(exploreFailure.reason));
+        }
+        if (exploreFailure) throw new CatalogResponseError(retry.reason);
+        throw new CatalogResponseError("model_not_found");
+      }
+      attempted.push(retry.request);
+      try {
+        return readCatalog(await post("tools/call", retry.request, ++counter, CatalogResponseError, "catalog_alias"));
+      } catch (error) {
+        const failure = asCatalogError(error);
+        if (failure.reason === "transport") throw new CatalogResponseError("discovery_transport");
+        lastFailure = failure;
+      }
+    }
+  }
+
   async function call<Name extends keyof Tools>(name: Name, args: Tools[Name]) {
     if (name === "models_list" || name === "models_get") {
       try {
         await initialize(CatalogResponseError);
+      } catch (error) {
+        throw asCatalogError(error);
+      }
+      try {
         return readCatalog(await post("tools/call", { name, arguments: args }, ++counter, CatalogResponseError));
       } catch (error) {
-        if (error instanceof CatalogResponseError) throw error;
-        throw new CatalogResponseError("transport");
+        const failure = asCatalogError(error);
+        if (!rpcFailures.has(failure.reason)) throw failure;
+        return name === "models_list"
+          ? await recoverList(args as Tools["models_list"])
+          : await recoverGet(args as Tools["models_get"]);
       }
     }
     await initialize();
