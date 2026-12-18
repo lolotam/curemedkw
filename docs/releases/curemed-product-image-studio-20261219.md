@@ -1,12 +1,20 @@
 # CureMed Product Image Studio release readiness
 
-Heavy release based on PR #57 at `acbb63b`. This change prepares the release for local review. Staging migration, deployment, live provider calls and paid generation require separate owner authorization.
+The Product Image Studio merged in PR #58. The follow-up corrects the Atlas table grants on base `94df368b91286febd3a0c63f7f0d59a93bea4d73`.
+
+## Corrective migration brief
+
+Waleed approved the Heavy tier for this permissions migration and selected Astra 6.3 for the plan, Sol for implementation and Carbon for manager review.
+
+Supabase's default table privileges grant `service_role` broader access when the Atlas tables are created. The corrective migration resets that role's table privileges to `SELECT, INSERT` on quotes and `SELECT, INSERT, UPDATE` on jobs. The service role still reserves jobs through the existing RPC and quote inserts still trigger bounded cleanup.
+
+Before opening the corrective PR, the manager must record a verified backup receipt and a passing isolated staging test against the real Supabase defaults with the provider disabled. Use a disposable database for [the Atlas SQL suite](../../supabase/tests/product-atlas.sql), including its two-session reservation check. Apply the correction in migration order and record the exact SQL and inventory checksums with the result. Production is outside this correction's authorization. Staging rollout, live provider calls and paid generation require separate owner authorization.
 
 ## Local verification
 
 - Review the [studio contracts](../product-image-studio.md) and the [Landing Builder and Higgsfield runbook](curemed-landing-builder-20261218.md). Run the app TypeScript and build checks, scoped lint and [studio component tests](../../src/components/admin/ProductImageStudio.test.tsx) with existing local dependencies.
 - Run the [Atlas handler suite](../../supabase/functions/product-atlas/handler.test.ts) with Deno and cached dependencies. Use the suite's fake provider. Cover missing credentials, admin authorization, quote validation and expiry, duplicate confirmation, unknown submission, polling and download.
-- Run the Python checks below. They verify the inventory pin, all 33 SHA-256 checksums and Git blob IDs from LF-normalized migration bytes, the append-only order relative to #57, the read-only prerequisite gate using a fake ledger, and the deployment manifest contracts.
+- Run the Python checks below. They verify the inventory pin, all 34 SHA-256 checksums and Git blob IDs from LF-normalized migration bytes, the append-only order relative to the PR #58 inventory, the read-only prerequisite gate using a fake ledger, and the deployment manifest contracts.
 
 ```sh
 python -B -m unittest discover -s scripts/tests -p 'test_curemed_schema_prerequisites.py'
@@ -31,12 +39,12 @@ GPT Image 2 Edit accepts 1 to 10 unique references selected from the product's s
 
 The Atlas quote is a local request record with a ten-minute expiry and `credits: null`. The studio displays that the price is unavailable and generation may incur a charge. Confirm the provider and model, then explicitly acknowledge the unknown charge before submission. Treat a missing provider receipt or `unknown` job as possible acceptance. Keep the quote/job ID and timestamp for reconciliation. Repeated confirmation of the same quote should recover its job without submitting a second chargeable request.
 
-## Isolated staging sequence
+## Isolated staging rollout after merge
 
 1. After exact-head review and CI and the required merge card, obtain staging authority. Verify the isolated app origin, Kong gateway, database container/user/name, Edge volume and storage. Use synthetic catalog records, two admins, a non-admin and an anonymous session. Use a staging manifest with verified staging URLs, including smoke tests, and confirm the app origin with both the gateway and the shared Edge allowlist. Disable unrelated workers and isolate provider traffic.
 2. **Before applying any migration**, take a verified database snapshot including `public.self_hosted_migrations`. Retain the backup receipt, verify restoration in isolation, and record the previous app and Edge builds and the storage objects needed for recovery.
-3. Compare the reviewed checkout and target ledger with the [frozen 33-migration inventory](curemed-schema-20261219.json). It appends `20261219000100_product_atlas.sql` to the [32-migration #57 inventory](curemed-schema-20261218.json). Use a checkout with exact Git bytes. Confirm the staging target with `SUPABASE_DB_CONTAINER`, `SUPABASE_DB_USER` and `SUPABASE_DB_NAME`, then use the reviewed host migration procedure. Inspect its SQL file set first because the generic runner enumerates the migration directory. Pause on drift or partial application and reconcile the actual schema and ledger with the snapshot.
-4. Before any dependent app or Edge rollout, run `scripts/check-curemed-schema-prerequisites.py` with the reviewed repository, staging manifest and staging database container. Require all 33 ledger checksums and the existing payment guards. Roll out only under staging authorization, with the matching app and Edge functions. Preserve the runtime router and verify forwarding of `OPTIONS` and authenticated `POST` to `product-atlas`.
+3. Compare the reviewed checkout and target ledger with the [frozen 34-migration inventory](curemed-schema-20261219b.json). It appends `20261219000200_product_atlas_service_grants.sql` to the [frozen 33-migration Atlas inventory](curemed-schema-20261219.json). Use a checkout with exact Git bytes. Confirm the staging target with `SUPABASE_DB_CONTAINER`, `SUPABASE_DB_USER` and `SUPABASE_DB_NAME`, then use the reviewed host migration procedure. Inspect its SQL file set first because the generic runner enumerates the migration directory. Pause on drift or partial application and reconcile the actual schema and ledger with the snapshot.
+4. Before any dependent app or Edge rollout, run `scripts/check-curemed-schema-prerequisites.py` with the reviewed repository, staging manifest and staging database container. Require all 34 ledger checksums and the existing payment guards. Roll out only under staging authorization, with the matching app and Edge functions. Preserve the runtime router and verify forwarding of `OPTIONS` and authenticated `POST` to `product-atlas`.
 
 ## Isolated acceptance and rollback
 

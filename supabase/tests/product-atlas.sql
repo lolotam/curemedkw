@@ -5,20 +5,32 @@ do $$
 declare
   relation regclass;
   privilege text;
+  privileges text[] := array['SELECT', 'INSERT', 'UPDATE', 'DELETE', 'TRUNCATE', 'REFERENCES', 'TRIGGER'];
+  expected boolean;
   routine regprocedure;
 begin
+  if current_setting('server_version_num')::integer >= 170000 then
+    privileges := array_append(privileges, 'MAINTAIN');
+  end if;
+
   foreach relation in array array['public.product_atlas_quotes'::regclass, 'public.product_atlas_jobs'::regclass] loop
     if not (select relrowsecurity from pg_class where oid = relation) then
       raise exception 'Expected RLS on %', relation;
     end if;
-    foreach privilege in array array['SELECT', 'INSERT', 'UPDATE', 'DELETE', 'TRUNCATE', 'REFERENCES', 'TRIGGER'] loop
+    foreach privilege in array privileges loop
       if has_table_privilege('anon', relation, privilege) or has_table_privilege('authenticated', relation, privilege) then
         raise exception 'Browser roles have % on %', privilege, relation;
       end if;
+
+      expected := privilege in ('SELECT', 'INSERT')
+        or (relation = 'public.product_atlas_jobs'::regclass and privilege = 'UPDATE');
+      if has_table_privilege('service_role', relation, privilege) is distinct from expected then
+        raise exception 'Unexpected service_role % on % (expected %)', privilege, relation, expected;
+      end if;
+      if has_table_privilege('service_role', relation, privilege || ' WITH GRANT OPTION') then
+        raise exception 'Service role has grant option for % on %', privilege, relation;
+      end if;
     end loop;
-    if has_table_privilege('service_role', relation, 'DELETE') then
-      raise exception 'Service role can bypass bounded cleanup on %', relation;
-    end if;
   end loop;
 
   foreach routine in array array[

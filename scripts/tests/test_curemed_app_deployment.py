@@ -31,7 +31,7 @@ class AppDeploymentContractTests(unittest.TestCase):
                          "persist_kong_cors", "deploy_functions", "apply_migrations"]:
             self.assertLess(gate, lines.index(mutation))
         self.assertEqual(self.manifest.get("schemaPrerequisites", {}).get("inventory"),
-                         "docs/releases/curemed-schema-20261219.json")
+                         "docs/releases/curemed-schema-20261219b.json")
 
     def test_mailbox_consumers_and_server_configuration(self):
         functions = {item["name"]: item for item in self.manifest["edgeFunctions"]}
