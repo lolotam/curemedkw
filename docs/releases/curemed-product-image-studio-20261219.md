@@ -1,6 +1,6 @@
 # CureMed Product Image Studio release readiness
 
-Heavy release based on PR #57 at `5c096e8`. This change prepares the release for local review. Staging migration, deployment, live provider calls and paid generation require separate owner authorization.
+Heavy release based on PR #57 at `acbb63b`. This change prepares the release for local review. Staging migration, deployment, live provider calls and paid generation require separate owner authorization.
 
 ## Local verification
 

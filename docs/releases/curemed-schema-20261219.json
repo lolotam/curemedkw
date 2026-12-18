@@ -1,6 +1,6 @@
 {
   "baseline": "acbb63b09f459142eaef80270062d5c803d5e9b2",
-  "featureCheckpoint": "571d919b2f01e57d145e3248e549d239fb8e32d2",
+  "featureCheckpoint": "ea367ca9f111b1c078e87bb78409ea50d72ade3a",
   "status": "Product Image Studio review on PR #57. Frozen migration bytes. Deployment requires owner approval.",
   "migrations": [
     {
@@ -336,9 +336,9 @@
       "ordinal": 33,
       "filename": "20261219000100_product_atlas.sql",
       "path": "supabase/migrations/20261219000100_product_atlas.sql",
-      "gitBlob": "730e033320e82aa1864c164f57c8d8bbfc6ef09b",
-      "sha256GitBytes": "b1dc7fa279c4f522651322422281873c611a48bb2f95c5c2cf1cec77330a3c9d",
-      "bytes": 1843,
+      "gitBlob": "2f440714adb8cb3ca7cbd6a7fd90f0ec574f7379",
+      "sha256GitBytes": "5f89570deee2a2424cb30b8fa656259d58180daea78b49891b6a765bca9b970a",
+      "bytes": 2703,
       "header": "create table public.product_atlas_quotes (",
       "activationFunctions": []
     }
