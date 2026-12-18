@@ -96,7 +96,7 @@ export function createHandler(db: SupabaseClient, configuration: () => Config, f
 
   async function changeConnection(
     expected: ExpectedBinding, id: string | null, sealed: string | null,
-    reauthorization?: { previous: string; sealed: string }, onStatus?: (status: number) => void,
+    { reauthorization, onStatus }: { reauthorization?: { previous: string; sealed: string }; onStatus?: (status: number) => void } = {},
   ) {
     const response = await db.rpc("curemed_higgsfield_change_connection", {
       ...expected, p_new_connection_id: id, p_sealed: sealed,
@@ -125,7 +125,7 @@ export function createHandler(db: SupabaseClient, configuration: () => Config, f
       if (!claimed) throw new Refusal("refresh_in_progress");
       try {
         const refresh = credential.tokens.refresh;
-        const tokens = await exchange(fetcher, credential.client, { grant_type: "refresh_token", refresh_token: refresh }, refresh);
+        const tokens = await exchange(fetcher, credential.client, { grant_type: "refresh_token", refresh_token: refresh }, { previous: refresh });
         credential = { ...credential, tokens };
         const saved = read(await connection().update({
           sealed: await crypt.seal(credential, stored.connection_id), refresh_lease: null, refresh_until: null,
@@ -271,7 +271,7 @@ export function createHandler(db: SupabaseClient, configuration: () => Config, f
       step("token_exchange");
       const tokens = await exchange(fetcher, pending.client, {
         grant_type: "authorization_code", code: body.code, code_verifier: pending.verifier, redirect_uri: pending.callback,
-      }, undefined, observeStatus);
+      }, { onStatus: observeStatus });
       const profile = await mcp(fetcher, tokens.access, (method, httpStatus) => {
         step(mcpFinishStages[method]);
         observeStatus(httpStatus);
@@ -298,7 +298,7 @@ export function createHandler(db: SupabaseClient, configuration: () => Config, f
       const id = crypto.randomUUID();
       const sealed = await crypt.seal(credential, id);
       step("save");
-      const connectionId = await changeConnection(pending.expected, id, sealed, reauthorization, observeStatus);
+      const connectionId = await changeConnection(pending.expected, id, sealed, { reauthorization, onStatus: observeStatus });
       return { connected: true, connectionId };
     } catch (error) {
       console.error({ stage, status });

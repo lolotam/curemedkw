@@ -72,7 +72,13 @@ Heavy authentication follow-up to #60. Waleed selected Astra 6.3 planning, Sol 6
 
 After review and owner approval, deploy only the compatible curemed-higgsfield function. Confirm the deployed provider still supports Clerk. Start a **fresh** Connect attempt from Image Models. Let the account owner complete consent. Never copy a callback URL into a ticket, replay an authorization code or collect request and response bodies.
 
-For a failed finish, inspect only the diagnostic stage and HTTP status. An absent status means no relevant HTTP response was recorded. A successful HTTP status can still accompany an invalid provider payload. Check the reported stage before changing credentials or retrying. A successful finish should emit no failure diagnostic. Verify the saved connection and load the image model catalog without starting a generation.
+For a failed finish, inspect only the diagnostic stage and HTTP status. A null status means no relevant HTTP response was recorded for that stage. Interpret the status in the context of the failed operation.
+
+- For `state_consume`, `binding_read` and `save`, HTTP 200 means PostgREST answered successfully. The callback may still be refused because the state is missing or expired, the binding changed, or a recoverable job or active refresh prevented replacement.
+- For `token_exchange`, `mcp_initialize`, `mcp_initialized` and `mcp_profile`, a 2xx response can still accompany an invalid provider payload.
+- Local stages `open_or_config`, `profile_validation` and `seal` report null even if the previous request succeeded.
+
+Check the reported stage before changing credentials or retrying. A successful finish should emit no failure diagnostic. Verify the saved connection and load the image model catalog without starting a generation.
 
 If reverting this diagnostic change, retain the Clerk-compatible implementation from #60 or later and preserve all encrypted bindings and job receipts.
 

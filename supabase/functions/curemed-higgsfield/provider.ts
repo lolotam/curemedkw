@@ -130,8 +130,8 @@ export async function startOAuth(fetcher: typeof fetch, callback: string, state:
 }
 
 export async function exchange(
-  fetcher: typeof fetch, client: OAuthClient, args: Record<string, string>, previous?: string,
-  onStatus?: (status: number) => void,
+  fetcher: typeof fetch, client: OAuthClient, args: Record<string, string>,
+  { previous, onStatus }: { previous?: string; onStatus?: (status: number) => void } = {},
 ): Promise<Tokens> {
   const body = new URLSearchParams({ ...args, resource, client_id: client.id });
   if (client.secret) body.set("client_secret", client.secret);

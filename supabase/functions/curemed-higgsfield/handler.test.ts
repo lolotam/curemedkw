@@ -491,7 +491,10 @@ Deno.test("a generation reserved during OAuth keeps its binding through refresh 
   const polling = t.json("job", { id: quote.id });
   await refresh.entered;
   t.setProfile({ id: "profile-1" });
-  assertEquals((await t.json("finish", await t.start("admin-two"), "admin-two")).error, "refresh_in_progress");
+  await withDiagnosticLogs(async (logs) => {
+    assertEquals((await t.json("finish", await t.start("admin-two"), "admin-two")).error, "refresh_in_progress");
+    assertEquals(logs, [[{ stage: "save", status: 200 }]]);
+  });
   assertEquals((await t.json("disconnect", await t.snapshot(), "admin-two")).error, "jobs_require_connection");
   refresh.release();
   assertEquals((await polling).status, "running");
@@ -953,6 +956,7 @@ Deno.test("OAuth finish diagnostics capture only the failed provider stage and H
     ["exchange", httpFailure(429), "token_exchange", 429],
     ["exchange", transportFailure, "token_exchange", null],
     ["exchange", () => Response.json({ error: diagnosticSecret }), "token_exchange", 200],
+    ["initialize", transportFailure, "mcp_initialize", null],
     ["initialize", httpFailure(503), "mcp_initialize", 503],
     ["notifications/initialized", httpFailure(403), "mcp_initialized", 403],
     ["notifications/initialized", transportFailure, "mcp_initialized", null],
@@ -978,6 +982,25 @@ Deno.test("OAuth finish diagnostics distinguish local and database failures", as
     const invalid = fixture();
     assertEquals((await invalid.json("finish")).error, "oauth_failed");
     assertEquals(logs.splice(0), [[{ stage: "state_consume", status: null }]]);
+
+    const missing = fixture();
+    const attempt = await missing.start();
+    missing.tables.get("curemed_higgsfield_states")!.length = 0;
+    assertEquals((await missing.json("finish", attempt)).error, "oauth_failed");
+    assertEquals(logs.splice(0), [[{ stage: "state_consume", status: 200 }]]);
+
+    const changed = fixture();
+    const stale = await changed.start();
+    changed.tables.get("curemed_higgsfield_connection")![0].generation = crypto.randomUUID();
+    assertEquals((await changed.json("finish", stale)).error, "connection_changed");
+    assertEquals(logs.splice(0), [[{ stage: "binding_read", status: 200 }]]);
+
+    const reconnect = fixture();
+    await reconnect.connect();
+    const retry = await reconnect.start();
+    reconnect.tables.get("curemed_higgsfield_connection")![0].sealed = diagnosticSecret;
+    assertEquals((await reconnect.json("finish", retry)).error, "provider_unavailable");
+    assertEquals(logs.splice(0), [[{ stage: "open_or_config", status: null }]]);
 
     const corrupt = fixture();
     const pending = await corrupt.start();
