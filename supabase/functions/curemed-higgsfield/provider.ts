@@ -243,6 +243,8 @@ function readProfile(result: Params) {
         if (/^\s*[\[{]/.test(part.text)) throw new ProfileResponseError("malformed_payload");
         continue;
       }
+      // Scalar text annotations cannot supply a profile identity.
+      if (value === null || typeof value !== "object") continue;
       payloads.push(profilePayload(value));
     }
   }

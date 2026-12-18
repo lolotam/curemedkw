@@ -1014,6 +1014,7 @@ Deno.test("OAuth finish accepts supported profile formats and stores the exact o
   const results = [
     identity,
     { structuredContent: identity },
+    { structuredContent: identity, content: [123, true, null, "note"].map(profileText) },
     { content: [profileText(identity)] },
     { structuredContent: { result: identity }, content: [profileText(identity)] },
     { structuredContent: {}, content: [profileText(identity)] },
@@ -1064,6 +1065,8 @@ Deno.test("OAuth finish rejects invalid profile replies without saving, leaking 
     ["tool_error", { content: [profileText({ ...identity, error: diagnosticSecret, submitted: false })] }],
     ["malformed_envelope", { ...identity, content: diagnosticSecret }],
     ["malformed_payload", { ...identity, content: [] }],
+    ["malformed_payload", { content: [123, true, null].map(profileText) }],
+    ["conflicting_identity", { structuredContent: identity, content: [profileText(false), profileText({ id: "other" })] }],
     ["malformed_payload", { structuredContent: identity, content: [{ type: "text", text: "{" + diagnosticSecret }] }],
     ["malformed_payload", { structuredContent: { ...identity, result: { id: "other" } } }],
     ["conflicting_identity", { ...identity, structuredContent: { id: "other" } }],
