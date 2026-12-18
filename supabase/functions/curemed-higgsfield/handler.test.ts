@@ -1327,6 +1327,8 @@ Deno.test("image catalog rejects ambiguous replies and reports fixed diagnostics
   const result = { items: [sampleModel] };
   const reply = (id: unknown, fields: Row) => Response.json(profileRpc(id, fields));
   const failures = [
+    ["initialize", (id?: number) => reply(id, { error: { code: -32601, message: diagnosticSecret } }), "catalog_mcp_initialize", 200, "method_not_found"],
+    ["initialize", (id?: number) => reply(id, { error: { code: -32000, message: diagnosticSecret } }), "catalog_mcp_initialize", 200, "rpc_error"],
     ["initialize", () => new Response(diagnosticSecret, { status: 403 }), "catalog_mcp_initialize", 403, "transport"],
     ["notifications/initialized", () => new Response(diagnosticSecret, { status: 503 }), "catalog_mcp_initialized", 503, "transport"],
     ["models_list", () => { throw new Error(diagnosticSecret); }, "models_list", null, "transport"],

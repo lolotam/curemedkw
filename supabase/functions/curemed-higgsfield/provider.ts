@@ -327,20 +327,22 @@ export function mcp(fetcher: typeof fetch, token: string, observe?: (method: Mcp
     const messages = response.headers.get("content-type")?.includes("text/event-stream")
       ? raw.split(/\r?\n\r?\n/).map((event) => event.split(/\r?\n/).filter((line) => line.startsWith("data:")).map((line) => line.slice(5)).join("\n")).filter(Boolean)
       : [raw];
-    if (Failure) return strictRpcResult(messages, id, Failure);
+    if (Failure && method !== "initialize") return strictRpcResult(messages, id, Failure);
     for (const message of messages) {
       let reply: Record<string, unknown>;
       try { reply = record(JSON.parse(message)); } catch { continue; }
       if (reply.id !== id) continue;
+      // Keep legacy initialize successes compatible while classifying catalog RPC errors.
+      if (Failure && Object.hasOwn(reply, "error")) return strictRpcResult(messages, id, Failure);
       if (!reply.result || reply.error) break;
       return record(reply.result);
     }
     throw new Error("Invalid Higgsfield response");
   }
 
-  async function initialize() {
+  async function initialize(Failure?: ResponseError) {
     if (!initialized) {
-      const result = await post("initialize", { protocolVersion: protocol, capabilities: {}, clientInfo: { name: "CureMed", version: "1.0.0" } }, ++counter);
+      const result = await post("initialize", { protocolVersion: protocol, capabilities: {}, clientInfo: { name: "CureMed", version: "1.0.0" } }, ++counter, Failure);
       if (typeof result.protocolVersion === "string") protocol = result.protocolVersion;
       await post("notifications/initialized");
       initialized = true;
@@ -350,7 +352,7 @@ export function mcp(fetcher: typeof fetch, token: string, observe?: (method: Mcp
   async function call<Name extends keyof Tools>(name: Name, args: Tools[Name]) {
     if (name === "models_list" || name === "models_get") {
       try {
-        await initialize();
+        await initialize(CatalogResponseError);
         return readCatalog(await post("tools/call", { name, arguments: args }, ++counter, CatalogResponseError));
       } catch (error) {
         if (error instanceof CatalogResponseError) throw error;
