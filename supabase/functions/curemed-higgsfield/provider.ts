@@ -1,6 +1,11 @@
 const issuer = "https://mcp.higgsfield.ai";
 const resource = issuer + "/mcp";
 const authHosts = ["mcp.higgsfield.ai", "fnf-device-auth.higgsfield.ai"];
+const clerkIssuer = "https://higgsfield.ai/_clerk";
+const clerkDiscovery = "https://higgsfield.ai/.well-known/oauth-authorization-server/_clerk";
+const clerkAuthorize = clerkIssuer + "/oauth/authorize";
+const clerkToken = clerkIssuer + "/oauth/token";
+const clerkRegister = clerkIssuer + "/oauth/register";
 const scope = "openid email offline_access";
 const encoder = new TextEncoder();
 export const uuid = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
@@ -84,11 +89,22 @@ export async function startOAuth(fetcher: typeof fetch, callback: string, state:
     }
   })();
   const advertised = Array.isArray(protectedResource.authorization_servers) ? protectedResource.authorization_servers[0] : issuer;
-  const authServer = authUrl(advertised ?? issuer);
-  const metadata = record(await (await request(fetcher, authServer.origin + "/.well-known/oauth-authorization-server")).json());
-  const authorize = authUrl(metadata.authorization_endpoint);
-  const tokenEndpoint = authUrl(metadata.token_endpoint).href;
-  const registration = record(await (await request(fetcher, authUrl(metadata.registration_endpoint), {
+  const clerk = advertised === clerkIssuer;
+  const discovery = clerk
+    ? clerkDiscovery
+    : authUrl(advertised ?? issuer).origin + "/.well-known/oauth-authorization-server";
+  const metadata = record(await (await request(fetcher, discovery)).json());
+  if (clerk && (
+    metadata.issuer !== clerkIssuer ||
+    metadata.authorization_endpoint !== clerkAuthorize ||
+    metadata.token_endpoint !== clerkToken ||
+    metadata.registration_endpoint !== clerkRegister
+  )) throw new Error("Invalid Clerk authorization server metadata");
+
+  const authorize = clerk ? new URL(clerkAuthorize) : authUrl(metadata.authorization_endpoint);
+  const tokenEndpoint = clerk ? clerkToken : authUrl(metadata.token_endpoint).href;
+  const registrationEndpoint = clerk ? clerkRegister : authUrl(metadata.registration_endpoint);
+  const registration = record(await (await request(fetcher, registrationEndpoint, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({
@@ -115,7 +131,8 @@ export async function startOAuth(fetcher: typeof fetch, callback: string, state:
 export async function exchange(fetcher: typeof fetch, client: OAuthClient, args: Record<string, string>, previous?: string): Promise<Tokens> {
   const body = new URLSearchParams({ ...args, resource, client_id: client.id });
   if (client.secret) body.set("client_secret", client.secret);
-  const result = record(await (await request(fetcher, authUrl(client.tokenEndpoint), { method: "POST", body })).json());
+  const tokenEndpoint = client.tokenEndpoint === clerkToken ? clerkToken : authUrl(client.tokenEndpoint);
+  const result = record(await (await request(fetcher, tokenEndpoint, { method: "POST", body })).json());
   if (typeof result.access_token !== "string" || !result.access_token) throw new Error("Token exchange failed");
   const lifetime = Number(result.expires_in ?? 300);
   if (!Number.isFinite(lifetime) || lifetime <= 0) throw new Error("Invalid token lifetime");

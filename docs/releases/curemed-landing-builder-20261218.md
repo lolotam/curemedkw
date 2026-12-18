@@ -28,6 +28,16 @@ Provision optional values only for a separately approved provider test and throu
 
 Use a dedicated CureMed staging provider account and callback. Keep Postora configuration and credentials out of this stack. Start Connect from Image Models and complete the callback as the initiating admin. The server uses PKCE and one-use state that expires after 10 minutes. Keep authorization codes, tokens, signed URLs, and key material out of logs and release receipts. A staging snapshot containing Higgsfield connection data must stay paired with its protected staging key.
 
+### Higgsfield Clerk OAuth compatibility
+
+Waleed approved this Heavy fix with the Astra 6.3 plan, Sol implementation, and manager-coordinated Carbon review. The brief covers the CureMed Higgsfield Edge function and offline verification.
+
+When MCP protected-resource discovery advertises `https://higgsfield.ai/_clerk` exactly, the function reads `https://higgsfield.ai/.well-known/oauth-authorization-server/_clerk`. Before registering a client, it checks the exact issuer and all three exact endpoints at `https://higgsfield.ai/_clerk/oauth/{authorize,token,register}`. Code exchange and refresh accept only the exact Clerk token URL on that origin. Legacy MCP and FNF OAuth, PKCE, one-use state, and redirect refusal remain in effect.
+
+The Postora OAuth handler and its shared helpers use the same MCP resource, PKCE S256, and form-encoded token requests. Postora's helper recognizes only the legacy MCP and FNF hosts, appends the well-known path to the issuer, and validates metadata endpoints by hostname. Its token requests resolve the endpoint through cached discovery, and its HTTP helper uses the default redirect behavior. CureMed uses Clerk's path-aware discovery URL and exact endpoint checks, stores the validated token endpoint with the registered client, and rejects redirects.
+
+Run `deno test --cached-only --no-lock supabase/functions/curemed-higgsfield/` with cached dependencies. The provider tests mock discovery, registration, code exchange, and refresh. They verify that mismatched issuers, paths, and mixed-provider metadata are refused before registration. The handler suite covers admin and state enforcement. Live OAuth and rollout require separate authority.
+
 ### Recover a generation after authorization expires
 
 1. In Image Models, choose **Reconnect** and authorize the original Higgsfield account. If the provider offers an account picker, confirm the account before granting access. The server verifies the immutable account `id` from `get_profile({})` and keeps the evidence encrypted with the credentials. An email match supplies no account evidence.
