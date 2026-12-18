@@ -298,22 +298,24 @@ export function createHandler(db: SupabaseClient, configuration: () => Config, f
       const hit = mediaCache.get(mediaKey(url));
       if (hit && hit.expiresAt > Date.now()) return hit.mediaId;
       const value = importedMediaId(await provider.call("media_import_url", { url, type: "image" }));
-      // Delete first so a re-imported key moves to the newest insertion slot, then evict the oldest past the cap.
+      // Delete first so a re-imported key moves to the newest insertion slot; past the cap, evict in insertion (FIFO) order.
       mediaCache.delete(mediaKey(url));
       mediaCache.set(mediaKey(url), { mediaId: value, expiresAt: Date.now() + mediaIdTtl });
       while (mediaCache.size > mediaIdCacheLimit) mediaCache.delete(mediaCache.keys().next().value!);
       return value;
     };
-    const medias = slot && urls.length
-      ? await diagnosed("quote_media_import", async () => {
+    const importAll = () => slot && urls.length
+      ? diagnosed("quote_media_import", async () => {
         // allSettled keeps the IDs that did import cached even when a sibling import fails.
         const results = await Promise.allSettled(urls.map(mediaId));
         const failed = results.find((result) => result.status === "rejected");
         if (failed) throw failed.reason;
         return results.map((result) => ({ role: slot.role, value: (result as PromiseFulfilledResult<string>).value }));
       })
-      : undefined;
-    const quote = quoteDetails(await diagnosed("quote_estimate", async () => {
+      : Promise.resolve(undefined);
+    const reused = urls.some((url) => (mediaCache.get(mediaKey(url))?.expiresAt ?? 0) > Date.now());
+    let medias = await importAll();
+    const estimate = async () => {
       try {
         return await provider.call("estimate_image_cost", {
           params: {
@@ -323,14 +325,24 @@ export function createHandler(db: SupabaseClient, configuration: () => Config, f
           },
         });
       } catch (error) {
-        // A failed estimate may have invalidated a cached ID; drop this quote's entries so the next attempt imports fresh.
-        // Skip entries another quote replaced meanwhile.
+        // Drop the entries this quote used (not ones another quote replaced meanwhile) so later quotes import fresh.
         urls.forEach((url, index) => {
           if (mediaCache.get(mediaKey(url))?.mediaId === medias?.[index]?.value) mediaCache.delete(mediaKey(url));
         });
         throw error;
       }
-    }));
+    };
+    let estimated: Awaited<ReturnType<typeof estimate>>;
+    if (reused) {
+      try {
+        estimated = await estimate();
+      } catch {
+        // The provider may have dropped a cached ID before its TTL: import fresh copies and retry once.
+        medias = await importAll();
+        estimated = await diagnosed("quote_estimate", estimate);
+      }
+    } else estimated = await diagnosed("quote_estimate", estimate);
+    const quote = quoteDetails(estimated);
     const expiresAt = since(300_000);
     read(await db.from(tables.quotes).delete().lt("expires_at", since()));
     const row = read(await db.from(tables.quotes).insert({
@@ -497,7 +509,8 @@ export function createHandler(db: SupabaseClient, configuration: () => Config, f
         } catch {
           // A paid tool call can fail after the provider has accepted it.
         }
-        if (update.status !== "running") forgetBindingMedia(provider);
+        // Only a definite failure points at bad media; an unknown outcome may still be an accepted job.
+        if (update.status === "failed") forgetBindingMedia(provider);
         return await saveSubmission(id, owner, update);
       }
       case "download": {

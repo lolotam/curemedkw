@@ -1462,6 +1462,22 @@ Deno.test("reconnecting or another connection binding never reuses cached media 
   assertEquals(imports().length, 3);
 });
 
+Deno.test("a quote with a stale cached media ID re-imports and retries the estimate once", async () => {
+  await withDiagnosticLogs(async (logs) => {
+    const t = fixture();
+    await t.connect();
+    await t.quote();
+    let estimates = 0;
+    t.providerReplies.set("estimate_image_cost", (id?: number) => ++estimates === 1
+      ? new Response("x", { status: 503 })
+      : Response.json({ jsonrpc: "2.0", id, result: { structuredContent: { quote_ref: "quote:test", cost: { credits_exact: 2.5 } } } }));
+    assertEquals((await t.quote()).credits, 2.5);
+    assertEquals(estimates, 2);
+    assertEquals(t.requests.filter(({ name }) => name === "media_import_url").length, 2);
+    assertEquals(logs, []);
+  });
+});
+
 Deno.test("a rejected generation forgets cached media IDs for that binding", async () => {
   const t = fixture();
   await t.connect();
