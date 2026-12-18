@@ -1,7 +1,7 @@
 import type { SupabaseClient } from "npm:@supabase/supabase-js@2";
 import { adminCallerId } from "../_shared/caller-auth.ts";
 import { corsHeaders, isAllowedOrigin } from "../_shared/cors.ts";
-import { type Connection, type OAuthClient, exchange, https, mcp, randomString, record, startOAuth, uuid, vault } from "./provider.ts";
+import { type Connection, type OAuthClient, exchange, https, mcp, ProfileResponseError, randomString, record, startOAuth, uuid, vault } from "./provider.ts";
 import {
   InvalidModel, isQuotableModelId, jobOutcome, modelPage, modelSpec, quoteDetails, submittedIds, svgRejectsReferences, validatedFolderId, validatedSettings,
 } from "./schema.ts";
@@ -301,7 +301,7 @@ export function createHandler(db: SupabaseClient, configuration: () => Config, f
       const connectionId = await changeConnection(pending.expected, id, sealed, { reauthorization, onStatus: observeStatus });
       return { connected: true, connectionId };
     } catch (error) {
-      console.error({ stage, status });
+      console.error({ stage, status, ...(error instanceof ProfileResponseError && { reason: error.reason }) });
       throw error;
     }
   }

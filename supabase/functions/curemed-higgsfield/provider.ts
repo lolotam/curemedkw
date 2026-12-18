@@ -159,12 +159,111 @@ type Tools = {
 
 type McpMethod = "initialize" | "notifications/initialized" | "tools/call";
 
+type ProfileFailureReason =
+  | "transport" | "method_not_found" | "rpc_error" | "tool_error"
+  | "malformed_envelope" | "malformed_payload" | "conflicting_identity";
+
+export class ProfileResponseError extends Error {
+  constructor(readonly reason: ProfileFailureReason) {
+    super("Invalid Higgsfield profile response");
+  }
+}
+
+function profileRpcResult(messages: string[], id: number) {
+  let matched: Params | undefined;
+  for (const message of messages) {
+    let reply: Params;
+    try { reply = record(JSON.parse(message)); } catch { continue; }
+    if (reply.id !== id) continue;
+    if (matched) throw new ProfileResponseError("malformed_envelope");
+    matched = reply;
+  }
+  if (!matched || matched.jsonrpc !== "2.0" || Object.hasOwn(matched, "method")) {
+    throw new ProfileResponseError("malformed_envelope");
+  }
+  if (Object.hasOwn(matched, "error")) {
+    const error = record(matched.error);
+    if (Object.hasOwn(matched, "result") || !Number.isInteger(error.code) || typeof error.message !== "string") {
+      throw new ProfileResponseError("malformed_envelope");
+    }
+    throw new ProfileResponseError(error.code === -32601 ? "method_not_found" : "rpc_error");
+  }
+  if (!matched.result || typeof matched.result !== "object" || Array.isArray(matched.result)) {
+    throw new ProfileResponseError("malformed_envelope");
+  }
+  return record(matched.result);
+}
+
+function profilePayload(value: unknown) {
+  let payload = record(value);
+  if (Object.hasOwn(payload, "result")) {
+    if (Object.keys(payload).length !== 1) throw new ProfileResponseError("malformed_payload");
+    payload = record(payload.result);
+  }
+  if (Object.hasOwn(payload, "error") || payload.isError === true) throw new ProfileResponseError("tool_error");
+  if (!Object.keys(payload).length || Object.hasOwn(payload, "result") ||
+      Object.hasOwn(payload, "structuredContent") || Object.hasOwn(payload, "content") ||
+      (Object.hasOwn(payload, "isError") && payload.isError !== false)) {
+    throw new ProfileResponseError("malformed_payload");
+  }
+  return payload;
+}
+
+function readProfile(result: Params) {
+  if (result.isError === true || Object.hasOwn(result, "error")) throw new ProfileResponseError("tool_error");
+  if (Object.hasOwn(result, "isError") && result.isError !== false) throw new ProfileResponseError("malformed_envelope");
+  const hasStructured = Object.hasOwn(result, "structuredContent");
+  const hasContent = Object.hasOwn(result, "content");
+  if (!hasStructured && !hasContent) {
+    const payload = profilePayload(result);
+    if (!Object.hasOwn(payload, "id")) throw new ProfileResponseError("malformed_payload");
+    return payload;
+  }
+
+  if (Object.hasOwn(result, "result")) throw new ProfileResponseError("malformed_envelope");
+  const payloads: Params[] = [];
+  if (hasStructured) {
+    const structured = result.structuredContent;
+    if (!structured || typeof structured !== "object" || Array.isArray(structured)) {
+      throw new ProfileResponseError("malformed_payload");
+    }
+    if (Object.keys(structured).length) payloads.push(profilePayload(structured));
+  }
+  if (hasContent) {
+    if (!Array.isArray(result.content)) throw new ProfileResponseError("malformed_envelope");
+    for (const item of result.content) {
+      const part = record(item);
+      if (typeof part.type !== "string") throw new ProfileResponseError("malformed_envelope");
+      if (part.type !== "text") continue;
+      if (typeof part.text !== "string") throw new ProfileResponseError("malformed_envelope");
+      let value: unknown;
+      try {
+        value = JSON.parse(part.text);
+      } catch {
+        if (/^\s*[\[{]/.test(part.text)) throw new ProfileResponseError("malformed_payload");
+        continue;
+      }
+      // Scalar text annotations cannot supply a profile identity.
+      if (value === null || typeof value !== "object") continue;
+      payloads.push(profilePayload(value));
+    }
+  }
+
+  const payload = payloads.find((candidate) => Object.hasOwn(candidate, "id")) ?? payloads[0];
+  if (!payload) throw new ProfileResponseError("malformed_payload");
+  // Every explicit identity must agree. The envelope itself cannot establish identity.
+  if ([result, ...payloads].some((candidate) => Object.hasOwn(candidate, "id") && candidate.id !== payload.id)) {
+    throw new ProfileResponseError("conflicting_identity");
+  }
+  return payload;
+}
+
 export function mcp(fetcher: typeof fetch, token: string, observe?: (method: McpMethod, status: number | null) => void) {
   let session: string | null = null;
   let protocol = "2025-06-18";
   let initialized = false;
   let counter = 0;
-  async function post(method: McpMethod, params?: unknown, id?: number) {
+  async function post(method: McpMethod, params?: unknown, id?: number, profile = false) {
     observe?.(method, null);
     const headers = new Headers({
       Authorization: "Bearer " + token, "Content-Type": "application/json",
@@ -183,6 +282,7 @@ export function mcp(fetcher: typeof fetch, token: string, observe?: (method: Mcp
     const messages = response.headers.get("content-type")?.includes("text/event-stream")
       ? raw.split(/\r?\n\r?\n/).map((event) => event.split(/\r?\n/).filter((line) => line.startsWith("data:")).map((line) => line.slice(5)).join("\n")).filter(Boolean)
       : [raw];
+    if (profile) return profileRpcResult(messages, id);
     for (const message of messages) {
       let reply: Record<string, unknown>;
       try { reply = record(JSON.parse(message)); } catch { continue; }
@@ -204,6 +304,14 @@ export function mcp(fetcher: typeof fetch, token: string, observe?: (method: Mcp
 
   async function call<Name extends keyof Tools>(name: Name, args: Tools[Name]) {
     await initialize();
+    if (name === "get_profile") {
+      try {
+        return readProfile(await post("tools/call", { name, arguments: args }, ++counter, true));
+      } catch (error) {
+        if (error instanceof ProfileResponseError) throw error;
+        throw new ProfileResponseError("transport");
+      }
+    }
     const result = await post("tools/call", { name, arguments: args }, ++counter);
     if (result.isError) throw new Error("Higgsfield tool failed");
     let payload = record(result.structuredContent);
