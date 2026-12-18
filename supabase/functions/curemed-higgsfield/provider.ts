@@ -188,6 +188,8 @@ type Tools = {
 };
 
 type McpMethod = "initialize" | "notifications/initialized" | "tools/list" | "tools/call";
+// Catalog fallback calls report their own stage so a failed models_explore or alias retry is not blamed on models_list/models_get.
+export type McpStage = McpMethod | "catalog_explore" | "catalog_alias";
 
 type McpFailureReason =
   | "transport" | "method_not_found" | "invalid_params" | "rpc_error" | "tool_error"
@@ -331,13 +333,13 @@ function readCatalog(result: Params) {
   return payload;
 }
 
-export function mcp(fetcher: typeof fetch, token: string, observe?: (method: McpMethod, status: number | null) => void) {
+export function mcp(fetcher: typeof fetch, token: string, observe?: (method: McpStage, status: number | null) => void) {
   let session: string | null = null;
   let protocol = "2025-06-18";
   let initialized = false;
   let counter = 0;
-  async function post(method: McpMethod, params?: unknown, id?: number, Failure?: ResponseError) {
-    observe?.(method, null);
+  async function post(method: McpMethod, params?: unknown, id?: number, Failure?: ResponseError, stage: McpStage = method) {
+    observe?.(stage, null);
     const headers = new Headers({
       Authorization: "Bearer " + token, "Content-Type": "application/json",
       Accept: "application/json, text/event-stream", "MCP-Protocol-Version": protocol,
@@ -345,7 +347,7 @@ export function mcp(fetcher: typeof fetch, token: string, observe?: (method: Mcp
     if (session) headers.set("Mcp-Session-Id", session);
     const response = await request(fetcher, resource, {
       method: "POST", headers, body: JSON.stringify({ jsonrpc: "2.0", method, params, id }),
-    }, observe && ((status) => observe(method, status)));
+    }, observe && ((status) => observe(stage, status)));
     session = response.headers.get("mcp-session-id") ?? session;
     if (id === undefined) {
       await response.body?.cancel();
@@ -396,7 +398,7 @@ export function mcp(fetcher: typeof fetch, token: string, observe?: (method: Mcp
   const rpcFailures = new Set<CatalogFailureReason>(["method_not_found", "invalid_params", "rpc_error"]);
 
   async function exploreCall(args: Record<string, unknown>) {
-    return readCatalog(await post("tools/call", { name: modelsExploreTool, arguments: args }, ++counter, CatalogResponseError));
+    return readCatalog(await post("tools/call", { name: modelsExploreTool, arguments: args }, ++counter, CatalogResponseError, "catalog_explore"));
   }
 
   async function discoverTools() {
@@ -470,7 +472,7 @@ export function mcp(fetcher: typeof fetch, token: string, observe?: (method: Mcp
       }
       attempted.push(retry.request);
       try {
-        return readCatalog(await post("tools/call", retry.request, ++counter, CatalogResponseError));
+        return readCatalog(await post("tools/call", retry.request, ++counter, CatalogResponseError, "catalog_alias"));
       } catch (error) {
         const failure = asCatalogError(error);
         if (failure.reason === "transport") throw new CatalogResponseError("discovery_transport");
@@ -541,7 +543,7 @@ export function mcp(fetcher: typeof fetch, token: string, observe?: (method: Mcp
         if (getArgs && !attempted.some((entry) => entry.name === modelsExploreTool && isDeepStrictEqual(entry.arguments, getArgs))) {
           attempted.push({ name: modelsExploreTool, arguments: getArgs });
           try {
-            return readCatalog(await post("tools/call", { name: modelsExploreTool, arguments: getArgs }, ++counter, CatalogResponseError));
+            return readCatalog(await post("tools/call", { name: modelsExploreTool, arguments: getArgs }, ++counter, CatalogResponseError, "catalog_explore"));
           } catch (error) {
             const failure = asCatalogError(error);
             if (failure.reason === "transport") throw new CatalogResponseError("discovery_transport");
@@ -560,7 +562,7 @@ export function mcp(fetcher: typeof fetch, token: string, observe?: (method: Mcp
       }
       attempted.push(retry.request);
       try {
-        return readCatalog(await post("tools/call", retry.request, ++counter, CatalogResponseError));
+        return readCatalog(await post("tools/call", retry.request, ++counter, CatalogResponseError, "catalog_alias"));
       } catch (error) {
         const failure = asCatalogError(error);
         if (failure.reason === "transport") throw new CatalogResponseError("discovery_transport");

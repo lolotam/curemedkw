@@ -1597,7 +1597,7 @@ Deno.test("catalog discovery failures report fixed redacted reasons", async () =
           "tools/list": rpcResult({ tools: [tool("models.list", listSchema)] }),
           "models.list": rpcError(-32602),
         },
-        "models_list", 200, "invalid_params",
+        "catalog_alias_retry", 200, "invalid_params",
       ],
       [
         {
@@ -1606,7 +1606,7 @@ Deno.test("catalog discovery failures report fixed redacted reasons", async () =
           "tools/list": rpcResult({ tools: [tool("models.list", listSchema)] }),
           "models.list": rpcError(-32000),
         },
-        "models_list", 200, "rpc_error",
+        "catalog_alias_retry", 200, "rpc_error",
       ],
       [
         {
@@ -1661,7 +1661,7 @@ Deno.test("catalog discovery failures report fixed redacted reasons", async () =
           models_list: rpcError(-32601),
           models_explore: () => new Response(diagnosticSecret, { status: 503 }),
         },
-        "models_list", 503, "discovery_transport",
+        "catalog_models_explore", 503, "discovery_transport",
       ],
     ];
     for (const [replies, stage, status, reason] of cases) {
