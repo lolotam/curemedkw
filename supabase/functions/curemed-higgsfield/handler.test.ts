@@ -15,6 +15,7 @@ const appOrigin = "https://curemedkw.com";
 
 const mockClient = "test-credential";
 const mockRefresh = "test-refresh";
+const diagnosticSecret = "https://sensitive.example/test-code?token=test-access";
 
 class FakeTable {
   private operation = "select";
@@ -22,7 +23,11 @@ class FakeTable {
   private values: Row = {};
   private returning = false;
 
-  constructor(private rows: Row[], private beforeUpdate: (values: Row) => boolean) {}
+  constructor(
+    private rows: Row[],
+    private beforeUpdate: (values: Row) => boolean,
+    private failureStatus?: number,
+  ) {}
   select() { this.returning = true; return this; }
   delete() { this.operation = "delete"; return this; }
   insert(values: Row) { this.operation = "insert"; this.values = values; return this; }
@@ -46,6 +51,9 @@ class FakeTable {
   }
   then(resolve: (result: { data: Row[] | null; error: Error | null }) => void) { resolve(this.run()); }
   maybeSingle() {
+    if (this.failureStatus !== undefined) {
+      return Promise.resolve({ data: null, error: new Error(diagnosticSecret), status: this.failureStatus });
+    }
     const result = this.run();
     return Promise.resolve({ data: result.data?.[0] ?? null, error: result.error, status: result.error ? 503 : 200 });
   }
@@ -100,18 +108,21 @@ function fixture(configuredHosts = ["catalog.example"], mainImage = reference, c
   };
   let receiptFailures = 0;
   let receiptWrites = 0;
+  const databaseFailures = new Map<string, number>();
   const db = {
     from: (name: string) => new FakeTable(rows(name), (values) => {
       if (name !== "curemed_higgsfield_jobs" || !values.provider_ids) return true;
       receiptWrites++;
       return receiptWrites > receiptFailures;
-    }),
+    }, databaseFailures.get(name)),
     rpc: (name: string, args: Row) => {
+      const failure = databaseFailures.get(name);
+      if (failure !== undefined) return Promise.resolve({ data: null, error: new Error(diagnosticSecret), status: failure });
       const binding = rows("curemed_higgsfield_connection")[0];
       const jobs = rows("curemed_higgsfield_jobs");
       const recoverable = jobs.some((job) =>
         job.connection_id === binding.connection_id && ["submitting", "running"].includes(String(job.status)));
-      const reply = (data: string | boolean) => Promise.resolve({ data, error: null });
+      const reply = (data: string | boolean) => Promise.resolve({ data, error: null, status: 200 });
       if (name === "curemed_higgsfield_has_recoverable_jobs") return reply(recoverable);
       if (name === "curemed_higgsfield_reserve_job") {
         if (jobs.some((job) => job.id === args.p_id && job.owner_id === args.p_owner_id)) return reply("existing");
@@ -179,6 +190,7 @@ function fixture(configuredHosts = ["catalog.example"], mainImage = reference, c
   let pollCount = 0;
   let batchGeneration = false;
   let authChecks = 0;
+  const providerReplies = new Map<string, () => Response>();
   const fetcher: typeof fetch = async (input, init) => {
     const url = String(input);
     assertEquals(init?.redirect, "error");
@@ -198,6 +210,8 @@ function fixture(configuredHosts = ["catalog.example"], mainImage = reference, c
       oauthCalls.push(args);
       const refreshing = args.get("grant_type") === "refresh_token";
       await waitAt(refreshing ? "refresh" : "exchange");
+      const reply = providerReplies.get("exchange");
+      if (reply) return reply();
       return Response.json({
         access_token: refreshing ? "test-rotated-access" : "test-access",
         ...(refreshable && { refresh_token: mockRefresh }),
@@ -208,7 +222,10 @@ function fixture(configuredHosts = ["catalog.example"], mainImage = reference, c
     assertEquals(url, "https://mcp.higgsfield.ai/mcp");
     const headers = new Headers(init?.headers);
     const rpc = JSON.parse(String(init?.body));
-    await waitAt(rpc.params?.name ?? rpc.method);
+    const stage = rpc.params?.name ?? rpc.method;
+    await waitAt(stage);
+    const reply = providerReplies.get(stage);
+    if (reply) return reply();
     if (rpc.method === brokenSetup) return new Response(null, { status: 503 });
     if (rpc.method === "initialize") return Response.json({ id: rpc.id, result: { protocolVersion: "2025-06-18" } }, {
       headers: { "mcp-session-id": "test-session" },
@@ -294,6 +311,7 @@ function fixture(configuredHosts = ["catalog.example"], mainImage = reference, c
   });
   return {
     handle, send, json, start, connect, quote, snapshot, requests, oauthCalls, tables, pause, authChecks: () => authChecks,
+    databaseFailures, providerReplies,
     failReceipts: (count: number) => { receiptFailures = count; },
     receiptWrites: () => receiptWrites,
     failSetup: (stage?: string) => { brokenSetup = stage; },
@@ -473,7 +491,10 @@ Deno.test("a generation reserved during OAuth keeps its binding through refresh 
   const polling = t.json("job", { id: quote.id });
   await refresh.entered;
   t.setProfile({ id: "profile-1" });
-  assertEquals((await t.json("finish", await t.start("admin-two"), "admin-two")).error, "refresh_in_progress");
+  await withDiagnosticLogs(async (logs) => {
+    assertEquals((await t.json("finish", await t.start("admin-two"), "admin-two")).error, "refresh_in_progress");
+    assertEquals(logs, [[{ stage: "save", status: 200 }]]);
+  });
   assertEquals((await t.json("disconnect", await t.snapshot(), "admin-two")).error, "jobs_require_connection");
   refresh.release();
   assertEquals((await polling).status, "running");
@@ -913,6 +934,145 @@ Deno.test("a studio batch submits once and keeps provider job order when results
   assertEquals((await t.json("job", quote)).status, "running");
   assertEquals((await t.json("job", quote)).outputs, [output, secondOutput]);
   assertEquals(t.requests.filter(({ name }) => name === "generate_image").length, 1);
+});
+
+async function withDiagnosticLogs(run: (logs: unknown[][]) => Promise<void>) {
+  const logs: unknown[][] = [];
+  const original = console.error;
+  console.error = (...args: unknown[]) => logs.push(args);
+  try {
+    await run(logs);
+  } finally {
+    console.error = original;
+  }
+}
+
+Deno.test("OAuth finish diagnostics capture only the failed provider stage and HTTP status", async () => {
+  const httpFailure = (status: number) => () => new Response(diagnosticSecret, {
+    status, headers: { "mcp-session-id": diagnosticSecret },
+  });
+  const transportFailure = () => { throw new Error(diagnosticSecret); };
+  const cases = [
+    ["exchange", httpFailure(429), "token_exchange", 429],
+    ["exchange", transportFailure, "token_exchange", null],
+    ["exchange", () => Response.json({ error: diagnosticSecret }), "token_exchange", 200],
+    ["initialize", transportFailure, "mcp_initialize", null],
+    ["initialize", httpFailure(503), "mcp_initialize", 503],
+    ["notifications/initialized", httpFailure(403), "mcp_initialized", 403],
+    ["notifications/initialized", transportFailure, "mcp_initialized", null],
+    ["get_profile", httpFailure(502), "mcp_profile", 502],
+    ["get_profile", () => new Response(diagnosticSecret), "mcp_profile", 200],
+  ] as const;
+  await withDiagnosticLogs(async (logs) => {
+    for (const [request, reply, stage, status] of cases) {
+      const t = fixture();
+      const pending = await t.start();
+      t.providerReplies.set(request, reply);
+      const response = await t.send("finish", pending);
+      assertEquals(response.status, 502);
+      assertEquals(await response.json(), { error: "provider_unavailable" });
+      assertEquals(logs.splice(0), [[{ stage, status }]]);
+      assertEquals(t.oauthCalls.length, 1);
+    }
+  });
+});
+
+Deno.test("OAuth finish diagnostics distinguish local and database failures", async () => {
+  await withDiagnosticLogs(async (logs) => {
+    const invalid = fixture();
+    assertEquals((await invalid.json("finish")).error, "oauth_failed");
+    assertEquals(logs.splice(0), [[{ stage: "state_consume", status: null }]]);
+
+    const missing = fixture();
+    const attempt = await missing.start();
+    missing.tables.get("curemed_higgsfield_states")!.length = 0;
+    assertEquals((await missing.json("finish", attempt)).error, "oauth_failed");
+    assertEquals(logs.splice(0), [[{ stage: "state_consume", status: 200 }]]);
+
+    const changed = fixture();
+    const stale = await changed.start();
+    changed.tables.get("curemed_higgsfield_connection")![0].generation = crypto.randomUUID();
+    assertEquals((await changed.json("finish", stale)).error, "connection_changed");
+    assertEquals(logs.splice(0), [[{ stage: "binding_read", status: 200 }]]);
+
+    const reconnect = fixture();
+    await reconnect.connect();
+    const retry = await reconnect.start();
+    reconnect.tables.get("curemed_higgsfield_connection")![0].sealed = diagnosticSecret;
+    assertEquals((await reconnect.json("finish", retry)).error, "provider_unavailable");
+    assertEquals(logs.splice(0), [[{ stage: "open_or_config", status: null }]]);
+
+    const corrupt = fixture();
+    const pending = await corrupt.start();
+    corrupt.tables.get("curemed_higgsfield_states")![0].sealed = diagnosticSecret;
+    assertEquals((await corrupt.json("finish", pending)).error, "provider_unavailable");
+    assertEquals(logs.splice(0), [[{ stage: "open_or_config", status: null }]]);
+
+    const profile = fixture();
+    profile.setProfile({ email: diagnosticSecret });
+    assertEquals((await profile.json("finish", await profile.start())).error, "account_identity_unverified");
+    assertEquals(logs.splice(0), [[{ stage: "profile_validation", status: null }]]);
+
+    const seal = fixture();
+    const unsealed = await seal.start();
+    const encrypt = crypto.subtle.encrypt;
+    crypto.subtle.encrypt = () => Promise.reject(new Error(diagnosticSecret));
+    try {
+      assertEquals((await seal.json("finish", unsealed)).error, "provider_unavailable");
+      assertEquals(logs.splice(0), [[{ stage: "seal", status: null }]]);
+    } finally {
+      crypto.subtle.encrypt = encrypt;
+    }
+
+    for (const [target, stage, status] of [
+      ["curemed_higgsfield_states", "state_consume", 503],
+      ["curemed_higgsfield_connection", "binding_read", 0],
+      ["curemed_higgsfield_change_connection", "save", 409],
+    ] as const) {
+      const t = fixture();
+      const pending = await t.start();
+      t.databaseFailures.set(target, status);
+      assertEquals((await t.json("finish", pending)).error, "provider_unavailable");
+      assertEquals(logs.splice(0), [[{ stage, status: status || null }]]);
+    }
+  });
+});
+
+Deno.test("successful OAuth finish and failures outside an authorized finish emit no diagnostics", async () => {
+  await withDiagnosticLogs(async (logs) => {
+    const t = fixture();
+    await t.connect();
+    assertEquals((await t.send("finish", {}, null)).status, 403);
+    assertEquals((await t.json("invalid-action")).error, "invalid_request");
+    t.modelUnavailable();
+    assertEquals((await t.json("model", { model: sampleModel.id })).error, "provider_unavailable");
+    assertEquals(logs, []);
+  });
+});
+
+Deno.test("overlapping OAuth finishes keep their diagnostic stage and status request-local", async () => {
+  await withDiagnosticLogs(async (logs) => {
+    const t = fixture();
+    const first = await t.start();
+    const second = await t.start("admin-two");
+    const profile = t.pause("get_profile");
+    t.providerReplies.set("get_profile", () => { throw new Error(diagnosticSecret); });
+    const firstResponse = t.json("finish", first);
+    try {
+      await Promise.race([
+        profile.entered,
+        firstResponse.then(() => { throw new Error("First finish did not reach the profile request"); }),
+      ]);
+      t.providerReplies.set("exchange", () => new Response(diagnosticSecret, { status: 429 }));
+      assertEquals((await t.json("finish", second, "admin-two")).error, "provider_unavailable");
+    } finally {
+      profile.release();
+      await firstResponse;
+    }
+    assertEquals((await firstResponse).error, "provider_unavailable");
+    assertEquals(logs, [[{ stage: "token_exchange", status: 429 }], [{ stage: "mcp_profile", status: null }]]);
+    assertEquals(t.oauthCalls.length, 2);
+  });
 });
 
 Deno.test("OAuth state belongs to one owner and is consumed once", async () => {

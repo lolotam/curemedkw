@@ -36,8 +36,9 @@ function authUrl(value: unknown) {
   return url;
 }
 
-async function request(fetcher: typeof fetch, url: URL | string, init?: RequestInit) {
+async function request(fetcher: typeof fetch, url: URL | string, init?: RequestInit, onStatus?: (status: number) => void) {
   const response = await fetcher(url, { ...init, redirect: "error", signal: AbortSignal.timeout(20_000) });
+  onStatus?.(response.status);
   if (!response.ok) {
     await response.body?.cancel();
     throw new Error("Higgsfield request failed");
@@ -128,11 +129,14 @@ export async function startOAuth(fetcher: typeof fetch, callback: string, state:
   return { client, url: authorize.href };
 }
 
-export async function exchange(fetcher: typeof fetch, client: OAuthClient, args: Record<string, string>, previous?: string): Promise<Tokens> {
+export async function exchange(
+  fetcher: typeof fetch, client: OAuthClient, args: Record<string, string>,
+  { previous, onStatus }: { previous?: string; onStatus?: (status: number) => void } = {},
+): Promise<Tokens> {
   const body = new URLSearchParams({ ...args, resource, client_id: client.id });
   if (client.secret) body.set("client_secret", client.secret);
   const tokenEndpoint = client.tokenEndpoint === clerkToken ? clerkToken : authUrl(client.tokenEndpoint);
-  const result = record(await (await request(fetcher, tokenEndpoint, { method: "POST", body })).json());
+  const result = record(await (await request(fetcher, tokenEndpoint, { method: "POST", body }, onStatus)).json());
   if (typeof result.access_token !== "string" || !result.access_token) throw new Error("Token exchange failed");
   const lifetime = Number(result.expires_in ?? 300);
   if (!Number.isFinite(lifetime) || lifetime <= 0) throw new Error("Invalid token lifetime");
@@ -153,18 +157,23 @@ type Tools = {
   jobs_wait: { jobs: { index: number; job_id: string }[]; timeout_seconds: 0 };
 };
 
-export function mcp(fetcher: typeof fetch, token: string) {
+type McpMethod = "initialize" | "notifications/initialized" | "tools/call";
+
+export function mcp(fetcher: typeof fetch, token: string, observe?: (method: McpMethod, status: number | null) => void) {
   let session: string | null = null;
   let protocol = "2025-06-18";
   let initialized = false;
   let counter = 0;
-  async function post(method: string, params?: unknown, id?: number) {
+  async function post(method: McpMethod, params?: unknown, id?: number) {
+    observe?.(method, null);
     const headers = new Headers({
       Authorization: "Bearer " + token, "Content-Type": "application/json",
       Accept: "application/json, text/event-stream", "MCP-Protocol-Version": protocol,
     });
     if (session) headers.set("Mcp-Session-Id", session);
-    const response = await request(fetcher, resource, { method: "POST", headers, body: JSON.stringify({ jsonrpc: "2.0", method, params, id }) });
+    const response = await request(fetcher, resource, {
+      method: "POST", headers, body: JSON.stringify({ jsonrpc: "2.0", method, params, id }),
+    }, observe && ((status) => observe(method, status)));
     session = response.headers.get("mcp-session-id") ?? session;
     if (id === undefined) {
       await response.body?.cancel();

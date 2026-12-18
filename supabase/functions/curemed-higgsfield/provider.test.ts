@@ -112,7 +112,7 @@ Deno.test("Clerk discovery, registration, PKCE, code exchange and refresh use pi
   const refreshed = await exchange(fetcher, client, {
     grant_type: "refresh_token",
     refresh_token: "refresh",
-  }, "refresh");
+  }, { previous: "refresh" });
   assertEquals(refreshed.access, "new-access");
   assertEquals(refreshed.refresh, "refresh");
   assertEquals(calls, [

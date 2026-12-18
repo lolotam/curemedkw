@@ -25,6 +25,13 @@ type Job = {
 };
 type ConnectionRow = { connection_id: string | null; sealed: string | null; generation: string };
 type ExpectedBinding = { p_generation: string; p_connection_id: string | null };
+const mcpFinishStages = {
+  initialize: "mcp_initialize",
+  "notifications/initialized": "mcp_initialized",
+  "tools/call": "mcp_profile",
+} as const;
+type FinishStage = typeof mcpFinishStages[keyof typeof mcpFinishStages]
+  | "state_consume" | "open_or_config" | "token_exchange" | "profile_validation" | "binding_read" | "seal" | "save";
 class Refusal extends Error {}
 
 const since = (ms = 0) => new Date(Date.now() + ms).toISOString();
@@ -79,20 +86,24 @@ async function downloadImage(fetcher: typeof fetch, url: URL, headers: Record<st
 
 export function createHandler(db: SupabaseClient, configuration: () => Config, fetcher = fetch, identify = adminCallerId) {
   const connection = () => db.from(tables.connection);
-  const loadConnection = async (): Promise<ConnectionRow> => {
-    const row = read(await connection().select("connection_id,sealed,generation").eq("singleton", true).single());
+  const loadConnection = async (onStatus?: (status: number) => void): Promise<ConnectionRow> => {
+    const result = await connection().select("connection_id,sealed,generation").eq("singleton", true).single();
+    onStatus?.(result.status);
+    const row = read(result);
     if (!row) throw new Error("Connection state missing");
     return row;
   };
 
   async function changeConnection(
     expected: ExpectedBinding, id: string | null, sealed: string | null,
-    reauthorization?: { previous: string; sealed: string },
+    { reauthorization, onStatus }: { reauthorization?: { previous: string; sealed: string }; onStatus?: (status: number) => void } = {},
   ) {
-    const result = read(await db.rpc("curemed_higgsfield_change_connection", {
+    const response = await db.rpc("curemed_higgsfield_change_connection", {
       ...expected, p_new_connection_id: id, p_sealed: sealed,
       ...(reauthorization && { p_expected_sealed: reauthorization.previous, p_reauthorized_sealed: reauthorization.sealed }),
-    }));
+    });
+    onStatus?.(response.status);
+    const result = read(response);
     if (result === "reauthorized") return expected.p_connection_id;
     if (result !== "ok") throw new Refusal(result);
     return id;
@@ -114,7 +125,7 @@ export function createHandler(db: SupabaseClient, configuration: () => Config, f
       if (!claimed) throw new Refusal("refresh_in_progress");
       try {
         const refresh = credential.tokens.refresh;
-        const tokens = await exchange(fetcher, credential.client, { grant_type: "refresh_token", refresh_token: refresh }, refresh);
+        const tokens = await exchange(fetcher, credential.client, { grant_type: "refresh_token", refresh_token: refresh }, { previous: refresh });
         credential = { ...credential, tokens };
         const saved = read(await connection().update({
           sealed: await crypt.seal(credential, stored.connection_id), refresh_lease: null, refresh_until: null,
@@ -230,8 +241,74 @@ export function createHandler(db: SupabaseClient, configuration: () => Config, f
     return { id: row.id, credits: quote.credits, adjusted: quote.adjusted, expiresAt };
   }
 
+  async function finishOAuth(body: Record<string, unknown>, owner: string) {
+    let stage: FinishStage = "open_or_config";
+    let status: number | null = null;
+    function step(next: FinishStage) {
+      stage = next;
+      status = null;
+    }
+    function observeStatus(value: number | null) {
+      // PostgREST reports status 0 when no HTTP response arrived.
+      status = value !== null && Number.isInteger(value) && value >= 100 && value <= 599 ? value : null;
+    }
+    try {
+      const config = configuration();
+      step("state_consume");
+      if (typeof body.state !== "string" || !/^[\w-]{43}$/.test(body.state) ||
+          typeof body.code !== "string" || !body.code || body.code.length > 2048) throw new Refusal("oauth_failed");
+      const consumed = await db.from(tables.states).delete().eq("id", body.state).eq("owner_id", owner)
+        .gt("expires_at", since()).select("sealed").maybeSingle();
+      observeStatus(consumed.status);
+      const state = read(consumed);
+      if (!state) throw new Refusal("oauth_failed");
+      step("open_or_config");
+      const crypt = await vault(config.key);
+      const pending = await crypt.open<{ verifier: string; client: OAuthClient; callback: string; expected: ExpectedBinding }>(
+        state.sealed, body.state + owner,
+      );
+      if (callbackUrl(config.callback)?.href !== pending.callback) throw new Refusal("oauth_failed");
+      step("token_exchange");
+      const tokens = await exchange(fetcher, pending.client, {
+        grant_type: "authorization_code", code: body.code, code_verifier: pending.verifier, redirect_uri: pending.callback,
+      }, { onStatus: observeStatus });
+      const profile = await mcp(fetcher, tokens.access, (method, httpStatus) => {
+        step(mcpFinishStages[method]);
+        observeStatus(httpStatus);
+      }).call("get_profile", {});
+      step("profile_validation");
+      const profileId = profile.id;
+      if (typeof profileId !== "string" || !profileId.trim()) throw new Refusal("account_identity_unverified");
+      const credential: Connection = { client: pending.client, tokens, profileId };
+      step("binding_read");
+      const binding = await loadConnection(observeStatus);
+      if (binding.generation !== pending.expected.p_generation || binding.connection_id !== pending.expected.p_connection_id) {
+        throw new Refusal("connection_changed");
+      }
+      let reauthorization;
+      if (binding.connection_id && binding.sealed) {
+        step("open_or_config");
+        const previous = await crypt.open<Connection>(binding.sealed, binding.connection_id);
+        if (previous.profileId === profileId) {
+          step("seal");
+          reauthorization = { previous: binding.sealed, sealed: await crypt.seal(credential, binding.connection_id) };
+        }
+      }
+      step("seal");
+      const id = crypto.randomUUID();
+      const sealed = await crypt.seal(credential, id);
+      step("save");
+      const connectionId = await changeConnection(pending.expected, id, sealed, { reauthorization, onStatus: observeStatus });
+      return { connected: true, connectionId };
+    } catch (error) {
+      console.error({ stage, status });
+      throw error;
+    }
+  }
+
   async function handle(req: Request, owner: string, headers: Record<string, string>) {
     const body = record(await req.json().catch(() => null));
+    if (body.action === "finish") return finishOAuth(body, owner);
     const config = configuration();
     switch (body.action) {
       case "connection": {
@@ -256,39 +333,6 @@ export function createHandler(db: SupabaseClient, configuration: () => Config, f
         }));
         if (saved !== "ok") throw new Refusal(saved);
         return { url: pending.url };
-      }
-      case "finish": {
-        if (typeof body.state !== "string" || !/^[\w-]{43}$/.test(body.state) ||
-            typeof body.code !== "string" || !body.code || body.code.length > 2048) throw new Refusal("oauth_failed");
-        const state = read(await db.from(tables.states).delete().eq("id", body.state).eq("owner_id", owner)
-          .gt("expires_at", since()).select("sealed").maybeSingle());
-        if (!state) throw new Refusal("oauth_failed");
-        const crypt = await vault(config.key);
-        const pending = await crypt.open<{ verifier: string; client: OAuthClient; callback: string; expected: ExpectedBinding }>(
-          state.sealed, body.state + owner,
-        );
-        if (callbackUrl(config.callback)?.href !== pending.callback) throw new Refusal("oauth_failed");
-        const tokens = await exchange(fetcher, pending.client, {
-          grant_type: "authorization_code", code: body.code, code_verifier: pending.verifier, redirect_uri: pending.callback,
-        });
-        const profile = await mcp(fetcher, tokens.access).call("get_profile", {});
-        const profileId = profile.id;
-        if (typeof profileId !== "string" || !profileId.trim()) throw new Refusal("account_identity_unverified");
-        const credential: Connection = { client: pending.client, tokens, profileId };
-        const binding = await loadConnection();
-        if (binding.generation !== pending.expected.p_generation || binding.connection_id !== pending.expected.p_connection_id) {
-          throw new Refusal("connection_changed");
-        }
-        let reauthorization;
-        if (binding.connection_id && binding.sealed) {
-          const previous = await crypt.open<Connection>(binding.sealed, binding.connection_id);
-          if (previous.profileId === profileId) {
-            reauthorization = { previous: binding.sealed, sealed: await crypt.seal(credential, binding.connection_id) };
-          }
-        }
-        const id = crypto.randomUUID();
-        const connectionId = await changeConnection(pending.expected, id, await crypt.seal(credential, id), reauthorization);
-        return { connected: true, connectionId };
       }
       case "disconnect":
         await changeConnection(expectedBinding(body), null, null);
