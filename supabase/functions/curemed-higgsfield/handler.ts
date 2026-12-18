@@ -3,7 +3,7 @@ import { adminCallerId } from "../_shared/caller-auth.ts";
 import { corsHeaders, isAllowedOrigin } from "../_shared/cors.ts";
 import { type Connection, type OAuthClient, exchange, https, mcp, randomString, record, startOAuth, uuid, vault } from "./provider.ts";
 import {
-  InvalidModel, isQuotableModelId, jobOutcome, modelPage, modelSpec, quoteDetails, submittedIds, validatedFolderId, validatedSettings,
+  InvalidModel, isQuotableModelId, jobOutcome, modelPage, modelSpec, quoteDetails, submittedIds, svgRejectsReferences, validatedFolderId, validatedSettings,
 } from "./schema.ts";
 
 const tables = {
@@ -127,14 +127,22 @@ export function createHandler(db: SupabaseClient, configuration: () => Config, f
     return { ...mcp(fetcher, credential.tokens.access), id: stored.connection_id, generation: stored.generation };
   }
 
-  async function reference(config: Config, productId: unknown, input: unknown) {
+  async function savedReferences(config: Config, productId: unknown, inputs: unknown[], includeGallery: boolean) {
     const id = requireId(productId);
-    const product = read(await db.from("products").select("main_image").eq("id", id).maybeSingle());
-    const url = https(product?.main_image);
-    if (!url || !config.referenceHosts.includes(url.hostname) || url.search || url.hash || url.href !== https(input)?.href) {
-      throw new Refusal("invalid_reference");
+    const product = read(await db.from("products").select("main_image,gallery").eq("id", id).maybeSingle());
+    const gallery: unknown[] = includeGallery && Array.isArray(product?.gallery) ? product.gallery : [];
+    const trustedUrl = (input: unknown) => {
+      const url = https(input);
+      return url && config.referenceHosts.includes(url.hostname) && !/[?#]/.test(url.href) ? url.href : null;
+    };
+    const saved = new Set([product?.main_image, ...gallery].map(trustedUrl));
+    const urls = new Set<string>();
+    for (const input of inputs) {
+      const url = trustedUrl(input);
+      if (!url || !saved.has(url) || urls.has(url)) throw new Refusal("invalid_reference");
+      urls.add(url);
     }
-    return url.href;
+    return [...urls];
   }
 
   async function getJob(id: string, owner: string): Promise<Job | null> {
@@ -184,15 +192,28 @@ export function createHandler(db: SupabaseClient, configuration: () => Config, f
     } catch {
       throw new Refusal("invalid_settings");
     }
-    const hasReference = body.reference !== undefined;
-    if (id === "gpt_image_2_6" && settings.output_format === "svg" && hasReference) {
+    const hasSingleReference = body.reference !== undefined;
+    const hasReferenceList = body.references !== undefined;
+    if (hasReferenceList && (hasSingleReference || !Array.isArray(body.references) || !body.references.length)) {
+      throw new Refusal("invalid_reference");
+    }
+    const references: unknown[] = Array.isArray(body.references) ? body.references : hasSingleReference ? [body.reference] : [];
+    if (references.length && settings.output_format === "svg" && svgRejectsReferences(spec)) {
       throw new Refusal("svg_output_with_reference");
     }
     const slot = spec.referenceRoles.find((item) => item.role === body.role);
-    if ((hasReference && !slot) || (!hasReference && spec.referenceRoles.some((item) => item.required))) {
+    if (references.length ? !slot || references.length < slot.min || references.length > slot.max
+      : spec.referenceRoles.some((item) => item.required)) {
       throw new Refusal("invalid_reference");
     }
-    const medias = slot && hasReference ? [{ role: slot.role, value: await reference(config, body.productId, body.reference) }] : undefined;
+    if (id === "ideogram_vector" && settings.operation === "vectorize") {
+      if (references.length !== 1) throw new Refusal("invalid_reference");
+      if (settings.batch_size !== undefined && settings.batch_size !== 1) throw new Refusal("invalid_settings");
+    }
+    const medias = slot && references.length
+      ? (await savedReferences(config, body.productId, references, hasReferenceList))
+        .map((value) => ({ role: slot.role, value }))
+      : undefined;
     const quote = quoteDetails(await provider.call("estimate_image_cost", {
       params: {
         ...settings, model: id, prompt,

@@ -23,7 +23,10 @@ vi.mock("@supabase/supabase-js", () => ({
 const model: Model = {
   id: "second", name: "Second model",
   fields: [{ name: "quality", type: "number", min: 1, max: 5, default: 2 }],
-  referenceRoles: [{ role: "image", required: true }, { role: "end_image", required: true }],
+  referenceRoles: [
+    { role: "image", required: true, min: 1, max: 1 },
+    { role: "end_image", required: true, min: 1, max: 1 },
+  ],
 };
 const reference = "https://catalog.example/product.png";
 const output = "https://cdn.example/banner.png";
@@ -223,7 +226,7 @@ it.each(["png", "svg"])("blocks a PNG reference with SVG output when the catalog
     model: () => ok({
       id: modelId, name: "GPT Image",
       fields: [{ name: "output_format", type: "string", options: ["png", "svg"], default: defaultFormat }],
-      referenceRoles: [{ role: "image", required: false }],
+      referenceRoles: [{ role: "image", required: false, min: 0, max: 1 }],
     }),
   });
   renderAdmin(<HiggsfieldBanner productId="product" referenceUrl={reference} onSelect={vi.fn()} />);

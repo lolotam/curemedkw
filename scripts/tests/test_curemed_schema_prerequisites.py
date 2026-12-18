@@ -46,20 +46,20 @@ class SchemaPrerequisiteTests(unittest.TestCase):
             self.assertEqual(item["gitBlob"], blob, item["path"])
 
     def test_inventory_extends_previous_release_in_order(self):
-        previous = json.loads((ROOT / "docs/releases/curemed-schema-20261217b.json").read_bytes())
-        self.assertEqual(self.items[:-2], previous["migrations"])
+        previous = json.loads((ROOT / "docs/releases/curemed-schema-20261218.json").read_bytes())
+        self.assertEqual(self.items[:-1], previous["migrations"])
         self.assertEqual(
-            [(item["ordinal"], item["filename"]) for item in self.items[-2:]],
-            [(31, "20261218000100_landing_builder.sql"), (32, "20261218000200_curemed_higgsfield.sql")],
+            [(item["ordinal"], item["filename"]) for item in self.items[-1:]],
+            [(33, "20261219000100_product_atlas.sql")],
         )
 
-    def test_shipa_sandbox_manifest_uses_current_inventory_without_higgsfield(self):
+    def test_shipa_sandbox_manifest_uses_current_inventory_without_studio_functions(self):
         self.manifest = json.loads((ROOT / "ops/shipa-sync.sandbox.manifest.example.json").read_bytes())
-        self.assertNotIn("curemed-higgsfield", self.manifest["deployFunctions"])
+        self.assertTrue({"curemed-higgsfield", "product-atlas"}.isdisjoint(self.manifest["deployFunctions"]))
         self.assertTrue(self.verify()["schemaReady"])
 
     def test_previous_inventory_declaration_is_refused_before_database_read(self):
-        self.manifest["schemaPrerequisites"]["inventory"] = "docs/releases/curemed-schema-20261217b.json"
+        self.manifest["schemaPrerequisites"]["inventory"] = "docs/releases/curemed-schema-20261218.json"
         with self.assertRaisesRegex(checks.SchemaReadinessError, "declaration_invalid"):
             self.verify()
         self.reader.assert_not_called()
@@ -72,7 +72,7 @@ class SchemaPrerequisiteTests(unittest.TestCase):
         result = self.verify()
         self.assertTrue(result["schemaReady"])
         self.assertFalse(result["schemaActivated"])
-        self.assertEqual(result["verifiedMigrations"], 32)
+        self.assertEqual(result["verifiedMigrations"], 33)
         self.reader.assert_called_once_with("curemed-db", [x["filename"] for x in self.items])
 
     def test_missing_checksum_or_ledger_row_refuses(self):
@@ -98,7 +98,7 @@ class SchemaPrerequisiteTests(unittest.TestCase):
         self.reader.assert_not_called()
 
     def test_schema_dependent_functions_require_a_declaration(self):
-        for function in ("shipa-admin", "curemed-higgsfield"):
+        for function in ("shipa-admin", "curemed-higgsfield", "product-atlas"):
             with self.subTest(function=function):
                 manifest = {"deployFunctions": ["_shared", function]}
                 with self.assertRaisesRegex(checks.SchemaReadinessError, "declaration_required"):
@@ -155,7 +155,7 @@ class SchemaPrerequisiteTests(unittest.TestCase):
         query = process.call_args.args[0][-1]
         self.assertIn("octet_length(checksum)", query)
         self.assertIn("octet_length(filename)", query)
-        self.assertIn("LIMIT 33", query)
+        self.assertIn("LIMIT 34", query)
         self.assertEqual(process.call_args.kwargs.get("stderr"), checks.subprocess.DEVNULL)
         self.assertNotIn("capture_output", process.call_args.kwargs)
 

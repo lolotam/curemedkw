@@ -31,7 +31,7 @@ class AppDeploymentContractTests(unittest.TestCase):
                          "persist_kong_cors", "deploy_functions", "apply_migrations"]:
             self.assertLess(gate, lines.index(mutation))
         self.assertEqual(self.manifest.get("schemaPrerequisites", {}).get("inventory"),
-                         "docs/releases/curemed-schema-20261218.json")
+                         "docs/releases/curemed-schema-20261219.json")
 
     def test_mailbox_consumers_and_server_configuration(self):
         functions = {item["name"]: item for item in self.manifest["edgeFunctions"]}
@@ -73,6 +73,25 @@ class AppDeploymentContractTests(unittest.TestCase):
         for name in function["optionalSecrets"]:
             self.assertNotIn(name, self.manifest["requiredSecrets"])
             self.assertNotIn(name, self.manifest["defaults"])
+
+    def test_product_atlas_deploys_with_optional_studio_configuration(self):
+        functions = {item["name"]: item for item in self.manifest["edgeFunctions"]}
+        function = functions["product-atlas"]
+        self.assertTrue({"_shared", "curemed-higgsfield", "product-atlas"}.issubset(self.manifest["deployFunctions"]))
+        self.assertFalse(function["verifyJwt"])
+        self.assertEqual(set(function["methods"]), {"POST", "OPTIONS"})
+        self.assertEqual(set(function["requiredSecrets"]), {"SUPABASE_URL", "SUPABASE_SERVICE_ROLE_KEY"})
+        self.assertEqual(set(function["optionalSecrets"]), {
+            "ATLASCLOUD_API_KEY",
+            "SUPABASE_PUBLIC_URL",
+            "CUREMED_PRODUCT_ATLAS_REFERENCE_HOSTS",
+            "CUREMED_PRODUCT_ATLAS_OUTPUT_HOSTS",
+        })
+        for name in function["optionalSecrets"]:
+            self.assertNotIn(name, self.manifest["defaults"])
+        self.assertTrue((set(function["optionalSecrets"]) - {"ATLASCLOUD_API_KEY"})
+                        .isdisjoint(self.manifest["requiredSecrets"]))
+        self.assertIn("ATLASCLOUD_API_KEY", functions["atlascloud-models"]["requiredSecrets"])
 
     def test_model_sync_dependencies_and_their_runtime_secrets_are_deployed(self):
         functions = {item["name"]: item for item in self.manifest["edgeFunctions"]}

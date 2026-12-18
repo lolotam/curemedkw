@@ -19,7 +19,12 @@ export type Field = {
 type FolderField = Field & {
   name: "folder_id"; type: "string"; required: "optional"; default?: string | null;
 };
-export type ReferenceRole = { role: "image" | "start_image" | "end_image"; required: boolean };
+export type ReferenceRole = {
+  role: "image" | "start_image" | "end_image";
+  required: boolean;
+  min: number;
+  max: number;
+};
 export type Model = {
   id: string; name: string; fields: Field[]; referenceRoles: ReferenceRole[];
   folderField?: FolderField;
@@ -214,31 +219,70 @@ function referenceSpec(medias: unknown): Pick<Model, "referenceRoles" | "unsuppo
   const unsupported = { referenceRoles: [], unsupportedReference: true as const };
   if (medias === undefined) return { referenceRoles: [] };
   if (!Array.isArray(medias) || medias.length > maxItems) return unsupported;
-  const optional = new Set<ReferenceRole["role"]>();
-  let requiredRoles: ReferenceRole["role"][] | undefined;
+  const optional = new Map<ReferenceRole["role"], ReferenceRole>();
+  let requiredRoles: Map<ReferenceRole["role"], ReferenceRole> | undefined;
   for (const entry of medias) {
     const media = record(entry);
-    const { type, min = 0, max = maxItems, required = false, roles: candidates = ["image"] } = media;
+    const { type, min = 0, max, required = false, roles: candidates = ["image"], description } = media;
     if (typeof type !== "string" || !/^[a-z][a-z0-9_]{0,79}$/.test(type) || typeof required !== "boolean" ||
-        !validCount(min) || !validCount(max) || min > max ||
+        !validCount(min) || (max !== undefined && (!validCount(max) || min > max)) ||
         !Array.isArray(candidates) || !candidates.length || candidates.length > maxItems ||
         candidates.some((role) => typeof role !== "string" || !/^[a-z][a-z0-9_]{0,79}$/.test(role))) return unsupported;
-    const roles = type === "image" && max >= 1
-      ? candidates.map((role) => role === "image_references" ? "image" : role).filter(isReferenceRole)
-      : [];
-    if (required || min > 0) {
-      if (requiredRoles || min > 1 || !roles.length) return unsupported;
-      requiredRoles = roles;
+
+    const roles = new Map<ReferenceRole["role"], ReferenceRole>();
+    // Catalog descriptions may encode per-role limits even when structured counts are absent.
+    const descriptions = new Map<string, string>();
+    if (typeof description === "string") {
+      for (const text of description.replace(/^Media roles:\s*/i, "").split(/\s+\|\s+/)) {
+        const match = text.match(/^([a-z][a-z0-9_]*)\s+[\u2013\u2014-]\s+(.+)$/);
+        if (match) descriptions.set(match[1], match[2]);
+      }
+    }
+    let needsMedia = required || min > 0;
+    for (const candidate of candidates) {
+      const role = candidate === "image_references" ? "image" : candidate;
+      const clause = descriptions.get(candidate) ?? "";
+      const exactlyOne = /\bexactly one(?: (?:source )?image)?(?:[.;]| (?:is required|whose|to)\b|\)(?=\s*(?:[.;]|$)))/i.test(clause);
+      const roleMin = Math.max(min, required || exactlyOne ? 1 : 0);
+      needsMedia ||= roleMin > 0;
+      if (type !== "image" || !isReferenceRole(role)) continue;
+      const limits = [...clause.matchAll(/\(array,\s*max\s+(\d+)\)|(?:\bat most\s+|\(max\s+)(\d+)\b/gi)]
+        .map((match) => Number(match[1] ?? match[2]));
+      if (limits.some((limit) => !validCount(limit))) return unsupported;
+      if (validCount(max)) limits.push(max);
+      if (exactlyOne) limits.push(1);
+      const roleMax = limits.length ? Math.min(...limits) : Math.max(1, roleMin);
+      if (roleMin > roleMax) return unsupported;
+      if (roleMax === 0) continue;
+      const previous = roles.get(role);
+      roles.set(role, {
+        role, required: roleMin > 0,
+        min: Math.max(roleMin, previous?.min ?? 0),
+        max: Math.min(roleMax, previous?.max ?? roleMax),
+      });
+    }
+    if (needsMedia) {
+      if (requiredRoles) return unsupported;
+      requiredRoles = new Map([...roles].filter(([, role]) => role.required));
+      if (!requiredRoles.size || [...requiredRoles.values()].some((role) => role.min > role.max)) return unsupported;
     } else {
-      roles.forEach((role) => optional.add(role));
+      for (const [key, role] of roles) {
+        const prior = optional.get(key);
+        optional.set(key, prior ? { ...role, max: Math.min(prior.max, role.max) } : role);
+      }
     }
   }
   // A descriptor's roles are alternatives for the same media slot.
-  return { referenceRoles: [...new Set(requiredRoles ?? optional)].map((role) => ({ role, required: !!requiredRoles })) };
+  return { referenceRoles: [...(requiredRoles ?? optional).values()] };
 }
 
 function validCount(value: unknown): value is number {
   return typeof value === "number" && Number.isInteger(value) && value >= 0 && value <= maxItems;
+}
+
+export function svgRejectsReferences(model: Model): boolean {
+  return model.id === "gpt_image_2_6" || model.fields.some((field) =>
+    field.name === "output_format" && /\bSVG does not accept reference images\b/i.test(field.description ?? ""));
 }
 
 export function settingDefault(field: Field): unknown {
@@ -264,6 +308,7 @@ function safeValue(value: unknown, depth = 0, budget = { left: 100_000 }): value
 function validSettingValue(field: Field, value: unknown): value is SettingValue {
   if (value === null) return field.nullable === true;
   if (!safeValue(value) || !withinBounds(field, value)) return false;
+  if (field.name === "batch_size" && field.type === "number" && !Number.isInteger(value)) return false;
   if (field.type === "object_array") {
     return Array.isArray(value) && value.every((item) => item !== null && typeof item === "object" && !Array.isArray(item));
   }
