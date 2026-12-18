@@ -1,6 +1,6 @@
 import { assert, assertEquals, assertRejects, assertThrows } from "jsr:@std/assert@1";
 import { createHandler } from "./handler.ts";
-import { referenceHosts, vault } from "./provider.ts";
+import { type Connection, referenceHosts, vault } from "./provider.ts";
 import { modelSpec, validatedSettings } from "./schema.ts";
 
 type Row = Record<string, unknown>;
@@ -12,6 +12,13 @@ const output = "https://cdn.example/results/image.png";
 const secondOutput = "https://cdn.example/results/second.png";
 const callback = "https://curemed.example/admin/models";
 const appOrigin = "https://curemedkw.com";
+const clerkIssuer = "https://higgsfield.ai/_clerk";
+const clerkMetadata = {
+  issuer: clerkIssuer,
+  authorization_endpoint: clerkIssuer + "/oauth/authorize",
+  token_endpoint: clerkIssuer + "/oauth/token",
+  registration_endpoint: clerkIssuer + "/oauth/register",
+};
 
 const mockClient = "test-credential";
 const mockRefresh = "test-refresh";
@@ -169,11 +176,14 @@ function fixture(configuredHosts = ["catalog.example"], mainImage = reference, c
   } as unknown as Parameters<typeof createHandler>[0];
   const requests: { name: string; args: Row }[] = [];
   const oauthCalls: URLSearchParams[] = [];
+  const providerUrls: string[] = [];
   let brokenGeneration = false;
   let generationRejected = false;
   let brokenSetup: string | undefined;
   let profile: Row = { id: "profile-1", email: "shared@example.test" };
   let profileReply: ((id: number) => Response) | undefined;
+  let clerk = false;
+  let clerkClaims: Row = { sub: "profile-1", email: "shared@example.test" };
   let refreshable = true;
   const gates = new Map<string, { enter: () => void; resume: Promise<void> }>();
   const pause = (stage: string) => {
@@ -197,8 +207,12 @@ function fixture(configuredHosts = ["catalog.example"], mainImage = reference, c
   const providerReplies = new Map<string, () => Response>();
   const fetcher: typeof fetch = async (input, init) => {
     const url = String(input);
+    providerUrls.push(url);
     assertEquals(init?.redirect, "error");
-    if (url.endsWith("/oauth-protected-resource")) return Response.json({ authorization_servers: ["https://fnf-device-auth.higgsfield.ai"] });
+    if (url.endsWith("/oauth-protected-resource")) {
+      return Response.json({ authorization_servers: [clerk ? clerkIssuer : "https://fnf-device-auth.higgsfield.ai"] });
+    }
+    if (url === "https://higgsfield.ai/.well-known/oauth-authorization-server/_clerk") return Response.json(clerkMetadata);
     if (url.endsWith("/oauth-authorization-server")) return Response.json({
       authorization_endpoint: "https://fnf-device-auth.higgsfield.ai/authorize",
       token_endpoint: "https://fnf-device-auth.higgsfield.ai/token",
@@ -222,11 +236,19 @@ function fixture(configuredHosts = ["catalog.example"], mainImage = reference, c
         expires_in: refreshing ? 3600 : 30,
       });
     }
+    if (url === clerkIssuer + "/oauth/userinfo") {
+      assertEquals(init?.method, "GET");
+      assertEquals([...new Headers(init?.headers)], [["authorization", "Bearer test-access"]]);
+      assertEquals(init?.body, undefined);
+      assert(init?.signal instanceof AbortSignal && !init.signal.aborted);
+      return providerReplies.get("userinfo")?.() ?? Response.json(clerkClaims);
+    }
     if (url === output) return new Response(Uint8Array.of(137, 80, 78, 71), { headers: { "Content-Type": "image/png" } });
     assertEquals(url, "https://mcp.higgsfield.ai/mcp");
     const headers = new Headers(init?.headers);
     const rpc = JSON.parse(String(init?.body));
     const stage = rpc.params?.name ?? rpc.method;
+    if (clerk) assertEquals(headers.get("authorization"), refreshable ? "Bearer test-rotated-access" : "Bearer test-access");
     await waitAt(stage);
     const reply = providerReplies.get(stage);
     if (reply) return reply();
@@ -300,6 +322,10 @@ function fixture(configuredHosts = ["catalog.example"], mainImage = reference, c
   const start = async (owner?: string) => {
     const started = await json("connect", await snapshot(), owner);
     const authorization = new URL(started.url);
+    if (clerk) {
+      assertEquals(authorization.origin + authorization.pathname, clerkMetadata.authorization_endpoint);
+      assert(authorization.searchParams.get("scope")?.split(" ").includes("openid"));
+    }
     assertEquals(authorization.searchParams.get("code_challenge_method"), "S256");
     assert(authorization.searchParams.get("code_challenge"));
     return { state: authorization.searchParams.get("state"), code: "test-code" };
@@ -316,13 +342,15 @@ function fixture(configuredHosts = ["catalog.example"], mainImage = reference, c
     productId: product, reference, role: "image", ...override,
   });
   return {
-    handle, send, json, start, connect, quote, snapshot, requests, oauthCalls, tables, pause, authChecks: () => authChecks,
+    handle, send, json, start, connect, quote, snapshot, requests, oauthCalls, providerUrls, tables, pause, authChecks: () => authChecks,
     databaseFailures, providerReplies, connectionWrites: () => connectionWrites,
     failReceipts: (count: number) => { receiptFailures = count; },
     receiptWrites: () => receiptWrites,
     failSetup: (stage?: string) => { brokenSetup = stage; },
     setProfile: (value: Row) => { profile = value; },
     setProfileReply: (reply: (id: number) => Response) => { profileReply = reply; },
+    useClerk: (value = true) => { clerk = value; },
+    setClerkClaims: (value: Row) => { clerkClaims = value; },
     disableRefresh: () => { refreshable = false; },
     loseResponse: () => { brokenGeneration = true; },
     rejectGeneration: () => { generationRejected = true; },
@@ -964,6 +992,106 @@ async function withDiagnosticLogs(run: (logs: unknown[][]) => Promise<void>) {
     console.error = original;
   }
 }
+
+Deno.test("Clerk OAuth uses UserInfo to bind the exact subject and the access token to list models", async () => {
+  const t = fixture();
+  t.useClerk();
+  t.disableRefresh();
+  const sub = "  Opaque:Subject/01  ";
+  t.setClerkClaims({ sub, iss: clerkIssuer, email: diagnosticSecret });
+  await withDiagnosticLogs(async (logs) => {
+    await t.connect();
+    assertEquals(t.providerUrls, [
+      "https://mcp.higgsfield.ai/.well-known/oauth-protected-resource",
+      "https://higgsfield.ai/.well-known/oauth-authorization-server/_clerk",
+      clerkMetadata.registration_endpoint,
+      clerkMetadata.token_endpoint,
+      clerkIssuer + "/oauth/userinfo",
+    ]);
+    const binding = t.tables.get("curemed_higgsfield_connection")![0];
+    assert(!String(binding.sealed).includes(sub));
+    const credential = await (await vault(btoa("x".repeat(32)))).open<Connection>(String(binding.sealed), String(binding.connection_id));
+    assertEquals(credential.identity, { source: "clerk_userinfo", id: sub });
+    assertEquals(credential.profileId, undefined);
+    assert(!JSON.stringify(credential).includes(diagnosticSecret));
+    assertEquals(await t.json("models"), { items: [{ id: sampleModel.id, name: sampleModel.name }], next: "page-2" });
+    assertEquals(t.requests.map(({ name }) => name), ["models_list"]);
+    assertEquals(t.oauthCalls.length, 1);
+    assertEquals(logs, []);
+  });
+});
+
+Deno.test("Clerk UserInfo failures consume state without saving a connection or leaking provider data", async () => {
+  const cases: [() => Response, number | null, string][] = [
+    [() => new Response(diagnosticSecret, { status: 401 }), 401, "provider_unavailable"],
+    [() => new Response(null, { status: 302, headers: { Location: diagnosticSecret } }), 302, "provider_unavailable"],
+    [() => { throw new TypeError(diagnosticSecret); }, null, "provider_unavailable"],
+    [() => new Response(diagnosticSecret), 200, "provider_unavailable"],
+    ...[
+      { email: diagnosticSecret },
+      { sub: "" },
+      { sub: " \t " },
+      { sub: 123 },
+      { sub: "profile-1", iss: clerkIssuer + "/" },
+      { sub: "profile-1", iss: null },
+      { sub: "profile-1", error: diagnosticSecret },
+    ].map((claims): [() => Response, number, string] => [
+      () => Response.json(claims), 200, "account_identity_unverified",
+    ]),
+  ];
+  await withDiagnosticLogs(async (logs) => {
+    for (const [reply, status, error] of cases) {
+      const t = fixture();
+      t.useClerk();
+      t.providerReplies.set("userinfo", reply);
+      const pending = await t.start();
+      const original = await t.snapshot();
+      const response = await t.send("finish", pending);
+      assertEquals(response.status, error === "provider_unavailable" ? 502 : 400);
+      assertEquals(await response.json(), { error });
+      assertEquals(logs.splice(0), [[{ stage: "clerk_userinfo", status }]]);
+      assertEquals(await t.snapshot(), original);
+      assertEquals(t.connectionWrites(), 0);
+      assertEquals(t.providerUrls.slice(3), [clerkMetadata.token_endpoint, clerkIssuer + "/oauth/userinfo"]);
+      assertEquals((await t.json("finish", pending)).error, "oauth_failed");
+      assertEquals(t.oauthCalls.length, 1);
+      logs.length = 0;
+    }
+  });
+});
+
+Deno.test("Open jobs can be reauthorized only with the same exact identity source and ID", async () => {
+  await withDiagnosticLogs(async () => {
+    for (const initiallyClerk of [true, false]) {
+      const t = fixture();
+      t.useClerk(initiallyClerk);
+      t.disableRefresh();
+      await t.connect();
+      const quote = await t.quote();
+      assertEquals((await t.json("generate", quote)).status, "running");
+      const original = await t.snapshot();
+      const binding = t.tables.get("curemed_higgsfield_connection")![0];
+      const sealed = binding.sealed;
+
+      t.useClerk(!initiallyClerk);
+      assertEquals((await t.json("finish", await t.start())).error, "jobs_require_connection");
+      assertEquals(await t.snapshot(), original);
+      assertEquals(binding.sealed, sealed);
+
+      t.useClerk(initiallyClerk);
+      if (initiallyClerk) {
+        t.setClerkClaims({ sub: "profile-1 ", email: "shared@example.test" });
+        assertEquals((await t.json("finish", await t.start())).error, "jobs_require_connection");
+        assertEquals(await t.snapshot(), original);
+        assertEquals(binding.sealed, sealed);
+        t.setClerkClaims({ sub: "profile-1", email: "changed@example.test" });
+      }
+      assertEquals(await t.json("finish", await t.start()), { connected: true, connectionId: original.expectedConnectionId });
+      assert((await t.snapshot()).expectedGeneration !== original.expectedGeneration);
+      assertEquals((await t.json("job", { id: quote.id })).status, "running");
+    }
+  });
+});
 
 Deno.test("OAuth finish diagnostics include a reason only for failed MCP profile requests", async () => {
   const httpFailure = (status: number) => () => new Response(diagnosticSecret, {

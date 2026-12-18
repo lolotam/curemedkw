@@ -4,8 +4,9 @@ const authHosts = ["mcp.higgsfield.ai", "fnf-device-auth.higgsfield.ai"];
 const clerkIssuer = "https://higgsfield.ai/_clerk";
 const clerkDiscovery = "https://higgsfield.ai/.well-known/oauth-authorization-server/_clerk";
 const clerkAuthorize = clerkIssuer + "/oauth/authorize";
-const clerkToken = clerkIssuer + "/oauth/token";
+export const clerkToken = clerkIssuer + "/oauth/token";
 const clerkRegister = clerkIssuer + "/oauth/register";
+const clerkUserinfo = clerkIssuer + "/oauth/userinfo";
 const scope = "openid email offline_access";
 const encoder = new TextEncoder();
 export const uuid = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
@@ -78,7 +79,10 @@ export async function vault(encodedKey: string) {
 
 export type OAuthClient = { id: string; secret: string | null; tokenEndpoint: string };
 export type Tokens = { access: string; refresh: string | null; expires: number };
-export type Connection = { client: OAuthClient; tokens: Tokens; profileId?: string };
+type ConnectionIdentity =
+  | { identity: { source: "clerk_userinfo"; id: string }; profileId?: never }
+  | { identity?: never; profileId?: string };
+export type Connection = { client: OAuthClient; tokens: Tokens } & ConnectionIdentity;
 
 export async function startOAuth(fetcher: typeof fetch, callback: string, state: string, verifier: string) {
   const protectedResource = await (async () => {
@@ -145,6 +149,16 @@ export async function exchange(
     refresh: typeof result.refresh_token === "string" ? result.refresh_token : previous ?? null,
     expires: Date.now() + lifetime * 1000,
   };
+}
+
+export async function readClerkSubject(fetcher: typeof fetch, access: string, onStatus: (status: number) => void) {
+  const response = await request(fetcher, clerkUserinfo, {
+    method: "GET",
+    headers: { Authorization: `Bearer ${access}` },
+  }, onStatus);
+  const claims = record(await response.json());
+  if (Object.hasOwn(claims, "error") || (Object.hasOwn(claims, "iss") && claims.iss !== clerkIssuer)) return null;
+  return typeof claims.sub === "string" && claims.sub.trim() ? claims.sub : null;
 }
 
 type Params = Record<string, unknown>;
