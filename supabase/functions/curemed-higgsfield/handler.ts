@@ -1,7 +1,7 @@
 import type { SupabaseClient } from "npm:@supabase/supabase-js@2";
 import { adminCallerId } from "../_shared/caller-auth.ts";
 import { corsHeaders, isAllowedOrigin } from "../_shared/cors.ts";
-import { CatalogResponseError, clerkToken, type Connection, type OAuthClient, exchange, https, mcp, ProfileResponseError, randomString, readClerkSubject, record, startOAuth, uuid, vault } from "./provider.ts";
+import { CatalogResponseError, clerkToken, type Connection, type OAuthClient, exchange, https, mcp, ProfileResponseError, providerFailures, randomString, readClerkSubject, record, startOAuth, uuid, vault } from "./provider.ts";
 import {
   InvalidModel, isQuotableModelId, jobOutcome, modelPage, modelSpec, quoteDetails, submittedIds, svgRejectsReferences, validatedFolderId, validatedSettings,
 } from "./schema.ts";
@@ -42,12 +42,12 @@ function importedMediaId(payload: Record<string, unknown>): string {
   return payload.media_id;
 }
 
-// Our own fixed error messages map to fixed reasons; anything else is a fetch or timeout fault.
+// Known provider failures map to fixed reasons; anything else (network, timeout, redirect) is "transport".
 const quoteFailureReasons: Record<string, string> = {
-  "Higgsfield request failed": "http_error",
-  "Invalid Higgsfield response": "invalid_response",
-  "Higgsfield tool failed": "tool_error",
-  "Higgsfield tool returned no usable result": "malformed_payload",
+  [providerFailures.http]: "http_error",
+  [providerFailures.response]: "invalid_response",
+  [providerFailures.tool]: "tool_error",
+  [providerFailures.payload]: "malformed_payload",
   [invalidMediaId]: "invalid_media_id",
 };
 

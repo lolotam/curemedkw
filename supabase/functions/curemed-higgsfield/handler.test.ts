@@ -1377,6 +1377,8 @@ Deno.test("a failed reference import stops the quote before any estimate and log
     [() => { throw new Error(diagnosticSecret); }, "transport"],
     [toolReply({ isError: true, content: [{ type: "text", text: diagnosticSecret }] }), "tool_error"],
     [toolReply({ content: [{ type: "text", text: JSON.stringify({ media_id: diagnosticSecret }) }] }), "invalid_media_id"],
+    [(id?: number) => Response.json({ jsonrpc: "2.0", id, error: { code: -32000, message: diagnosticSecret } }), "invalid_response"],
+    [toolReply({ structuredContent: {} }), "malformed_payload"],
   ] as const;
   for (const [reply, reason] of failures) {
     await withDiagnosticLogs(async (logs) => {
@@ -1388,6 +1390,35 @@ Deno.test("a failed reference import stops the quote before any estimate and log
       assertEquals(logs, [[{ stage: "quote_media_import", status: null, reason }]]);
     });
   }
+});
+
+Deno.test("one failed import among several references stops the quote", async () => {
+  const gallery = "https://catalog.example/products/gallery.png";
+  await withDiagnosticLogs(async (logs) => {
+    const t = fixture(undefined, reference, callback, [gallery]);
+    await t.connect();
+    t.setModel({ ...sampleModel, medias: [{ type: "image", max: 2 }] });
+    let imports = 0;
+    t.providerReplies.set("media_import_url", (id?: number) => ++imports === 2
+      ? new Response(diagnosticSecret, { status: 503 })
+      : Response.json({ jsonrpc: "2.0", id, result: { structuredContent: { media_id: imported(gallery) } } }));
+    assertEquals((await t.quote({ reference: undefined, references: [gallery, reference] })).error, "provider_unavailable");
+    assertEquals(imports, 2);
+    assertEquals(t.requests.filter((call) => call.name === "estimate_image_cost"), []);
+    assertEquals(logs, [[{ stage: "quote_media_import", status: null, reason: "http_error" }]]);
+  });
+});
+
+Deno.test("an estimate tool error logs its fixed reason", async () => {
+  await withDiagnosticLogs(async (logs) => {
+    const t = fixture();
+    await t.connect();
+    t.providerReplies.set("estimate_image_cost", (id?: number) => Response.json({ jsonrpc: "2.0", id, result: {
+      isError: true, content: [{ type: "text", text: diagnosticSecret }],
+    } }));
+    assertEquals((await t.quote()).error, "provider_unavailable");
+    assertEquals(logs, [[{ stage: "quote_estimate", status: null, reason: "tool_error" }]]);
+  });
 });
 
 Deno.test("image catalog rejects ambiguous replies and reports fixed diagnostics", async () => {
