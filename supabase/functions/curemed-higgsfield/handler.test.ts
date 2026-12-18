@@ -1421,6 +1421,62 @@ Deno.test("an estimate tool error logs its fixed reason", async () => {
   });
 });
 
+Deno.test("repeat quotes in one connection import a given image once and reuse its media ID", async () => {
+  const t = fixture();
+  await t.connect();
+  await t.quote();
+  await t.quote();
+  assertEquals(t.requests.filter(({ name }) => name === "media_import_url").length, 1);
+  assertEquals(t.requests.filter(({ name }) => name === "estimate_image_cost").map(({ args }) => (args.params as Row).medias), [
+    [{ role: "image", value: imported(reference) }],
+    [{ role: "image", value: imported(reference) }],
+  ]);
+});
+
+Deno.test("a failed estimate drops cached media IDs so the next quote imports them again", async () => {
+  await withDiagnosticLogs(async (logs) => {
+    const t = fixture();
+    await t.connect();
+    t.providerReplies.set("estimate_image_cost", () => new Response("x", { status: 503 }));
+    assertEquals((await t.quote()).error, "provider_unavailable");
+    t.providerReplies.delete("estimate_image_cost");
+    assertEquals((await t.quote()).credits, 2.5);
+    assertEquals(t.requests.filter(({ name }) => name === "media_import_url").length, 2);
+    // The estimate failure is logged exactly once; the retry stays silent.
+    assertEquals(logs, [[{ stage: "quote_estimate", status: null, reason: "http_error" }]]);
+  });
+});
+
+Deno.test("reconnecting or another connection binding never reuses cached media IDs", async () => {
+  const t = fixture();
+  await t.connect();
+  await t.quote();
+  const imports = () => t.requests.filter(({ name }) => name === "media_import_url");
+  // The fixture issues a fresh binding generation and connection ID on every completed OAuth.
+  await t.connect();
+  assertEquals((await t.quote()).credits, 2.5);
+  assertEquals(imports().length, 2);
+  // Pointing the stored binding at a new generation (another account or rebind) must not share IDs either.
+  t.tables.get("curemed_higgsfield_connection")![0].generation = crypto.randomUUID();
+  assertEquals((await t.quote()).credits, 2.5);
+  assertEquals(imports().length, 3);
+});
+
+Deno.test("cached media IDs expire after six hours and their images are imported again", async () => {
+  const t = fixture();
+  await t.connect();
+  await t.quote();
+  const realNow = Date.now;
+  // Jump past the six-hour media TTL instead of waiting for it.
+  Date.now = () => realNow() + 7 * 60 * 60 * 1000;
+  try {
+    assertEquals((await t.quote()).credits, 2.5);
+  } finally {
+    Date.now = realNow;
+  }
+  assertEquals(t.requests.filter(({ name }) => name === "media_import_url").length, 2);
+});
+
 Deno.test("image catalog rejects ambiguous replies and reports fixed diagnostics", async () => {
   const result = { items: [sampleModel] };
   const reply = (id: unknown, fields: Row) => Response.json(profileRpc(id, fields));

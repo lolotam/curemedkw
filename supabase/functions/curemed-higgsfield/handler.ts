@@ -42,6 +42,10 @@ function importedMediaId(payload: Record<string, unknown>): string {
   return payload.media_id;
 }
 
+// Cached media IDs stay valid six hours; the in-memory map holds at most this many entries.
+const mediaIdTtl = 6 * 60 * 60 * 1000;
+const mediaIdCacheLimit = 500;
+
 // Known provider failures map to fixed reasons; anything else (network, timeout, redirect) is "transport".
 const quoteFailureReasons: Record<string, string> = {
   [providerFailures.http]: "http_error",
@@ -113,6 +117,9 @@ async function downloadImage(fetcher: typeof fetch, url: URL, headers: Record<st
 }
 
 export function createHandler(db: SupabaseClient, configuration: () => Config, fetcher = fetch, identify = adminCallerId) {
+  // In-memory only: each handler instance (and each test fixture) owns its own cache,
+  // keyed per connection binding so disconnects or another account never share IDs.
+  const mediaCache = new Map<string, { mediaId: string; expiresAt: number }>();
   const connection = () => db.from(tables.connection);
   const loadConnection = async (onStatus?: (status: number) => void): Promise<ConnectionRow> => {
     const result = await connection().select("connection_id,sealed,generation").eq("singleton", true).single();
@@ -279,18 +286,46 @@ export function createHandler(db: SupabaseClient, configuration: () => Config, f
       ? await savedReferences(config, body.productId, references, hasReferenceList)
       : [];
     // Higgsfield takes media IDs, not URLs, in params.medias: import each saved image first.
+    // Cache IDs per connection binding so repeat quotes skip reimporting the same image.
+    const mediaKey = (url: string) => `${provider.id}\n${provider.generation}\n${url}`;
     const medias = slot && urls.length
-      ? await diagnosed("quote_media_import", () => Promise.all(urls.map(async (url) => ({
-        role: slot.role, value: importedMediaId(await provider.call("media_import_url", { url, type: "image" })),
-      }))))
+      ? await diagnosed("quote_media_import", async () => {
+        const cached = urls.map((url) => {
+          const hit = mediaCache.get(mediaKey(url));
+          return hit && hit.expiresAt > Date.now() ? hit.mediaId : null;
+        });
+        const values = await Promise.all(urls.map(async (url, index) => cached[index] ??
+          importedMediaId(await provider.call("media_import_url", { url, type: "image" }))));
+        // Store only validated IDs; evict the oldest insertions once the cache is full.
+        urls.forEach((url, index) => {
+          if (cached[index] !== null) return;
+          // Delete first so a re-imported key moves to the newest insertion slot.
+          mediaCache.delete(mediaKey(url));
+          mediaCache.set(mediaKey(url), { mediaId: values[index], expiresAt: Date.now() + mediaIdTtl });
+          while (mediaCache.size > mediaIdCacheLimit) {
+            const oldest = mediaCache.keys().next();
+            if (oldest.done) break;
+            mediaCache.delete(oldest.value);
+          }
+        });
+        return urls.map((_, index) => ({ role: slot.role, value: values[index] }));
+      })
       : undefined;
-    const quote = quoteDetails(await diagnosed("quote_estimate", () => provider.call("estimate_image_cost", {
-      params: {
-        ...settings, model: id, prompt,
-        ...(folderId !== undefined ? { folder_id: folderId } : {}),
-        ...(medias ? { medias } : {}),
-      },
-    })));
+    const quote = quoteDetails(await diagnosed("quote_estimate", async () => {
+      try {
+        return await provider.call("estimate_image_cost", {
+          params: {
+            ...settings, model: id, prompt,
+            ...(folderId !== undefined ? { folder_id: folderId } : {}),
+            ...(medias ? { medias } : {}),
+          },
+        });
+      } catch (error) {
+        // A failed estimate may have invalidated a cached ID; drop this quote's entries so the next attempt imports fresh.
+        for (const url of urls) mediaCache.delete(mediaKey(url));
+        throw error;
+      }
+    }));
     const expiresAt = since(300_000);
     read(await db.from(tables.quotes).delete().lt("expires_at", since()));
     const row = read(await db.from(tables.quotes).insert({
