@@ -129,9 +129,11 @@ For a function-only release, back up the previous function directory and verify 
 
 ### Quote reference import
 
-Higgsfield's `estimate_image_cost` accepts uploaded media IDs in `params.medias`, not raw HTTPS URLs. Before each estimate, the function imports every selected saved product image with `media_import_url` (`type: "image"`) and sends the returned `media_id` values with the model's reference role. A missing or non-UUID `media_id` stops the quote before any estimate call. Each estimate imports the images again, so every quote adds entries to the connected account's media library.
+Higgsfield's `estimate_image_cost` accepts uploaded media IDs in `params.medias`, not raw HTTPS URLs. Before each estimate, the function imports every selected saved product image with `media_import_url` (`type: "image"`) and sends the returned `media_id` values with the model's reference role. A missing or non-UUID `media_id` stops the quote before any estimate call. Each estimate imports the images again. The provider may keep each import in the connected account's media library.
 
-A failed import or estimate returns `provider_unavailable` and logs only `stage` (`quote_media_import` or `quote_estimate`), `status: null` and `reason: "provider_failed"`. In the live product studio, select saved images, give consent and request an estimate. A credit quote and the Generate button confirm the fix. An estimate spends no credits. Do not click Generate without the account owner's approval.
+A failed import or estimate returns `provider_unavailable` and logs only `stage` (`quote_media_import` or `quote_estimate`), `status: null` and `reason`. The reasons are `http_error` (a non-success HTTP reply), `invalid_response` (no matching JSON-RPC result), `tool_error`, `malformed_payload`, `invalid_media_id` and `transport` (a network fault or timeout).
+
+The catalog checks above stop before a quote. This check comes after them. In the live product studio, select saved images, give consent and request an estimate. A credit quote and the Generate button confirm the fix. An estimate spends no credits. Do not click Generate without the account owner's approval.
 
 ## Rollback rehearsal
 

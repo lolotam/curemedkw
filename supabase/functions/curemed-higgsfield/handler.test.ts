@@ -1363,25 +1363,29 @@ Deno.test("catalog diagnostics isolate connection faults from refusals and estim
     await t.connect();
     t.providerReplies.set("estimate_image_cost", () => new Response(diagnosticSecret, { status: 503 }));
     assertEquals((await t.quote()).error, "provider_unavailable");
-    assertEquals(logs.splice(0), [[{ stage: "quote_estimate", status: null, reason: "provider_failed" }]]);
+    assertEquals(logs.splice(0), [[{ stage: "quote_estimate", status: null, reason: "http_error" }]]);
     t.tables.get("curemed_higgsfield_connection")![0].sealed = diagnosticSecret;
     assertEquals((await t.json("models")).error, "provider_unavailable");
     assertEquals(logs, [[{ stage: "catalog_connection", status: null, reason: "connection_failed" }]]);
   });
 });
 
-Deno.test("a failed reference import stops the quote before any estimate and logs only a fixed stage", async () => {
-  const importReply = (id?: number) => Response.json({ jsonrpc: "2.0", id, result: { content: [
-    { type: "text", text: JSON.stringify({ media_id: diagnosticSecret }) },
-  ] } });
-  for (const reply of [() => new Response(diagnosticSecret, { status: 503 }), importReply]) {
+Deno.test("a failed reference import stops the quote before any estimate and logs only fixed values", async () => {
+  const toolReply = (result: Row) => (id?: number) => Response.json({ jsonrpc: "2.0", id, result });
+  const failures = [
+    [() => new Response(diagnosticSecret, { status: 503 }), "http_error"],
+    [() => { throw new Error(diagnosticSecret); }, "transport"],
+    [toolReply({ isError: true, content: [{ type: "text", text: diagnosticSecret }] }), "tool_error"],
+    [toolReply({ content: [{ type: "text", text: JSON.stringify({ media_id: diagnosticSecret }) }] }), "invalid_media_id"],
+  ] as const;
+  for (const [reply, reason] of failures) {
     await withDiagnosticLogs(async (logs) => {
       const t = fixture();
       await t.connect();
       t.providerReplies.set("media_import_url", reply);
       assertEquals((await t.quote()).error, "provider_unavailable");
       assertEquals(t.requests.filter((call) => call.name === "estimate_image_cost"), []);
-      assertEquals(logs, [[{ stage: "quote_media_import", status: null, reason: "provider_failed" }]]);
+      assertEquals(logs, [[{ stage: "quote_media_import", status: null, reason }]]);
     });
   }
 });

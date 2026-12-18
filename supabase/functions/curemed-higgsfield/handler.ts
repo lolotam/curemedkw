@@ -36,17 +36,30 @@ class Refusal extends Error {}
 
 const since = (ms = 0) => new Date(Date.now() + ms).toISOString();
 
+const invalidMediaId = "Higgsfield media import returned no media ID";
 function importedMediaId(payload: Record<string, unknown>): string {
-  if (typeof payload.media_id !== "string" || !uuid.test(payload.media_id)) throw new Error("Higgsfield media import failed");
+  if (typeof payload.media_id !== "string" || !uuid.test(payload.media_id)) throw new Error(invalidMediaId);
   return payload.media_id;
 }
 
-// Log only a fixed stage name when a quote step fails; provider replies may echo URLs or account details.
+// Our own fixed error messages map to fixed reasons; anything else is a fetch or timeout fault.
+const quoteFailureReasons: Record<string, string> = {
+  "Higgsfield request failed": "http_error",
+  "Invalid Higgsfield response": "invalid_response",
+  "Higgsfield tool failed": "tool_error",
+  "Higgsfield tool returned no usable result": "malformed_payload",
+  [invalidMediaId]: "invalid_media_id",
+};
+
+// Log only fixed values when a quote step fails; provider replies may echo URLs or account details.
 async function diagnosed<T>(stage: "quote_media_import" | "quote_estimate", run: () => Promise<T>): Promise<T> {
   try {
     return await run();
   } catch (error) {
-    if (!(error instanceof Refusal)) console.error({ stage, status: null, reason: "provider_failed" });
+    if (!(error instanceof Refusal)) {
+      const message = error instanceof Error ? error.message : "";
+      console.error({ stage, status: null, reason: Object.hasOwn(quoteFailureReasons, message) ? quoteFailureReasons[message] : "transport" });
+    }
     throw error;
   }
 }
