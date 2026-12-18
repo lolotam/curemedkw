@@ -6,8 +6,10 @@ import { modelSpec, validatedSettings } from "./schema.ts";
 type Row = Record<string, unknown>;
 const product = "00000000-0000-4000-8000-000000000001";
 const remoteJob = "00000000-0000-4000-8000-000000000002";
+const secondRemoteJob = "00000000-0000-4000-8000-000000000003";
 const reference = "https://catalog.example/products/photo.png";
 const output = "https://cdn.example/results/image.png";
+const secondOutput = "https://cdn.example/results/second.png";
 const callback = "https://curemed.example/admin/models";
 const appOrigin = "https://curemedkw.com";
 
@@ -87,8 +89,8 @@ const styleParameter = {
 };
 const boundingBoxes = { name: "bounding_boxes", type: "object_array", max: 2, default: [] };
 
-function fixture(configuredHosts = ["catalog.example"], mainImage = reference, callbackUrl = callback) {
-  const tables = new Map<string, Row[]>([["products", [{ id: product, main_image: mainImage }]]]);
+function fixture(configuredHosts = ["catalog.example"], mainImage = reference, callbackUrl = callback, gallery: string[] = []) {
+  const tables = new Map<string, Row[]>([["products", [{ id: product, main_image: mainImage, gallery }]]]);
   const rows = (name: string) => {
     if (!tables.has(name)) tables.set(name, name === "curemed_higgsfield_connection" ? [{
       singleton: true, generation: crypto.randomUUID(), connection_id: null, sealed: null,
@@ -175,6 +177,7 @@ function fixture(configuredHosts = ["catalog.example"], mainImage = reference, c
   let brokenModelLookup = false;
   let descriptor: Row = sampleModel;
   let pollCount = 0;
+  let batchGeneration = false;
   let authChecks = 0;
   const fetcher: typeof fetch = async (input, init) => {
     const url = String(input);
@@ -238,9 +241,17 @@ function fixture(configuredHosts = ["catalog.example"], mainImage = reference, c
       case "generate_image":
         assertEquals(args, { params: { ref: "quote:test" } });
         if (brokenGeneration) throw new Error("Response lost");
-        data = { job_id: remoteJob };
+        data = batchGeneration ? { job_ids: [remoteJob, secondRemoteJob] } : { job_id: remoteJob };
         break;
       case "jobs_wait":
+        if (batchGeneration) {
+          assertEquals(args, { jobs: [{ index: 0, job_id: remoteJob }, { index: 1, job_id: secondRemoteJob }], timeout_seconds: 0 });
+          data = { jobs: [
+            { job_id: secondRemoteJob, status: "completed", type: "image", result_url: secondOutput },
+            { job_id: remoteJob, status: ++pollCount === 1 ? "queued" : "completed", type: "image", result_url: output },
+          ] };
+          break;
+        }
         assertEquals(args, { jobs: [{ index: 0, job_id: remoteJob }], timeout_seconds: 0 });
         data = { jobs: [{ job_id: remoteJob, status: ++pollCount === 1 ? "queued" : "completed", type: "image", result_url: output }] };
         break;
@@ -289,6 +300,7 @@ function fixture(configuredHosts = ["catalog.example"], mainImage = reference, c
     setProfile: (value: Row) => { profile = value; },
     disableRefresh: () => { refreshable = false; },
     loseResponse: () => { brokenGeneration = true; },
+    enableBatchGeneration: () => { batchGeneration = true; },
     modelUnavailable: () => { brokenModelLookup = true; },
     setModel: (model: Row) => { descriptor = model; },
   };
@@ -763,7 +775,7 @@ Deno.test("image_references from provider catalog descriptors quote as the image
     ]],
   ] as const) {
     t.setModel({ id: model, output_type: "image", parameters: [], medias });
-    assertEquals((await t.json("model", { model })).referenceRoles, [{ role: "image", required: false }]);
+    assertEquals((await t.json("model", { model })).referenceRoles, [{ role: "image", required: false, min: 0, max: 1 }]);
     assertEquals((await t.quote({ model, settings: {} })).credits, 2.5);
     assertEquals(estimates().at(-1)?.args.params, {
       model, prompt: "Product on a neutral background", medias: [{ role: "image", value: reference }],
@@ -800,6 +812,107 @@ Deno.test("gpt_image_2_6 refuses a PNG reference with SVG output before estimati
     { model, prompt, ...svgSettings },
     { model, prompt, ...pngSettings, medias: [{ role: "image", value: reference }] },
   ]);
+});
+
+Deno.test("studio quotes only ordered, distinct saved product images under one supported role", async () => {
+  const gallery = "https://catalog.example/products/gallery.png";
+  const elsewhere = "https://catalog.example/products/other-product.png";
+  const untrusted = "https://evil.example/products/gallery.png";
+  const query = gallery + "?token=secret";
+  const t = fixture(undefined, reference, callback, [gallery, untrusted, query]);
+  await t.connect();
+  t.tables.get("products")!.push({ id: remoteJob, main_image: elsewhere, gallery: [] });
+  t.setModel({ ...sampleModel, medias: [{
+    type: "image", roles: ["video_references", "image_references", "end_image"],
+    description: "Media roles: video_references \u2014 Videos. (array, max 10) | image_references \u2014 Photos. (array, max 2)",
+  }] });
+  assertEquals((await t.json("model", { model: sampleModel.id })).referenceRoles, [
+    { role: "image", required: false, min: 0, max: 2 }, { role: "end_image", required: false, min: 0, max: 1 },
+  ]);
+  const input = { model: sampleModel.id, prompt: "Photo", productId: product, references: [gallery, reference], role: "image" };
+  const denied = await t.send("quote", input, null);
+  assertEquals(denied.status, 403);
+  assertEquals(await denied.json(), { error: "forbidden" });
+  for (const invalid of [
+    { ...input, reference }, { ...input, references: [] }, { ...input, references: null },
+    { ...input, references: gallery }, { ...input, references: [gallery, 42] },
+    { ...input, references: [gallery, gallery] }, { ...input, references: [gallery, gallery.replace("/products/", "/products/./")] },
+    { ...input, references: [gallery, elsewhere] }, { ...input, references: [gallery, untrusted] },
+    { ...input, references: [query] }, { ...input, references: ["http://catalog.example/products/gallery.png"] },
+    { ...input, references: [gallery, reference, elsewhere] },
+    { ...input, role: "end_image" }, { ...input, role: ["image", "end_image"] }, { ...input, role: undefined },
+    { ...input, productId: remoteJob },
+  ]) {
+    assertEquals((await t.json("quote", invalid)).error, "invalid_reference", JSON.stringify(invalid));
+  }
+  assertEquals((await t.json("quote", { ...input, productId: undefined })).error, "invalid_request");
+  assertEquals((await t.quote({ reference: gallery })).error, "invalid_reference");
+  const estimates = () => t.requests.filter(({ name }) => name === "estimate_image_cost");
+  assertEquals(estimates().length, 0);
+  assertEquals((await t.json("quote", input)).credits, 2.5);
+  assertEquals((await t.quote()).credits, 2.5);
+  assertEquals(estimates().map(({ args }) => (args.params as Row).medias), [
+    [{ role: "image", value: gallery }, { role: "image", value: reference }],
+    [{ role: "image", value: reference }],
+  ]);
+});
+
+Deno.test("structured media minimum requires a full set of saved references", async () => {
+  const gallery = "https://catalog.example/products/gallery.png";
+  const t = fixture(undefined, reference, callback, [gallery]);
+  await t.connect();
+  t.setModel({ ...sampleModel, medias: [{ type: "image", min: 2, max: 3 }] });
+  assertEquals((await t.json("model", { model: sampleModel.id })).referenceRoles, [
+    { role: "image", required: true, min: 2, max: 3 },
+  ]);
+  assertEquals((await t.quote({ reference: undefined })).error, "invalid_reference");
+  assertEquals((await t.quote()).error, "invalid_reference");
+  assertEquals((await t.quote({ reference: undefined, references: [gallery, reference] })).credits, 2.5);
+  assertEquals(t.requests.filter(({ name }) => name === "estimate_image_cost").length, 1);
+});
+
+Deno.test("studio references and output counts respect SVG and vectorize restrictions before estimation", async () => {
+  const t = fixture();
+  await t.connect();
+  const medias = [{ type: "image", max: 3 }];
+  const batch = { name: "batch_size", type: "number", min: 1, max: 4, default: 1 };
+  const format = { name: "output_format", type: "string", options: ["png", "svg"], default: "svg",
+    description: "Output file format. SVG does not accept reference images." };
+  const estimates = () => t.requests.filter(({ name }) => name === "estimate_image_cost");
+  const studio = { reference: undefined, references: [reference] };
+  for (const model of ["gpt_image_2_6", "gpt_image_2_6_flare", "realtor_studio_render_still"]) {
+    t.setModel({ id: model, output_type: "image", medias, parameters: [batch, format] });
+    assertEquals((await t.quote({ ...studio, model, settings: {} })).error, "svg_output_with_reference");
+    for (const batch_size of [0, 2.5, 5]) {
+      assertEquals((await t.quote({ ...studio, model, settings: { output_format: "png", batch_size } })).error, "invalid_settings");
+    }
+  }
+  const model = "ideogram_vector";
+  const operation = { name: "operation", type: "string", options: ["generate", "vectorize"], required: "required" };
+  t.setModel({ id: model, output_type: "image", medias, parameters: [batch, operation] });
+  assertEquals((await t.quote({ model, reference: undefined, settings: { operation: "vectorize" } })).error, "invalid_reference");
+  assertEquals((await t.quote({ ...studio, model, settings: { operation: "vectorize", batch_size: 2 } })).error, "invalid_settings");
+  assertEquals(estimates().length, 0);
+  assertEquals((await t.quote({ ...studio, model, settings: { operation: "vectorize" } })).credits, 2.5);
+  assertEquals((await t.quote({ ...studio, model, settings: { operation: "generate", batch_size: 4 } })).credits, 2.5);
+  assertEquals(estimates().map(({ args }) => (args.params as Row).batch_size), [1, 4]);
+  assertEquals(t.requests.filter(({ name }) => name === "generate_image").length, 0);
+});
+
+Deno.test("a studio batch submits once and keeps provider job order when results arrive out of order", async () => {
+  const gallery = "https://catalog.example/products/gallery.png";
+  const t = fixture(undefined, reference, callback, [gallery]);
+  await t.connect();
+  t.enableBatchGeneration();
+  t.setModel({ ...sampleModel, medias: [{ type: "image", max: 2 }],
+    parameters: [{ name: "batch_size", type: "number", min: 1, max: 4, default: 1 }] });
+  const quote = await t.quote({ reference: undefined, references: [gallery, reference], settings: { batch_size: 2 } });
+  assertEquals(quote.credits, 2.5);
+  assertEquals(t.requests.filter(({ name }) => name === "generate_image").length, 0);
+  assertEquals((await t.json("generate", quote)).status, "running");
+  assertEquals((await t.json("job", quote)).status, "running");
+  assertEquals((await t.json("job", quote)).outputs, [output, secondOutput]);
+  assertEquals(t.requests.filter(({ name }) => name === "generate_image").length, 1);
 });
 
 Deno.test("OAuth state belongs to one owner and is consumed once", async () => {
@@ -856,7 +969,7 @@ Deno.test("one required image descriptor accepts exactly one of its alternative 
     { type: "image", roles: ["start_image"], min: 0, max: 1 },
   ] });
   assertEquals((await t.json("model", { model: sampleModel.id })).referenceRoles, [
-    { role: "image", required: true }, { role: "end_image", required: true },
+    { role: "image", required: true, min: 1, max: 2 }, { role: "end_image", required: true, min: 1, max: 2 },
   ]);
   assertEquals((await t.quote({ reference: undefined })).error, "invalid_reference");
   assertEquals((await t.quote({ role: "start_image" })).error, "invalid_reference");
@@ -870,7 +983,6 @@ Deno.test("unsupported required media is visible in model details and never reac
   for (const medias of [
     [{ type: "video", required: true }],
     [{ name: "medias", type: "video", roles: ["image_references"], required: true }],
-    [{ type: "image", min: 2, max: 3 }],
     [{ type: "image", min: 1, max: 0 }],
     [{ type: "image", roles: ["mask"], required: true }],
     [{ name: "medias", type: "image", roles: ["video_references"], required: true }],
@@ -907,3 +1019,48 @@ Deno.test("vault binds ciphertext to the state or connection identifier", async 
   assertEquals(await crypt.open(value, "connection-one"), { token: "example" });
   await assertRejects(() => crypt.open(value, "connection-two"));
 });
+
+// Pass --model-catalog=<path> to replay a local provider metadata snapshot.
+const catalogPath = Deno.args.find((arg) => arg.startsWith("--model-catalog="))?.slice("--model-catalog=".length);
+if (catalogPath) {
+  Deno.test("replays 59 named image descriptors through the model endpoint", async () => {
+    const catalog: Array<Row & { id: string; name: string }> = JSON.parse(await Deno.readTextFile(catalogPath));
+    assertEquals(catalog.length, 59);
+    assertEquals(new Set(catalog.map(({ id }) => id)).size, 59);
+    const withoutImages = new Set([
+      "recraft_v4_1", "soul_cast", "soul_location", "z_image", "recraft_v4_styles",
+      "marketing_studio_2_image", "cinematic_studio_soul_cast", "cinematic_studio_soul_location",
+    ]);
+    const requiresOne = new Set([
+      "nano_banana_2_shots", "flux_2_pro_outpaint", "image_background_remover", "outpaint",
+      "topaz_image", "topaz_image_generative", "image_decompose", "image_command", "bytedance_image_upscale",
+    ]);
+    const multiple: Record<number, string[]> = {
+      3: ["grok_image_2_0"],
+      4: ["flux_kontext", "cinematic_studio_image"],
+      5: ["ideogram_4_5", "ideogram_4_6", "ideogram_4_6_precise_edit", "ideogram_vector"],
+      8: ["nano_banana"],
+      10: ["seedream_5_5", "flux_3_image", "flux_3_1_image", "kling_omni_image", "kling_image_4_0", "seedream_5_0_flash",
+        "seedream_v5_pro", "3d_jutsu_angles", "muse_image_2_0", "realtor_studio_still", "realtor_studio_still_5_5"],
+      14: ["nano_banana_3", "ms_image", "nano_banana_pro", "nano_banana_2_1", "seedream_v4_5"],
+      16: ["gpt_image_2_6", "gpt_image_2_5", "gpt_image_2_6_flare", "minimax_h3_image", "realtor_studio_render_still"],
+    };
+    const maximum = new Map(Object.entries(multiple).flatMap(([count, ids]) => ids.map((id) => [id, Number(count)] as const)));
+    const t = fixture();
+    await t.connect();
+    for (const descriptor of catalog) {
+      const { id, name } = descriptor;
+      t.setModel(descriptor);
+      const detail = await t.json("model", { model: id });
+      assertEquals(detail.id, id);
+      assertEquals(detail.name, name);
+      assertEquals(detail.unsupportedReference, undefined, id);
+      const required = requiresOne.has(id);
+      assertEquals(detail.referenceRoles, withoutImages.has(id) ? [] : [
+        { role: "image", required, min: required ? 1 : 0, max: maximum.get(id) ?? 1 },
+      ], id);
+    }
+    assertEquals(t.requests.filter(({ name }) => name === "models_get").length, 59);
+    assertEquals(t.requests.filter(({ name }) => name === "estimate_image_cost" || name === "generate_image").length, 0);
+  });
+}

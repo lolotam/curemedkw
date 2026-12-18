@@ -1,5 +1,5 @@
 import { useAdminText } from "@/lib/adminText";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useNavigate, useParams } from "react-router-dom";
 import { ArrowLeft, Upload, X, Star, Trash2, Plus, Languages, Download, Eye, Check, ChevronsUpDown, Sparkles, Package } from "lucide-react";
 import { AdminPageHeader } from "@/components/admin/AdminPageHeader";
@@ -29,6 +29,7 @@ import BulkImageUpscaleDialog from "@/components/admin/BulkImageUpscaleDialog";
 import LongDescriptionRewriteDialog from "@/components/admin/LongDescriptionRewriteDialog";
 import { logOperation } from "@/lib/logs";
 import { convertAndUploadImage } from "@/lib/imageConvert";
+import { ProductImageStudio } from "@/components/admin/ProductImageStudio";
 import { LandingThemeCard } from "@/components/admin/LandingThemeCard";
 
 const BLANK = (brand: BrandKey = "flexitol"): Omit<Product, "id" | "slug" | "createdAt" | "updatedAt"> => ({
@@ -98,8 +99,12 @@ function clearDraft(id: string) {
 }
 
 export default function AdminProductEditor() {
-  const tr = useAdminText();
   const { id } = useParams<{ id: string }>();
+  return <ProductEditor key={id ?? "new"} id={id} />;
+}
+
+function ProductEditor({ id }: { id?: string }) {
+  const tr = useAdminText();
   const navigate = useNavigate();
   const isNew = !id || id === "new";
   const draftKey = isNew ? "new" : (id as string);
@@ -116,6 +121,8 @@ export default function AdminProductEditor() {
     const draft = loadDraft(isNew ? "new" : (id as string));
     return draft ?? BLANK();
   });
+  const latestForm = useRef(form);
+  useLayoutEffect(() => { latestForm.current = form; }, [form]);
   const [hydrated, setHydrated] = useState(isNew);
   const [translating, setTranslating] = useState(false);
   const [draftRestored, setDraftRestored] = useState(() => !!loadDraft(isNew ? "new" : (id as string)));
@@ -237,22 +244,14 @@ export default function AdminProductEditor() {
     if (!files.length) return;
     try {
       const urls = await Promise.all(files.map((f) => uploadProductImage(f, storageCtx)));
-      const mainIsPlaceholder = !form.mainImage || form.mainImage.startsWith("data:");
-      if (mainIsPlaceholder) {
+      setForm((current) => {
+        if (current.mainImage && !current.mainImage.startsWith("data:")) {
+          return { ...current, gallery: [...current.gallery, ...urls] };
+        }
         const [first, ...rest] = urls;
-        update("mainImage", first);
-        update("gallery", [...form.gallery, ...rest]);
-        toast.success(
-          urls.length === 1
-            ? "Image uploaded and set as main"
-            : `${urls.length} images uploaded — first set as main`,
-        );
-      } else {
-        update("gallery", [...form.gallery, ...urls]);
-        toast.success(
-          `${urls.length} image(s) added to gallery. Hover any image and click ★ to set as main.`,
-        );
-      }
+        return { ...current, mainImage: first, gallery: [...current.gallery, ...rest] };
+      });
+      toast.success(`${urls.length} image(s) uploaded`);
     } catch (err: any) {
       toast.error(err.message);
     }
@@ -261,9 +260,10 @@ export default function AdminProductEditor() {
 
   const uploadGallery = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const files = Array.from(e.target.files || []);
+    if (!files.length) return;
     try {
       const urls = await Promise.all(files.map((f) => uploadProductImage(f, storageCtx)));
-      update("gallery", [...form.gallery, ...urls]);
+      setForm((current) => ({ ...current, gallery: [...current.gallery, ...urls] }));
       toast.success(`${urls.length} image(s) added`);
     } catch (err: any) { toast.error(err.message); }
     e.target.value = "";
@@ -282,9 +282,11 @@ export default function AdminProductEditor() {
   };
 
   const setAsMain = (src: string) => {
-    const oldMain = form.mainImage;
-    update("mainImage", src);
-    update("gallery", [oldMain, ...form.gallery.filter((g) => g !== src)]);
+    setForm((current) => ({
+      ...current,
+      mainImage: src,
+      gallery: [current.mainImage, ...current.gallery.filter((url) => url !== src)],
+    }));
   };
 
   const applyImported = async (fields: ExtractedFields, images: string[], sourceUrl?: string) => {
@@ -441,15 +443,18 @@ export default function AdminProductEditor() {
       } else if (existing?.id) {
         const updated = await updateMut.mutateAsync({ id: existing.id, patch: form });
         toast.success(tr("Product updated"));
-        clearDraft(existing.id);
-        if (id) clearDraft(id);
+        const hasNewEdits = latestForm.current !== form;
+        if (!hasNewEdits) {
+          clearDraft(existing.id);
+          if (id) clearDraft(id);
+        }
         // Auto-translate after edit, only if Arabic name still missing
         if (!form.nameAr || !form.nameAr.trim()) {
           translate(existing.id, { silent: true });
         }
         // Keep the URL canonical (slug form), in case slug changed or we arrived via UUID
         const canonical = updated.slug || existing.slug || existing.id;
-        if (id !== canonical) {
+        if (!hasNewEdits && id !== canonical) {
           navigate(`/admin/products/${canonical}`, { replace: true });
         }
       }
@@ -843,6 +848,15 @@ export default function AdminProductEditor() {
                   >
                     <Sparkles className="h-3.5 w-3.5" /> {tr("Bulk upscale")}
                   </Button>
+                  {!isNew && hydrated && existing && (
+                    <ProductImageStudio
+                      product={existing}
+                      upload={(file) => uploadProductImage(file, storageCtx)}
+                      onImport={(url) => setForm((current) => current.mainImage === url || current.gallery.includes(url)
+                        ? current
+                        : { ...current, gallery: [...current.gallery, url] })}
+                    />
+                  )}
                   <input type="file" ref={fileGallery} accept="image/*" multiple onChange={uploadGallery} className="hidden" />
                   <Button type="button" variant="outline" size="sm" onClick={() => fileGallery.current?.click()} className="gap-1.5">
                     <Plus className="h-3.5 w-3.5" /> {tr("Add images")}

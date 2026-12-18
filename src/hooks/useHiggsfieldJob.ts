@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { uploadLandingMedia } from "@/lib/landingStore";
 import { downloadHiggsfieldImage, higgsfield, type Job, type Quote } from "@/lib/higgsfieldLanding";
@@ -8,40 +8,55 @@ const refusedBeforeSubmission = new Set([
   "generation_setup_failed",
 ]);
 
-export function higgsfieldJobStorageKey(userId: string, productId?: string) {
-  return "curemed-higgsfield-job:" + JSON.stringify([userId, productId]);
+export function higgsfieldJobStorageKey(userId: string, productId?: string, namespace = "curemed-higgsfield-job") {
+  return namespace + ":" + JSON.stringify([userId, productId]);
 }
 
-export function useHiggsfieldJob(userId: string, productId: string | undefined, open: boolean, onSelect: (asset: string) => void) {
-  const storageKey = higgsfieldJobStorageKey(userId, productId);
-  const [jobId, setJobId] = useState(() => {
-    try { return sessionStorage.getItem(storageKey) ?? ""; } catch { return ""; }
-  });
+export function readHiggsfieldJob(userId: string, productId?: string, namespace?: string) {
+  try { return sessionStorage.getItem(higgsfieldJobStorageKey(userId, productId, namespace)) ?? ""; } catch { return ""; }
+}
+
+type JobOptions = {
+  namespace: string;
+  request: typeof higgsfield;
+  download: typeof downloadHiggsfieldImage;
+  upload: (file: File) => Promise<string>;
+};
+
+export function useHiggsfieldJob(userId: string, productId: string | undefined, open: boolean, onSelect: (asset: string) => void, options?: JobOptions) {
+  const namespace = options?.namespace;
+  const request = options?.request ?? higgsfield;
+  const storageKey = higgsfieldJobStorageKey(userId, productId, namespace);
+  const [jobId, setJobId] = useState(() => readHiggsfieldJob(userId, productId, namespace));
   const [asset, setAsset] = useState<string>();
   const mounted = useRef(false);
   const submitting = useRef(false);
   const importing = useRef(false);
   const latestSelect = useRef(onSelect);
   useEffect(() => { latestSelect.current = onSelect; }, [onSelect]);
-  useEffect(() => {
+  useLayoutEffect(() => {
     mounted.current = true;
     return () => { mounted.current = false; };
   }, []);
 
   const generation = useMutation({
-    mutationFn: (quote: Quote) => higgsfield<Job>({ action: "generate", id: quote.id, credits: quote.credits }),
+    mutationFn: (quote: Quote) => request<Job>({ action: "generate", id: quote.id, credits: quote.credits }),
     retry: false,
   });
   const job = useQuery({
-    queryKey: ["curemed-higgsfield", "job", userId, productId, jobId],
-    queryFn: () => higgsfield<Job>({ action: "job", id: jobId }),
+    queryKey: [namespace ?? "curemed-higgsfield", "job", userId, productId, jobId],
+    queryFn: () => request<Job>({ action: "job", id: jobId }),
     enabled: open && !!jobId && !generation.isPending && !submitting.current,
     retry: (attempt, error) => error.message === "refresh_in_progress" && attempt < 5,
     retryDelay: (attempt) => 1000 * (2 ** attempt),
     refetchInterval: ({ state }) => state.status === "success" && ["submitting", "running"].includes(state.data.status) ? 5000 : false,
   });
   const attach = useMutation({
-    mutationFn: async (index: number) => uploadLandingMedia(await downloadHiggsfieldImage(jobId, index)),
+    mutationFn: async (index: number) => {
+      const file = await (options?.download ?? downloadHiggsfieldImage)(jobId, index);
+      if (options && !mounted.current) throw new Error("import_cancelled");
+      return (options?.upload ?? uploadLandingMedia)(file);
+    },
     retry: false,
   });
 
@@ -83,6 +98,7 @@ export function useHiggsfieldJob(userId: string, productId: string | undefined, 
       if (mounted.current) {
         setAsset(selected);
         latestSelect.current(selected);
+        return true;
       }
     } catch {
       // The mutation exposes the error next to the result.

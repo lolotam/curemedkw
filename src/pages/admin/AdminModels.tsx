@@ -1,3 +1,4 @@
+import { ProductImageDefaultModel } from "@/components/admin/ProductImageDefaultModel";
 import { HiggsfieldConnection } from "@/components/admin/HiggsfieldConnection";
 import { useLocation } from "react-router-dom";
 import { useAdminText } from "@/lib/adminText";
@@ -163,7 +164,13 @@ export default function AdminModels() {
                 }
               />
             ))}
-            {kind === "image" && <><HiggsfieldConnection /><UpscalePromptCard /></>}
+            {kind === "image" && (
+              <>
+                <HiggsfieldConnection />
+                <ProductImageDefaultModel />
+                <UpscalePromptCard />
+              </>
+            )}
             {kind === "chat" && (
               <>
                 <LongDescPromptCard />

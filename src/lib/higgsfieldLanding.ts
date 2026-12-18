@@ -2,14 +2,17 @@ import { supabase } from "@/integrations/supabase/clientRuntime";
 import type { Field, Model, ReferenceRole } from "../../supabase/functions/curemed-higgsfield/schema";
 
 export type { Field, Model, ReferenceRole };
-export { isQuotableModelId, settingDefault, soulStyleId, validatedFolderId } from "../../supabase/functions/curemed-higgsfield/schema";
+export { isQuotableModelId, settingDefault, soulStyleId, svgRejectsReferences, validatedFolderId } from "../../supabase/functions/curemed-higgsfield/schema";
 export type Quote = { id: string; credits: number | null; adjusted: string[]; expiresAt: string };
 export type Job = { id: string; status: "submitting" | "running" | "failed" | "succeeded" | "unknown"; outputs: string[] };
 export type ModelPage = { items: { id: string; name: string }[]; next: string | null };
 export type QuoteInput = {
   model: string; prompt: string; settings: Record<string, unknown>;
   folderId?: string | null;
-  reference?: string; productId?: string; role?: ReferenceRole["role"];
+  reference?: string;
+  references?: string[];
+  productId?: string;
+  role?: ReferenceRole["role"];
 };
 export type Action =
   | { action: "connection" }
