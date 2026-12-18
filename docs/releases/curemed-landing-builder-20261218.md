@@ -135,9 +135,15 @@ A failed import or estimate returns `provider_unavailable` and logs only `stage`
 
 The catalog checks above stop before a quote. This check comes after them. In the live product studio, select saved images, give consent and request an estimate. A credit quote and the Generate button confirm the fix. An estimate spends no credits. Do not click Generate without the account owner's approval.
 
+### Publishing under safeupdate
+
+PostgREST API sessions load pg-safeupdate, which rejects a `DELETE` or `UPDATE` without a `WHERE` clause. The first `landing_publish` cleared the published asset list with an unqualified `DELETE`. Every publish from the editor failed with `DELETE requires a WHERE clause`, and the editor showed only its generic error. `20261219000400_landing_publish_safeupdate.sql` qualifies that delete. In a disposable `supabase/postgres` database, run [the publish regression](../../supabase/tests/landing/publish_safeupdate.sql) after the landing bootstrap fixture and both migrations. Run it as a superuser such as `supabase_admin`, because the suite loads `safeupdate`.
+
+The same migration adds `landing_unpublish()`, which only admins can call. It deletes the publication row and the published asset list. The draft and its revisions stay. With no publication, `/curemed` renders the legacy homepage again. The editor shows **Return to classic homepage** while a page is published, and asks for confirmation before it calls the function.
+
 ## Rollback rehearsal
 
-Pause staging publication and generation first. For content recovery, restore a known-good revision into the draft, verify it in preview, then explicitly confirm publication. To rehearse return to the legacy homepage after a first publish, roll back the app to the recorded compatible build and verify the legacy renderer and shopper journeys. Keep compatible additive schema and media during an app rollback.
+Pause staging publication and generation first. For content recovery, restore a known-good revision into the draft, verify it in preview, then explicitly confirm publication. To return to the legacy homepage after a publish, use **Return to classic homepage** in the editor, then verify the legacy renderer and shopper journeys. Roll back the app to the recorded compatible build only when the editor itself is unavailable. Keep compatible additive schema and media during an app rollback.
 
 For a provider rollback, record and reconcile accepted jobs while the connection is available. Use the admin Disconnect action while the compatible Edge version is available, then remove its optional runtime configuration or restrict its route under the staging change authority. Handle provider-side revocation separately if needed. Disconnecting cannot recall accepted provider work.
 

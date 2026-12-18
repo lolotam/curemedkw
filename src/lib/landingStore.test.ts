@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import {
   getDraft, getPublished, listRevisions, publish, resolveLandingMedia,
-  restoreToDraft, saveDraft, uploadLandingMedia,
+  restoreToDraft, saveDraft, unpublish, uploadLandingMedia,
 } from "./landingStore";
 
 const { rpc, storageFrom, upload, download } = vi.hoisted(() => ({
@@ -48,6 +48,14 @@ describe("landingStore RPCs", () => {
       ["landing_publish", { p_expected_version: 1 }],
       ["landing_restore_to_draft", { p_id: id, p_expected_version: 1 }],
     ]);
+  });
+
+  it("unpublishes through the admin RPC and surfaces its errors", async () => {
+    const denied = { code: "42501", message: "permission denied" };
+    rpc.mockResolvedValueOnce({ data: null }).mockResolvedValueOnce({ error: denied });
+    await expect(unpublish()).resolves.toBeUndefined();
+    expect(rpc).toHaveBeenCalledWith("landing_unpublish");
+    await expect(unpublish()).rejects.toBe(denied);
   });
 
   it("preserves history metadata and database conflict errors", async () => {
