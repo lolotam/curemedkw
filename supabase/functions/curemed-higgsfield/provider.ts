@@ -1,3 +1,5 @@
+import { isDeepStrictEqual } from "node:util";
+
 const issuer = "https://mcp.higgsfield.ai";
 const resource = issuer + "/mcp";
 const authHosts = ["mcp.higgsfield.ai", "fnf-device-auth.higgsfield.ai"];
@@ -173,101 +175,130 @@ type Tools = {
 
 type McpMethod = "initialize" | "notifications/initialized" | "tools/call";
 
-type ProfileFailureReason =
+type McpFailureReason =
   | "transport" | "method_not_found" | "rpc_error" | "tool_error"
-  | "malformed_envelope" | "malformed_payload" | "conflicting_identity";
+  | "malformed_envelope" | "malformed_payload";
 
 export class ProfileResponseError extends Error {
-  constructor(readonly reason: ProfileFailureReason) {
+  constructor(readonly reason: McpFailureReason | "conflicting_identity") {
     super("Invalid Higgsfield profile response");
   }
 }
 
-function profileRpcResult(messages: string[], id: number) {
+export class CatalogResponseError extends Error {
+  constructor(readonly reason: McpFailureReason | "conflicting_payload") {
+    super("Invalid Higgsfield catalog response");
+  }
+}
+
+type ResponseError = typeof ProfileResponseError | typeof CatalogResponseError;
+
+function strictRpcResult(messages: string[], id: number, Failure: ResponseError) {
   let matched: Params | undefined;
   for (const message of messages) {
     let reply: Params;
     try { reply = record(JSON.parse(message)); } catch { continue; }
     if (reply.id !== id) continue;
-    if (matched) throw new ProfileResponseError("malformed_envelope");
+    if (matched) throw new Failure("malformed_envelope");
     matched = reply;
   }
   if (!matched || matched.jsonrpc !== "2.0" || Object.hasOwn(matched, "method")) {
-    throw new ProfileResponseError("malformed_envelope");
+    throw new Failure("malformed_envelope");
   }
   if (Object.hasOwn(matched, "error")) {
     const error = record(matched.error);
     if (Object.hasOwn(matched, "result") || !Number.isInteger(error.code) || typeof error.message !== "string") {
-      throw new ProfileResponseError("malformed_envelope");
+      throw new Failure("malformed_envelope");
     }
-    throw new ProfileResponseError(error.code === -32601 ? "method_not_found" : "rpc_error");
+    throw new Failure(error.code === -32601 ? "method_not_found" : "rpc_error");
   }
   if (!matched.result || typeof matched.result !== "object" || Array.isArray(matched.result)) {
-    throw new ProfileResponseError("malformed_envelope");
+    throw new Failure("malformed_envelope");
   }
   return record(matched.result);
 }
 
-function profilePayload(value: unknown) {
+function toolPayload(value: unknown, Failure: ResponseError) {
   let payload = record(value);
   if (Object.hasOwn(payload, "result")) {
-    if (Object.keys(payload).length !== 1) throw new ProfileResponseError("malformed_payload");
+    if (Object.keys(payload).length !== 1) throw new Failure("malformed_payload");
     payload = record(payload.result);
   }
-  if (Object.hasOwn(payload, "error") || payload.isError === true) throw new ProfileResponseError("tool_error");
+  if (Object.hasOwn(payload, "error") || payload.isError === true) throw new Failure("tool_error");
   if (!Object.keys(payload).length || Object.hasOwn(payload, "result") ||
       Object.hasOwn(payload, "structuredContent") || Object.hasOwn(payload, "content") ||
       (Object.hasOwn(payload, "isError") && payload.isError !== false)) {
-    throw new ProfileResponseError("malformed_payload");
+    throw new Failure("malformed_payload");
   }
   return payload;
 }
 
-function readProfile(result: Params) {
-  if (result.isError === true || Object.hasOwn(result, "error")) throw new ProfileResponseError("tool_error");
-  if (Object.hasOwn(result, "isError") && result.isError !== false) throw new ProfileResponseError("malformed_envelope");
+function toolPayloads(result: Params, Failure: ResponseError) {
+  if (result.isError === true || Object.hasOwn(result, "error")) throw new Failure("tool_error");
+  if (Object.hasOwn(result, "isError") && result.isError !== false) throw new Failure("malformed_envelope");
   const hasStructured = Object.hasOwn(result, "structuredContent");
   const hasContent = Object.hasOwn(result, "content");
   if (!hasStructured && !hasContent) {
-    const payload = profilePayload(result);
-    if (!Object.hasOwn(payload, "id")) throw new ProfileResponseError("malformed_payload");
-    return payload;
+    return [toolPayload(result, Failure)];
   }
 
-  if (Object.hasOwn(result, "result")) throw new ProfileResponseError("malformed_envelope");
+  if (Object.hasOwn(result, "result")) throw new Failure("malformed_envelope");
   const payloads: Params[] = [];
-  if (hasStructured) {
+  if (hasStructured && !(Failure === CatalogResponseError && result.structuredContent == null)) {
     const structured = result.structuredContent;
     if (!structured || typeof structured !== "object" || Array.isArray(structured)) {
-      throw new ProfileResponseError("malformed_payload");
+      throw new Failure("malformed_payload");
     }
-    if (Object.keys(structured).length) payloads.push(profilePayload(structured));
+    if (Object.keys(structured).length) payloads.push(toolPayload(structured, Failure));
   }
   if (hasContent) {
-    if (!Array.isArray(result.content)) throw new ProfileResponseError("malformed_envelope");
+    if (!Array.isArray(result.content)) throw new Failure("malformed_envelope");
     for (const item of result.content) {
       const part = record(item);
-      if (typeof part.type !== "string") throw new ProfileResponseError("malformed_envelope");
+      if (typeof part.type !== "string") throw new Failure("malformed_envelope");
       if (part.type !== "text") continue;
-      if (typeof part.text !== "string") throw new ProfileResponseError("malformed_envelope");
+      if (typeof part.text !== "string") throw new Failure("malformed_envelope");
       let value: unknown;
       try {
         value = JSON.parse(part.text);
       } catch {
-        if (/^\s*[\[{]/.test(part.text)) throw new ProfileResponseError("malformed_payload");
+        if (/^\s*[\[{]/.test(part.text)) throw new Failure("malformed_payload");
         continue;
       }
-      // Scalar text annotations cannot supply a profile identity.
+      // Scalar text annotations cannot supply a tool payload.
       if (value === null || typeof value !== "object") continue;
-      payloads.push(profilePayload(value));
+      payloads.push(toolPayload(value, Failure));
     }
   }
 
+  return payloads;
+}
+
+function readProfile(result: Params) {
+  const payloads = toolPayloads(result, ProfileResponseError);
   const payload = payloads.find((candidate) => Object.hasOwn(candidate, "id")) ?? payloads[0];
   if (!payload) throw new ProfileResponseError("malformed_payload");
+  if (!Object.hasOwn(result, "structuredContent") && !Object.hasOwn(result, "content")) {
+    if (!Object.hasOwn(payload, "id")) throw new ProfileResponseError("malformed_payload");
+    return payload;
+  }
   // Every explicit identity must agree. The envelope itself cannot establish identity.
   if ([result, ...payloads].some((candidate) => Object.hasOwn(candidate, "id") && candidate.id !== payload.id)) {
     throw new ProfileResponseError("conflicting_identity");
+  }
+  return payload;
+}
+
+function readCatalog(result: Params) {
+  const payloads = toolPayloads(result, CatalogResponseError);
+  const [payload, ...copies] = payloads;
+  if (!payload) throw new CatalogResponseError("malformed_payload");
+  if ((Object.hasOwn(result, "structuredContent") || Object.hasOwn(result, "content")) &&
+      ["items", "next_page_token", "id", "output_type", "parameters"].some((key) => Object.hasOwn(result, key))) {
+    throw new CatalogResponseError("malformed_envelope");
+  }
+  if (copies.some((copy) => !isDeepStrictEqual(payload, copy))) {
+    throw new CatalogResponseError("conflicting_payload");
   }
   return payload;
 }
@@ -277,7 +308,7 @@ export function mcp(fetcher: typeof fetch, token: string, observe?: (method: Mcp
   let protocol = "2025-06-18";
   let initialized = false;
   let counter = 0;
-  async function post(method: McpMethod, params?: unknown, id?: number, profile = false) {
+  async function post(method: McpMethod, params?: unknown, id?: number, Failure?: ResponseError) {
     observe?.(method, null);
     const headers = new Headers({
       Authorization: "Bearer " + token, "Content-Type": "application/json",
@@ -296,7 +327,7 @@ export function mcp(fetcher: typeof fetch, token: string, observe?: (method: Mcp
     const messages = response.headers.get("content-type")?.includes("text/event-stream")
       ? raw.split(/\r?\n\r?\n/).map((event) => event.split(/\r?\n/).filter((line) => line.startsWith("data:")).map((line) => line.slice(5)).join("\n")).filter(Boolean)
       : [raw];
-    if (profile) return profileRpcResult(messages, id);
+    if (Failure) return strictRpcResult(messages, id, Failure);
     for (const message of messages) {
       let reply: Record<string, unknown>;
       try { reply = record(JSON.parse(message)); } catch { continue; }
@@ -307,9 +338,9 @@ export function mcp(fetcher: typeof fetch, token: string, observe?: (method: Mcp
     throw new Error("Invalid Higgsfield response");
   }
 
-  async function initialize() {
+  async function initialize(Failure?: ResponseError) {
     if (!initialized) {
-      const result = await post("initialize", { protocolVersion: protocol, capabilities: {}, clientInfo: { name: "CureMed", version: "1.0.0" } }, ++counter);
+      const result = await post("initialize", { protocolVersion: protocol, capabilities: {}, clientInfo: { name: "CureMed", version: "1.0.0" } }, ++counter, Failure);
       if (typeof result.protocolVersion === "string") protocol = result.protocolVersion;
       await post("notifications/initialized");
       initialized = true;
@@ -317,10 +348,19 @@ export function mcp(fetcher: typeof fetch, token: string, observe?: (method: Mcp
   }
 
   async function call<Name extends keyof Tools>(name: Name, args: Tools[Name]) {
+    if (name === "models_list" || name === "models_get") {
+      try {
+        await initialize(CatalogResponseError);
+        return readCatalog(await post("tools/call", { name, arguments: args }, ++counter, CatalogResponseError));
+      } catch (error) {
+        if (error instanceof CatalogResponseError) throw error;
+        throw new CatalogResponseError("transport");
+      }
+    }
     await initialize();
     if (name === "get_profile") {
       try {
-        return readProfile(await post("tools/call", { name, arguments: args }, ++counter, true));
+        return readProfile(await post("tools/call", { name, arguments: args }, ++counter, ProfileResponseError));
       } catch (error) {
         if (error instanceof ProfileResponseError) throw error;
         throw new ProfileResponseError("transport");

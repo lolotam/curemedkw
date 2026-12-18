@@ -111,6 +111,14 @@ The PostgREST authenticator loads `safeupdate` at login. An unconditional deleti
 3. Apply only the reviewed SQL and its matching ledger entry in one transaction. On error roll back. Check the function privileges, both predicates, migration checksum and continued safeupdate enforcement. Do not run synthetic fixture SQL on production.
 4. Start a fresh consent flow. Verify a saved encrypted binding and a separate catalog read. If recovery is needed, preserve job receipts and use a reviewed forward correction. Reverting to the original body restores the known save failure. Never disable safeupdate.
 
+## Image catalog verification after #64
+
+Heavy scope approved for the CureMed image catalog. Keep the existing OAuth binding, deployment limited to `curemed-higgsfield`, and no paid requests. A successful connection check confirms a stored binding only. It does not prove MCP catalog access.
+
+1. In Admin > AI Models > Image Models choose Higgsfield without saving a default. Verify that the first list request returns image models and subsequent pages append unique IDs. A separate provider account or a cached catalog is insufficient evidence.
+2. Open Product image studio on a saved product, choose Higgsfield, select an explicit model and verify the detail request and corresponding settings. Check that switching models changes the available controls. Leave the product and default unchanged. Do not request a quote or generate images.
+3. If a request fails, record only `stage` (`catalog_connection`, `catalog_mcp_initialize`, `catalog_mcp_initialized`, `models_list`, `models_get`), `status` (HTTP code or null) and `reason` (`connection_failed`, `transport`, `method_not_found`, `rpc_error`, `tool_error`, `malformed_envelope`, `malformed_payload`, `conflicting_payload`, `invalid_catalog_schema`). Never copy account details, authorization headers, callback parameters, cursors or provider response bodies into logs or tickets. Verify the same action after the fix. Preserve the previous function source for rollback.
+
 ## Rollback rehearsal
 
 Pause staging publication and generation first. For content recovery, restore a known-good revision into the draft, verify it in preview, then explicitly confirm publication. To rehearse return to the legacy homepage after a first publish, roll back the app to the recorded compatible build and verify the legacy renderer and shopper journeys. Keep compatible additive schema and media during an app rollback.

@@ -1,7 +1,7 @@
 import type { SupabaseClient } from "npm:@supabase/supabase-js@2";
 import { adminCallerId } from "../_shared/caller-auth.ts";
 import { corsHeaders, isAllowedOrigin } from "../_shared/cors.ts";
-import { clerkToken, type Connection, type OAuthClient, exchange, https, mcp, ProfileResponseError, randomString, readClerkSubject, record, startOAuth, uuid, vault } from "./provider.ts";
+import { CatalogResponseError, clerkToken, type Connection, type OAuthClient, exchange, https, mcp, ProfileResponseError, randomString, readClerkSubject, record, startOAuth, uuid, vault } from "./provider.ts";
 import {
   InvalidModel, isQuotableModelId, jobOutcome, modelPage, modelSpec, quoteDetails, submittedIds, svgRejectsReferences, validatedFolderId, validatedSettings,
 } from "./schema.ts";
@@ -109,7 +109,7 @@ export function createHandler(db: SupabaseClient, configuration: () => Config, f
     return id;
   }
 
-  async function client(config: Config, expectedConnection?: string) {
+  async function client(config: Config, expectedConnection?: string, observe?: Parameters<typeof mcp>[2]) {
     const stored = await loadConnection();
     if (!stored.connection_id || !stored.sealed) throw new Refusal("not_connected");
     if (expectedConnection && stored.connection_id !== expectedConnection) throw new Refusal("connection_changed");
@@ -135,7 +135,37 @@ export function createHandler(db: SupabaseClient, configuration: () => Config, f
         await connection().update({ refresh_lease: null, refresh_until: null }).eq("refresh_lease", lease);
       }
     }
-    return { ...mcp(fetcher, credential.tokens.access), id: stored.connection_id, generation: stored.generation };
+    return { ...mcp(fetcher, credential.tokens.access, observe), id: stored.connection_id, generation: stored.generation };
+  }
+
+  async function catalogRequest<T>(
+    config: Config,
+    tool: "models_list" | "models_get",
+    load: (provider: ReturnType<typeof mcp>) => Promise<Record<string, unknown>>,
+    validate: (payload: Record<string, unknown>) => T,
+  ) {
+    const stages = {
+      initialize: "catalog_mcp_initialize",
+      "notifications/initialized": "catalog_mcp_initialized",
+      "tools/call": tool,
+    } as const;
+    let stage: "catalog_connection" | typeof stages[keyof typeof stages] = "catalog_connection";
+    let status: number | null = null;
+    try {
+      const provider = await client(config, undefined, (method, value) => {
+        stage = stages[method];
+        status = value !== null && Number.isInteger(value) && value >= 100 && value <= 599 ? value : null;
+      });
+      const payload = await load(provider);
+      return { provider, value: validate(payload) };
+    } catch (error) {
+      if (error instanceof Refusal) throw error;
+      const reason = error instanceof CatalogResponseError ? error.reason
+        : stage === "catalog_connection" ? "connection_failed" : "invalid_catalog_schema";
+      console.error({ stage, status, reason });
+      if (error instanceof InvalidModel) throw new Refusal("invalid_model");
+      throw error;
+    }
   }
 
   async function savedReferences(config: Config, productId: unknown, inputs: unknown[], includeGallery: boolean) {
@@ -182,15 +212,8 @@ export function createHandler(db: SupabaseClient, configuration: () => Config, f
   async function modelRequest(config: Config, body: Record<string, unknown>, owner: string) {
     const id = body.model;
     if (!isQuotableModelId(id)) throw new Refusal("invalid_model");
-    const provider = await client(config);
-    const payload = await provider.call("models_get", { model_id: id });
-    let spec;
-    try {
-      spec = modelSpec(payload, id);
-    } catch (error) {
-      if (error instanceof InvalidModel) throw new Refusal("invalid_model");
-      throw error;
-    }
+    const { provider, value: spec } = await catalogRequest(config, "models_get",
+      (client) => client.call("models_get", { model_id: id }), (payload) => modelSpec(payload, id));
     if (body.action === "model") return spec;
     if (spec.unsupportedReference) throw new Refusal("unsupported_reference");
     const prompt = typeof body.prompt === "string" ? body.prompt.trim() : "";
@@ -354,8 +377,10 @@ export function createHandler(db: SupabaseClient, configuration: () => Config, f
       case "models": {
         const after = body.after;
         if (after !== undefined && (typeof after !== "string" || after.length > 2000)) throw new Refusal("invalid_request");
-        const provider = await client(config);
-        return modelPage(await provider.call("models_list", { type: "image", limit: 40, ...(typeof after === "string" && after ? { after } : {}) }), after);
+        const { value } = await catalogRequest(config, "models_list",
+          (client) => client.call("models_list", { type: "image", limit: 40, ...(typeof after === "string" && after ? { after } : {}) }),
+          (payload) => modelPage(payload, after));
+        return value;
       }
       case "model":
       case "quote":

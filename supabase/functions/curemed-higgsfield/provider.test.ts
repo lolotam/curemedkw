@@ -2,7 +2,7 @@ import {
   deepStrictEqual as assertEquals,
   rejects as assertRejects,
 } from "node:assert/strict";
-import { exchange, startOAuth } from "./provider.ts";
+import { exchange, mcp, startOAuth } from "./provider.ts";
 
 const resourceOrigin = "https://mcp.higgsfield.ai";
 const resourceDiscovery = resourceOrigin +
@@ -26,6 +26,36 @@ function mockFetch(
 ): typeof fetch {
   return (input, init) => Promise.resolve().then(() => respond(input, init));
 }
+
+Deno.test("catalog MCP calls carry the negotiated protocol and session", async () => {
+  const methods: string[] = [];
+  const provider = mcp(mockFetch((input, init) => {
+    assertEquals(String(input), resourceOrigin + "/mcp");
+    const headers = new Headers(init?.headers);
+    const { id, jsonrpc, method, params } = JSON.parse(String(init?.body));
+    methods.push(method);
+    assertEquals(jsonrpc, "2.0");
+    if (method === "initialize") {
+      assertEquals(id, 1);
+      assertEquals(params.protocolVersion, "2025-06-18");
+      assertEquals(headers.get("MCP-Protocol-Version"), "2025-06-18");
+      return Response.json({ jsonrpc, id, result: { protocolVersion: "2025-03-26" } }, {
+        headers: { "Mcp-Session-Id": "test-session" },
+      });
+    }
+    assertEquals(headers.get("Mcp-Protocol-Version"), "2025-03-26");
+    assertEquals(headers.get("Mcp-Session-Id"), "test-session");
+    if (method === "notifications/initialized") {
+      assertEquals(id, undefined);
+      return new Response(null, { status: 202 });
+    }
+    assertEquals(id, 2);
+    assertEquals(params, { name: "models_list", arguments: { type: "image", limit: 40 } });
+    return Response.json({ jsonrpc, id, result: { items: [] } });
+  }), "test-access");
+  assertEquals(await provider.call("models_list", { type: "image", limit: 40 }), { items: [] });
+  assertEquals(methods, ["initialize", "notifications/initialized", "tools/call"]);
+});
 
 Deno.test("Clerk discovery, registration, PKCE, code exchange and refresh use pinned endpoints", async () => {
   const calls: [string, string][] = [];
