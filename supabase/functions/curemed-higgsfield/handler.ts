@@ -120,6 +120,12 @@ export function createHandler(db: SupabaseClient, configuration: () => Config, f
   // In-memory only: each handler instance (and each test fixture) owns its own cache,
   // keyed per connection binding so disconnects or another account never share IDs.
   const mediaCache = new Map<string, { mediaId: string; expiresAt: number }>();
+  const bindingKey = (provider: { id: string | null; generation: string }) => `${provider.id}\n${provider.generation}\n`;
+  // A failed generation may mean the provider dropped an imported image; forget this binding's IDs.
+  const forgetBindingMedia = (provider: { id: string | null; generation: string }) => {
+    const prefix = bindingKey(provider);
+    for (const key of [...mediaCache.keys()]) if (key.startsWith(prefix)) mediaCache.delete(key);
+  };
   const connection = () => db.from(tables.connection);
   const loadConnection = async (onStatus?: (status: number) => void): Promise<ConnectionRow> => {
     const result = await connection().select("connection_id,sealed,generation").eq("singleton", true).single();
@@ -287,28 +293,24 @@ export function createHandler(db: SupabaseClient, configuration: () => Config, f
       : [];
     // Higgsfield takes media IDs, not URLs, in params.medias: import each saved image first.
     // Cache IDs per connection binding so repeat quotes skip reimporting the same image.
-    const mediaKey = (url: string) => `${provider.id}\n${provider.generation}\n${url}`;
+    const mediaKey = (url: string) => bindingKey(provider) + url;
+    const mediaId = async (url: string) => {
+      const hit = mediaCache.get(mediaKey(url));
+      if (hit && hit.expiresAt > Date.now()) return hit.mediaId;
+      const value = importedMediaId(await provider.call("media_import_url", { url, type: "image" }));
+      // Delete first so a re-imported key moves to the newest insertion slot, then evict the oldest past the cap.
+      mediaCache.delete(mediaKey(url));
+      mediaCache.set(mediaKey(url), { mediaId: value, expiresAt: Date.now() + mediaIdTtl });
+      while (mediaCache.size > mediaIdCacheLimit) mediaCache.delete(mediaCache.keys().next().value!);
+      return value;
+    };
     const medias = slot && urls.length
       ? await diagnosed("quote_media_import", async () => {
-        const cached = urls.map((url) => {
-          const hit = mediaCache.get(mediaKey(url));
-          return hit && hit.expiresAt > Date.now() ? hit.mediaId : null;
-        });
-        const values = await Promise.all(urls.map(async (url, index) => cached[index] ??
-          importedMediaId(await provider.call("media_import_url", { url, type: "image" }))));
-        // Store only validated IDs; evict the oldest insertions once the cache is full.
-        urls.forEach((url, index) => {
-          if (cached[index] !== null) return;
-          // Delete first so a re-imported key moves to the newest insertion slot.
-          mediaCache.delete(mediaKey(url));
-          mediaCache.set(mediaKey(url), { mediaId: values[index], expiresAt: Date.now() + mediaIdTtl });
-          while (mediaCache.size > mediaIdCacheLimit) {
-            const oldest = mediaCache.keys().next();
-            if (oldest.done) break;
-            mediaCache.delete(oldest.value);
-          }
-        });
-        return urls.map((_, index) => ({ role: slot.role, value: values[index] }));
+        // allSettled keeps the IDs that did import cached even when a sibling import fails.
+        const results = await Promise.allSettled(urls.map(mediaId));
+        const failed = results.find((result) => result.status === "rejected");
+        if (failed) throw failed.reason;
+        return results.map((result) => ({ role: slot.role, value: (result as PromiseFulfilledResult<string>).value }));
       })
       : undefined;
     const quote = quoteDetails(await diagnosed("quote_estimate", async () => {
@@ -322,7 +324,10 @@ export function createHandler(db: SupabaseClient, configuration: () => Config, f
         });
       } catch (error) {
         // A failed estimate may have invalidated a cached ID; drop this quote's entries so the next attempt imports fresh.
-        for (const url of urls) mediaCache.delete(mediaKey(url));
+        // Skip entries another quote replaced meanwhile.
+        urls.forEach((url, index) => {
+          if (mediaCache.get(mediaKey(url))?.mediaId === medias?.[index]?.value) mediaCache.delete(mediaKey(url));
+        });
         throw error;
       }
     }));
@@ -492,6 +497,7 @@ export function createHandler(db: SupabaseClient, configuration: () => Config, f
         } catch {
           // A paid tool call can fail after the provider has accepted it.
         }
+        if (update.status !== "running") forgetBindingMedia(provider);
         return await saveSubmission(id, owner, update);
       }
       case "download": {
@@ -512,6 +518,7 @@ export function createHandler(db: SupabaseClient, configuration: () => Config, f
           jobs: job.provider_ids.map((job_id, index) => ({ job_id, index })), timeout_seconds: 0,
         }), job.provider_ids, config.outputHosts);
         if (snapshot.status === "running") return publicJob(job);
+        if (snapshot.status === "failed") forgetBindingMedia(provider);
         const saved = read(await db.from(tables.jobs).update(snapshot).eq("id", id).eq("status", "running")
           .select("*").maybeSingle()) as Job | null;
         return publicJob(saved ?? (await getJob(id, owner)) ?? job);

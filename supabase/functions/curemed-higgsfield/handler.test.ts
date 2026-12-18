@@ -1462,6 +1462,36 @@ Deno.test("reconnecting or another connection binding never reuses cached media 
   assertEquals(imports().length, 3);
 });
 
+Deno.test("a rejected generation forgets cached media IDs for that binding", async () => {
+  const t = fixture();
+  await t.connect();
+  t.rejectGeneration();
+  assertEquals((await t.json("generate", await t.quote())).status, "failed");
+  await t.quote();
+  assertEquals(t.requests.filter(({ name }) => name === "media_import_url").length, 2);
+});
+
+Deno.test("a partial import failure keeps the imported IDs cached and retries only the missing image", async () => {
+  const gallery = "https://catalog.example/products/gallery.png";
+  const t = fixture(undefined, reference, callback, [gallery]);
+  await t.connect();
+  t.setModel({ ...sampleModel, medias: [{ type: "image", max: 2 }] });
+  const references = { reference: undefined, references: [gallery, reference] };
+  const imports = () => t.requests.filter(({ name }) => name === "media_import_url").map(({ args }) => args.url);
+  t.providerReplies.set("media_import_url", (id?: number) => imports().length === 1
+    ? new Response("x", { status: 503 })
+    : Response.json({ jsonrpc: "2.0", id, result: { structuredContent: { media_id: imported(String(imports().at(-1))) } } }));
+  assertEquals((await t.quote(references)).error, "provider_unavailable");
+  t.providerReplies.delete("media_import_url");
+  assertEquals((await t.quote(references)).credits, 2.5);
+  const calls = imports();
+  assertEquals(calls.length, 3);
+  assertEquals(calls[2], calls[0]);
+  assertEquals(t.requests.filter(({ name }) => name === "estimate_image_cost").map(({ args }) => (args.params as Row).medias), [
+    [{ role: "image", value: imported(gallery) }, { role: "image", value: imported(reference) }],
+  ]);
+});
+
 Deno.test("cached media IDs expire after six hours and their images are imported again", async () => {
   const t = fixture();
   await t.connect();
