@@ -8,7 +8,7 @@ import { SiteHeader } from "@/components/site/SiteHeader";
 import { SiteFooter } from "@/components/site/SiteFooter";
 import {
   defaultLandingLimit, instagramReelLink, landingProductPath, landingUsesAutomatic, localized,
-  PRODUCT_SHELVES, resolveLandingItemProduct, sectionTitles,
+  PRODUCT_SHELVES, resolveLandingItemProduct, safeLandingMedia, sectionTitles,
   type LandingDocument, type LandingItem, type LandingSection,
 } from "@/lib/landingBuilder";
 import { LandingAnchor } from "./LandingAnchor";
@@ -17,6 +17,7 @@ import { LandingPreviewContext, useLandingPreview } from "./LandingPreviewContex
 import { LandingProductCard } from "./LandingProductCard";
 import { LandingReels } from "./LandingReels";
 import { LandingSearch } from "./LandingSearch";
+import { LandingVideo } from "./LandingVideo";
 import { useLandingMedia } from "./useLandingMedia";
 import { useLandingReducedMotion } from "./useLandingReducedMotion";
 import "./landing.css";
@@ -58,11 +59,11 @@ function LandingFrame({ document, preview, children }: {
 function Media({ item, className, allowVideo = false, eager = false }: {
   item: LandingItem; className?: string; allowVideo?: boolean; eager?: boolean;
 }) {
-  const image = useLandingMedia(item.image);
-  const video = useLandingMedia(allowVideo ? item.video : undefined);
+  const video = allowVideo ? safeLandingMedia(item.video) : undefined;
+  const image = useLandingMedia(video ? undefined : item.image);
   const { lang } = useI18n();
   const name = localized(item.title, lang) || (lang === "ar" ? "فيديو كيورميد" : "CureMed video");
-  if (video) return <video className={className} src={video} poster={image} controls playsInline preload="none" aria-label={name} />;
+  if (video) return <LandingVideo key={video} reference={video} image={item.image} label={name} className={className} />;
   return image ? <img className={className} src={image} alt="" loading={eager ? "eager" : "lazy"} fetchPriority={eager ? "high" : undefined} /> : null;
 }
 

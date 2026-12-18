@@ -3,6 +3,7 @@ import { MemoryRouter, useLocation } from "react-router-dom";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { I18nPreview } from "@/lib/i18n";
 import { copy, createLandingDocument, type LandingDocument } from "@/lib/landingBuilder";
+import { resolveLandingMedia } from "@/lib/landingStore";
 import { readLandingRecents, rememberLandingProduct } from "@/lib/landingRecents";
 import type { Product } from "@/lib/db";
 import { LandingPage } from "./LandingPage";
@@ -69,6 +70,40 @@ function renderLanding(lang: "ar" | "en" = "en", preview = false) {
 
 beforeEach(() => { catalog.held = false; catalog.hiddenPrices = false; catalog.product.stockStatus = "in_stock"; });
 afterEach(() => { cleanup(); sessionStorage.clear(); });
+
+it("defers uploaded hero slides and films in the landing renderer", async () => {
+  const resolveMedia = vi.mocked(resolveLandingMedia);
+  const heroVideo = "asset:00000000-0000-0000-0000-000000000001";
+  const filmVideo = "asset:00000000-0000-0000-0000-000000000002";
+  const revoke = vi.fn();
+  vi.stubGlobal("IntersectionObserver", undefined);
+  vi.stubGlobal("URL", Object.assign(class extends URL {}, { revokeObjectURL: revoke }));
+  resolveMedia.mockResolvedValueOnce("blob:hero").mockResolvedValueOnce("blob:film");
+  const document = createLandingDocument();
+  document.sections = document.sections.filter(({ type }) => ["hero", "films"].includes(type));
+  const [hero, films] = document.sections;
+  hero.items = [{ id: "hero-video", video: heroVideo }];
+  films.items = [{ id: "film-video", video: filmVideo }];
+  try {
+    const { container, unmount } = render(mountLanding(document, "en", true));
+    const [heroPlayer, filmPlayer] = container.querySelectorAll("video");
+    const [loadHero, loadFilm] = screen.getAllByRole("button", { name: "Load video" });
+    expect(resolveMedia).not.toHaveBeenCalled();
+    fireEvent.click(loadHero);
+    await waitFor(() => expect(heroPlayer).toHaveAttribute("src", "blob:hero"));
+    expect(filmPlayer).not.toHaveAttribute("src");
+    fireEvent.click(loadFilm);
+    await waitFor(() => expect(filmPlayer).toHaveAttribute("src", "blob:film"));
+    expect(heroPlayer).not.toHaveAttribute("src");
+    expect(resolveMedia.mock.calls).toEqual([[heroVideo], [filmVideo]]);
+    unmount();
+    await waitFor(() => expect(revoke.mock.calls).toEqual([["blob:hero"], ["blob:film"]]));
+  } finally {
+    cleanup();
+    vi.unstubAllGlobals();
+    resolveMedia.mockReset();
+  }
+});
 
 it("uses one catalogue card and opens localized product details with the correct product action", () => {
   renderLanding("ar");

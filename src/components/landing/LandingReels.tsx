@@ -1,10 +1,11 @@
 ﻿import { useCallback, useEffect, useRef } from "react";
 import { ChevronLeft, ChevronRight, Instagram } from "lucide-react";
-import { instagramReelLink, localized, type LandingItem } from "@/lib/landingBuilder";
+import { instagramReelLink, localized, safeLandingMedia, type LandingItem } from "@/lib/landingBuilder";
 import { useI18n } from "@/lib/i18n";
 import { useLandingMedia } from "./useLandingMedia";
 import { useLandingPreview } from "./LandingPreviewContext";
 import { useLandingReducedMotion } from "./useLandingReducedMotion";
+import { LandingVideo } from "./LandingVideo";
 
 const minimumVisible = 0.65;
 const scrollSettleMs = 120;
@@ -68,13 +69,13 @@ export function LandingReels({ items }: { items: LandingItem[] }) {
     }
 
     const visible = visibleVideos(node);
-    if (active.current && !visible.includes(active.current)) stop();
+    if (active.current && (!active.current.hasAttribute("src") || !visible.includes(active.current))) stop();
     if (reduced || manuallyPlaying.current) return;
 
     const touch = globalThis.matchMedia?.(touchQuery).matches;
     const candidate = touch ? visible[0] : visible.find((video) => video === hovered.current);
     if (active.current !== candidate) stop();
-    if (!candidate || manuallyPaused.current.has(candidate) || !candidate.paused) return;
+    if (!candidate?.hasAttribute("src") || manuallyPaused.current.has(candidate) || !candidate.paused) return;
 
     active.current = candidate;
     candidate.muted = true;
@@ -158,7 +159,7 @@ export function LandingReels({ items }: { items: LandingItem[] }) {
         }}
         onPause={(event) => {
           const video = active.current;
-          if (!video?.paused || event.target !== video) return;
+          if (!video?.paused || !video.hasAttribute("src") || event.target !== video) return;
           manuallyPaused.current.add(video);
           manuallyPlaying.current = undefined;
         }}
@@ -167,11 +168,11 @@ export function LandingReels({ items }: { items: LandingItem[] }) {
           event.preventDefault();
           scroll(event.key === "ArrowLeft" ? -1 : 1);
         }}>
-        {valid.map((item) => <Reel key={item.id} item={item} onHover={(video, entered) => {
+        {valid.map((item) => <Reel key={item.id} item={item} onSourceChange={reconcile} onHover={(video, entered) => {
           if (entered) hovered.current = video;
           else {
             if (hovered.current === video) hovered.current = undefined;
-            if (active.current === video) stop();
+            if (active.current === video && manuallyPlaying.current !== video) stop();
           }
           reconcile();
         }} />)}
@@ -180,22 +181,23 @@ export function LandingReels({ items }: { items: LandingItem[] }) {
   );
 }
 
-function Reel({ item, onHover }: { item: LandingItem; onHover: (video: HTMLVideoElement, entered: boolean) => void }) {
+function Reel({ item, onHover, onSourceChange }: {
+  item: LandingItem; onHover: (video: HTMLVideoElement, entered: boolean) => void; onSourceChange: () => void;
+}) {
   const { lang } = useI18n();
   const preview = useLandingPreview();
   const label = localized(item.title, lang) || (lang === "ar" ? "شاهد على إنستغرام" : "Watch on Instagram");
-  const poster = useLandingMedia(item.image);
-  const source = useLandingMedia(item.video);
+  const reference = safeLandingMedia(item.video);
+  const poster = useLandingMedia(reference ? undefined : item.image);
   const link = instagramReelLink(item.href);
   const cover = <>{poster && <img src={poster} alt="" loading="lazy" />}<span><Instagram size={18} />{label}</span></>;
   const target = preview ? undefined : link;
   return (
     <article className="lb-reel">
-      {source ? (
+      {reference ? (
         <>
-          <video key={source} src={source} poster={poster} playsInline muted loop controls preload="none" aria-label={label}
-            onPointerEnter={(event) => { if (event.pointerType === "mouse") onHover(event.currentTarget, true); }}
-            onPointerLeave={(event) => { if (event.pointerType === "mouse") onHover(event.currentTarget, false); }} />
+          <LandingVideo key={reference} reference={reference} image={item.image} label={label}
+            reel onHover={onHover} onSourceChange={onSourceChange} />
           <a href={target} target="_blank" rel="noopener noreferrer"><Instagram size={16} />{label}</a>
         </>
       ) : (

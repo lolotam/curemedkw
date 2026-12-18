@@ -80,6 +80,9 @@
 .lb-entry { display: grid; align-content: start; }
 .lb-entry-media { width: 100%; aspect-ratio: 16/10; object-fit: cover; background: var(--lb-tint); }
 video.lb-entry-media { object-fit: contain; }
+.lb-video { position: relative; }
+.lb-video video { display: block; }
+.lb-video > button { position: absolute; inset: 50% auto auto 50%; transform: translate(-50%, -50%); padding: .4rem .65rem; border-radius: .4rem; background: var(--lb-panel); color: var(--lb-ink); }
 .lb-entry-copy { display: grid; justify-items: start; align-content: center; gap: .6rem; padding: clamp(1rem, 2.25cqi, 1.8rem); }
 .lb-entry h3 { font-size: clamp(1.15rem, 2.2cqi, 1.8rem); font-weight: 650; line-height: 1.15; }
 .lb-entry p, .lb-faq-item p { color: var(--lb-muted); white-space: pre-line; }
@@ -153,7 +156,8 @@ video.lb-entry-media { object-fit: contain; }
 .lb-reel-rail { display: flex; gap: 12px; overflow-x: auto; scroll-snap-type: x mandatory; padding-bottom: .5rem; overscroll-behavior-inline: contain; }
 .lb-reel { position: relative; flex: 0 0 clamp(8rem, 23cqi, 15rem); scroll-snap-align: start; aspect-ratio: 9 / 16; border-radius: 1rem; background: #172d33; color: white; overflow: hidden; }
 .lb-reel video, .lb-reel img { display: block; width: 100%; height: 100%; aspect-ratio: 9 / 16; object-fit: cover; }
-.lb-reel video { height: calc(100% - 2.3rem); object-fit: contain; }
+.lb-reel .lb-video { height: calc(100% - 2.3rem); }
+.lb-reel video { object-fit: contain; }
 .lb-reel > a { display: flex; align-items: center; gap: .35rem; min-height: 2.3rem; padding-inline: .55rem; font-size: .8rem; }
 .lb-reel .lb-reel-cover { position: relative; height: 100%; padding: 0; background: linear-gradient(160deg, #394772, #45253c 55%, #742c56); }
 .lb-reel-cover span { position: absolute; inset: auto 0 0; display: flex; align-items: center; gap: .35rem; padding: .9rem .65rem; background: #0b1825d9; }
