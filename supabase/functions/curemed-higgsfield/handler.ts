@@ -1,7 +1,7 @@
 import type { SupabaseClient } from "npm:@supabase/supabase-js@2";
 import { adminCallerId } from "../_shared/caller-auth.ts";
 import { corsHeaders, isAllowedOrigin } from "../_shared/cors.ts";
-import { type Connection, type OAuthClient, exchange, https, mcp, ProfileResponseError, randomString, record, startOAuth, uuid, vault } from "./provider.ts";
+import { clerkToken, type Connection, type OAuthClient, exchange, https, mcp, ProfileResponseError, randomString, readClerkSubject, record, startOAuth, uuid, vault } from "./provider.ts";
 import {
   InvalidModel, isQuotableModelId, jobOutcome, modelPage, modelSpec, quoteDetails, submittedIds, svgRejectsReferences, validatedFolderId, validatedSettings,
 } from "./schema.ts";
@@ -31,7 +31,7 @@ const mcpFinishStages = {
   "tools/call": "mcp_profile",
 } as const;
 type FinishStage = typeof mcpFinishStages[keyof typeof mcpFinishStages]
-  | "state_consume" | "open_or_config" | "token_exchange" | "profile_validation" | "binding_read" | "seal" | "save";
+  | "state_consume" | "open_or_config" | "token_exchange" | "clerk_userinfo" | "profile_validation" | "binding_read" | "seal" | "save";
 class Refusal extends Error {}
 
 const since = (ms = 0) => new Date(Date.now() + ms).toISOString();
@@ -242,15 +242,14 @@ export function createHandler(db: SupabaseClient, configuration: () => Config, f
   }
 
   async function finishOAuth(body: Record<string, unknown>, owner: string) {
-    let stage: FinishStage = "open_or_config";
-    let status: number | null = null;
+    const diagnostic: { stage: FinishStage; status: number | null } = { stage: "open_or_config", status: null };
     function step(next: FinishStage) {
-      stage = next;
-      status = null;
+      diagnostic.stage = next;
+      diagnostic.status = null;
     }
     function observeStatus(value: number | null) {
       // PostgREST reports status 0 when no HTTP response arrived.
-      status = value !== null && Number.isInteger(value) && value >= 100 && value <= 599 ? value : null;
+      diagnostic.status = value !== null && Number.isInteger(value) && value >= 100 && value <= 599 ? value : null;
     }
     try {
       const config = configuration();
@@ -272,14 +271,22 @@ export function createHandler(db: SupabaseClient, configuration: () => Config, f
       const tokens = await exchange(fetcher, pending.client, {
         grant_type: "authorization_code", code: body.code, code_verifier: pending.verifier, redirect_uri: pending.callback,
       }, { onStatus: observeStatus });
-      const profile = await mcp(fetcher, tokens.access, (method, httpStatus) => {
-        step(mcpFinishStages[method]);
-        observeStatus(httpStatus);
-      }).call("get_profile", {});
-      step("profile_validation");
-      const profileId = profile.id;
-      if (typeof profileId !== "string" || !profileId.trim()) throw new Refusal("account_identity_unverified");
-      const credential: Connection = { client: pending.client, tokens, profileId };
+      let credential: Connection;
+      if (pending.client.tokenEndpoint === clerkToken) {
+        step("clerk_userinfo");
+        const id = await readClerkSubject(fetcher, tokens.access, observeStatus);
+        if (id === null) throw new Refusal("account_identity_unverified");
+        credential = { client: pending.client, tokens, identity: { source: "clerk_userinfo", id } };
+      } else {
+        const profile = await mcp(fetcher, tokens.access, (method, httpStatus) => {
+          step(mcpFinishStages[method]);
+          observeStatus(httpStatus);
+        }).call("get_profile", {});
+        step("profile_validation");
+        const profileId = profile.id;
+        if (typeof profileId !== "string" || !profileId.trim()) throw new Refusal("account_identity_unverified");
+        credential = { client: pending.client, tokens, profileId };
+      }
       step("binding_read");
       const binding = await loadConnection(observeStatus);
       if (binding.generation !== pending.expected.p_generation || binding.connection_id !== pending.expected.p_connection_id) {
@@ -289,7 +296,11 @@ export function createHandler(db: SupabaseClient, configuration: () => Config, f
       if (binding.connection_id && binding.sealed) {
         step("open_or_config");
         const previous = await crypt.open<Connection>(binding.sealed, binding.connection_id);
-        if (previous.profileId === profileId) {
+        // Untagged profile IDs belong to the legacy MCP identity source.
+        const sameAccount = credential.identity
+          ? previous.identity?.source === credential.identity.source && previous.identity.id === credential.identity.id
+          : previous.identity === undefined && previous.profileId === credential.profileId;
+        if (sameAccount) {
           step("seal");
           reauthorization = { previous: binding.sealed, sealed: await crypt.seal(credential, binding.connection_id) };
         }
@@ -301,7 +312,10 @@ export function createHandler(db: SupabaseClient, configuration: () => Config, f
       const connectionId = await changeConnection(pending.expected, id, sealed, { reauthorization, onStatus: observeStatus });
       return { connected: true, connectionId };
     } catch (error) {
-      console.error({ stage, status, ...(error instanceof ProfileResponseError && { reason: error.reason }) });
+      console.error({
+        ...diagnostic,
+        ...(diagnostic.stage === "mcp_profile" && error instanceof ProfileResponseError && { reason: error.reason }),
+      });
       throw error;
     }
   }

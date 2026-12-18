@@ -40,7 +40,7 @@ Run `deno test --cached-only --no-lock supabase/functions/curemed-higgsfield/` w
 
 ### Recover a generation after authorization expires
 
-1. In Image Models, choose **Reconnect** and authorize the original Higgsfield account. If the provider offers an account picker, confirm the account before granting access. The server verifies the immutable account `id` from `get_profile({})` and keeps the evidence encrypted with the credentials. An email match supplies no account evidence.
+1. In Image Models, choose **Reconnect** and authorize the original Higgsfield account. If the provider offers an account picker, confirm the account before granting access. The server reads the Clerk subject for Clerk grants and the MCP profile ID for legacy grants. The evidence stays encrypted with the credentials. Existing MCP identities cannot be matched to Clerk subjects by string equality alone. An email match supplies no account evidence.
 2. Return to the original draft in the same browser session and select **Check generation status** when shown. The existing job keeps its binding and provider receipt, so this check does not generate another image or spend credits.
 3. If different or missing identity is reported, retry with the original account. If the connection is refreshing, wait for that attempt and check the original job again. If the stored credentials predate account verification and still refresh successfully, use them to finish polling before reconnecting. If they cannot refresh, or the provider receipt is unresolved, escalate to support with the CureMed request ID. Preserve the connection and job records while support confirms the provider outcome. Keep provider identities, OAuth material, and signed URLs out of the support receipt.
 
@@ -91,6 +91,14 @@ A 200 at `mcp_profile` confirms an HTTP response, not a usable identity. Disting
 The optional `reason` field at `mcp_profile` uses a fixed vocabulary. `transport` covers request, HTTP and response-read failures. `method_not_found` denotes JSON-RPC -32601 and `rpc_error` covers other valid RPC errors. `tool_error` means the tool reported failure. `malformed_envelope` and `malformed_payload` identify unusable framing and content respectively. `conflicting_identity` means the supplied IDs disagree. Never bypass identity checks to resolve a failure.
 
 Before rollout, verify the function backup and keep the storefront unchanged. After rollout, start one new consent flow. Confirm a saved binding and read the image model catalog. If the provider rejects the tool, stop and verify availability for that integration. Do not retry paid work or retain profile data in logs. Roll back to #61 if needed.
+
+### Clerk account verification after #62
+
+Heavy follow-up under the approved OAuth repair. Astra 6.3 planning, Sol 6.2 implementation and Carbon High review. Deploy only `curemed-higgsfield` after checks. No schema change or image generation.
+
+The store received a JSON-RPC error from `get_profile` after a successful Clerk exchange. The upstream reason is unknown. For Clerk grants, use the [Higgsfield issuer metadata](https://higgsfield.ai/_clerk/.well-known/openid-configuration) to verify the pinned [UserInfo](https://openid.net/specs/openid-connect-core-1_0.html#UserInfo) endpoint during release checks. The expected issuer is `https://higgsfield.ai/_clerk` and the expected endpoint is `https://higgsfield.ai/_clerk/oauth/userinfo`. Stop if they change. Never derive an endpoint from callback parameters. Do not log response bodies or credentials.
+
+Check the function backup before rollout. Confirm fresh owner consent, a saved connection and a successful read of the store's image model catalog separately. A failure at `clerk_userinfo` requires checking the status of the identity read. Do not fall back to email. If a previous binding uses another identity source, reconcile its jobs with the original credentials before replacing it. For rollback keep all encrypted records and review credential compatibility before resuming generation.
 
 ## Rollback rehearsal
 
