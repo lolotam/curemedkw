@@ -15,6 +15,7 @@ const mocks = vi.hoisted(() => ({
 }));
 
 vi.mock("@/lib/db", () => ({
+  qk: { product: (id: string) => ["products", id] },
   useProduct: mocks.useProduct,
   useCreateProduct: () => ({ mutateAsync: mocks.create }),
   useUpdateProduct: () => ({ mutateAsync: mocks.update }),
@@ -62,7 +63,7 @@ function renderEditor(slug = product.slug) {
       <Routes><Route path="/admin/products/:id" element={<EditorRoute />} /></Routes>
     </MemoryRouter>
   </QueryClientProvider>);
-  return { ...view, navigate: (productSlug: string) => navigate(`/admin/products/${productSlug}`) };
+  return { ...view, client, navigate: (productSlug: string) => navigate(`/admin/products/${productSlug}`) };
 }
 
 function click(name: string) {
@@ -152,7 +153,8 @@ describe("product editor image studio integration", () => {
   it("merges a pending studio import with gallery edits, then keeps the previous main when promoted and saved", async () => {
     const upload = deferred<string>();
     mocks.upload.mockReturnValueOnce(upload.promise).mockResolvedValueOnce(manualImage);
-    const { container } = await openRecoveredJob();
+    const { container, client } = await openRecoveredJob();
+    client.setQueryData(["products", product.slug], product);
     click("Add image 2 to gallery");
     await waitFor(() => expect(mocks.upload).toHaveBeenCalledWith(
       expect.objectContaining({ name: "higgsfield-job-id-2.png", type: "image/png" }),
@@ -169,7 +171,11 @@ describe("product editor image studio integration", () => {
     expect(mocks.update).not.toHaveBeenCalled();
     fireEvent.click(screen.getAllByTitle("Set as main")[1]);
     expect(draft()).toMatchObject({ mainImage: importedImage, gallery: [mainImage, manualImage] });
+    const saved = { ...product, mainImage: importedImage, gallery: [mainImage, manualImage] };
+    mocks.update.mockResolvedValueOnce(saved);
+    expect(client.getQueryData(["products", product.slug])).toEqual(product);
     click("Save");
+    await waitFor(() => expect(client.getQueryData(["products", product.slug])).toEqual(saved));
     await waitFor(() => expect(mocks.update).toHaveBeenCalledWith({
       id: product.id,
       patch: expect.objectContaining({ mainImage: importedImage, gallery: [mainImage, manualImage] }),

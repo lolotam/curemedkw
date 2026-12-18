@@ -13,7 +13,7 @@ import { Checkbox } from "@/components/ui/checkbox";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { Badge } from "@/components/ui/badge";
-import { useProduct, useCreateProduct, useUpdateProduct, useDeleteProduct, uploadProductImage, useCategories, useCreateCategory, slugify, type Product, type BrandKey } from "@/lib/db";
+import { qk, useProduct, useCreateProduct, useUpdateProduct, useDeleteProduct, uploadProductImage, useCategories, useCreateCategory, slugify, type Product, type BrandKey } from "@/lib/db";
 import { BRAND_LIST, BRANDS } from "@/lib/brands";
 import { placeholderImage } from "@/lib/placeholder";
 import { toast } from "sonner";
@@ -442,6 +442,8 @@ function ProductEditor({ id }: { id?: string }) {
         navigate(`/admin/products/${created.slug || created.id}`);
       } else if (existing?.id) {
         const updated = await updateMut.mutateAsync({ id: existing.id, patch: form });
+        // Keep studio references current while the background refetch is pending.
+        if (id && id === updated.slug) qc.setQueryData(qk.product(id), updated);
         toast.success(tr("Product updated"));
         const hasNewEdits = latestForm.current !== form;
         if (!hasNewEdits) {
