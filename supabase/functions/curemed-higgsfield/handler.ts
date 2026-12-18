@@ -147,6 +147,7 @@ export function createHandler(db: SupabaseClient, configuration: () => Config, f
     const stages = {
       initialize: "catalog_mcp_initialize",
       "notifications/initialized": "catalog_mcp_initialized",
+      "tools/list": "catalog_mcp_discovery",
       "tools/call": tool,
     } as const;
     let stage: "catalog_connection" | typeof stages[keyof typeof stages] = "catalog_connection";
@@ -302,6 +303,7 @@ export function createHandler(db: SupabaseClient, configuration: () => Config, f
         credential = { client: pending.client, tokens, identity: { source: "clerk_userinfo", id } };
       } else {
         const profile = await mcp(fetcher, tokens.access, (method, httpStatus) => {
+          if (method === "tools/list") return;
           step(mcpFinishStages[method]);
           observeStatus(httpStatus);
         }).call("get_profile", {});

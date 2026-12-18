@@ -2,7 +2,7 @@ import {
   deepStrictEqual as assertEquals,
   rejects as assertRejects,
 } from "node:assert/strict";
-import { exchange, mcp, startOAuth } from "./provider.ts";
+import { CatalogResponseError, exchange, mcp, startOAuth } from "./provider.ts";
 
 const resourceOrigin = "https://mcp.higgsfield.ai";
 const resourceDiscovery = resourceOrigin +
@@ -343,4 +343,429 @@ Deno.test("Legacy discovery refuses a Clerk endpoint before registration", async
     resourceDiscovery,
     resourceOrigin + "/.well-known/oauth-authorization-server",
   ]);
+});
+
+type ObservedCall = { id: number; method: string; params: any; headers: Headers };
+
+function rpcError(id: number, code: number): Response {
+  return Response.json({ jsonrpc: "2.0", id, error: { code, message: "private provider detail" } });
+}
+
+function rpcResult(id: number, result: unknown): Response {
+  return Response.json({ jsonrpc: "2.0", id, result });
+}
+
+function toolReply(id: number, payload: unknown): Response {
+  return rpcResult(id, { content: [{ type: "text", text: JSON.stringify(payload) }] });
+}
+
+function rpcProvider(respond: (call: ObservedCall) => Response) {
+  const calls: ObservedCall[] = [];
+  const fetcher = mockFetch((input, init) => {
+    assertEquals(String(input), resourceOrigin + "/mcp");
+    const headers = new Headers(init?.headers);
+    const rpc = JSON.parse(String(init?.body));
+    const call = { id: rpc.id, method: rpc.method, params: rpc.params, headers };
+    calls.push(call);
+    if (rpc.method === "initialize") {
+      return Response.json({ jsonrpc: "2.0", id: rpc.id, result: { protocolVersion: "2025-03-26" } }, {
+        headers: { "Mcp-Session-Id": "fallback-session" },
+      });
+    }
+    if (rpc.method === "notifications/initialized") return new Response(null, { status: 202 });
+    return respond(call);
+  });
+  return { provider: mcp(fetcher, "test-access"), calls };
+}
+
+async function catalogFailure(promise: Promise<unknown>) {
+  try {
+    await promise;
+  } catch (error) {
+    if (error instanceof CatalogResponseError) return error.reason;
+    throw error;
+  }
+  throw new Error("Expected a catalog failure");
+}
+
+function inputSchema(properties: Record<string, unknown>, required: string[] = []) {
+  return {
+    type: "object",
+    properties,
+    additionalProperties: false,
+    ...(required.length ? { required } : {}),
+  };
+}
+
+function toolDefinition(name: string, schema: unknown) {
+  return { name, inputSchema: schema };
+}
+
+function assertFallbackSession(calls: ObservedCall[]) {
+  for (const call of calls.slice(2)) {
+    assertEquals(call.headers.get("Mcp-Session-Id"), "fallback-session");
+    assertEquals(call.headers.get("MCP-Protocol-Version"), "2025-03-26");
+  }
+}
+
+const fallbackModel = { id: "model-1", name: "Model One", output_type: "image", parameters: [] };
+
+Deno.test("catalog RPC failures recover through models_explore list without tools/list", async () => {
+  for (const code of [-32601, -32602, -32000]) {
+    const server = rpcProvider(({ id, method, params }) => {
+      if (method === "tools/call" && params.name === "models_list") return rpcError(id, code);
+      if (method === "tools/call" && params.name === "models_explore") {
+        assertEquals(params.arguments, { action: "list", type: "image", limit: 100 });
+        return toolReply(id, { items: [fallbackModel], next_page_token: "page-2", has_more: true });
+      }
+      throw new Error("Unexpected provider method " + method + " " + params?.name);
+    });
+    assertEquals(await server.provider.call("models_list", { type: "image", limit: 40 }), {
+      items: [fallbackModel],
+      next_page_token: "page-2",
+    });
+    assertEquals(server.calls.map(({ method }) => method), [
+      "initialize",
+      "notifications/initialized",
+      "tools/call",
+      "tools/call",
+    ]);
+    assertEquals(server.calls[2].params, { name: "models_list", arguments: { type: "image", limit: 40 } });
+    assertEquals(server.calls[3].params, {
+      name: "models_explore",
+      arguments: { action: "list", type: "image", limit: 100 },
+    });
+    assertFallbackSession(server.calls);
+  }
+});
+
+Deno.test("models_explore fallback accepts array payloads and forwards requested pagination", async () => {
+  const arrayServer = rpcProvider(({ id, method, params }) => {
+    if (method === "tools/call" && params.name === "models_list") return rpcError(id, -32601);
+    if (method === "tools/call" && params.name === "models_explore") {
+      assertEquals(params.arguments, { action: "list", type: "image", limit: 100 });
+      return toolReply(id, [fallbackModel]);
+    }
+    throw new Error("Unexpected provider method");
+  });
+  assertEquals(await arrayServer.provider.call("models_list", { type: "image", limit: 40 }), {
+    items: [fallbackModel],
+  });
+
+  const pagedServer = rpcProvider(({ id, method, params }) => {
+    if (method === "tools/call" && params.name === "models_list") return rpcError(id, -32000);
+    if (method === "tools/call" && params.name === "models_explore") {
+      assertEquals(params.arguments, { action: "list", type: "image", limit: 100, after: "page-2" });
+      return toolReply(id, { items: [fallbackModel], has_more: false });
+    }
+    throw new Error("Unexpected provider method");
+  });
+  assertEquals(await pagedServer.provider.call("models_list", { type: "image", limit: 40, after: "page-2" }), {
+    items: [fallbackModel],
+  });
+});
+
+Deno.test("catalog detail keeps the fast path and recovers exact descriptors from models_explore", async () => {
+  const fast = rpcProvider(({ id, method, params }) => {
+    if (method === "tools/call" && params.name === "models_get") return toolReply(id, fallbackModel);
+    throw new Error("Unexpected provider method");
+  });
+  assertEquals(await fast.provider.call("models_get", { model_id: "model-1" }), fallbackModel);
+  assertEquals(fast.calls.map(({ method }) => method), ["initialize", "notifications/initialized", "tools/call"]);
+  assertEquals(fast.calls[2].params, { name: "models_get", arguments: { model_id: "model-1" } });
+
+  const paged = rpcProvider(({ id, method, params }) => {
+    if (method === "tools/call" && params.name === "models_get") return rpcError(id, -32601);
+    if (method === "tools/call" && params.name === "models_explore") {
+      if (params.arguments.after === "page-2") {
+        assertEquals(params.arguments, { action: "list", type: "image", limit: 100, after: "page-2" });
+        return toolReply(id, { items: [fallbackModel], has_more: false });
+      }
+      assertEquals(params.arguments, { action: "list", type: "image", limit: 100 });
+      return toolReply(id, {
+        items: [{ id: "other", name: "Other", output_type: "image", parameters: [] }],
+        next_page_token: "page-2",
+        has_more: true,
+      });
+    }
+    throw new Error("Unexpected provider method");
+  });
+  assertEquals(await paged.provider.call("models_get", { model_id: "model-1" }), fallbackModel);
+  assertEquals(paged.calls.slice(2).map(({ method, params }) => method === "tools/call" ? params.name : method), [
+    "models_get",
+    "models_explore",
+    "models_explore",
+  ]);
+  assertFallbackSession(paged.calls);
+
+  const missing = rpcProvider(({ id, method, params }) => {
+    if (method === "tools/call" && params.name === "models_get") return rpcError(id, -32601);
+    if (method === "tools/call" && params.name === "models_explore") {
+      return toolReply(id, { items: [], has_more: false });
+    }
+    throw new Error("Unexpected provider method");
+  });
+  assertEquals(await catalogFailure(missing.provider.call("models_get", { model_id: "model-1" })), "model_not_found");
+  assertEquals(missing.calls.filter(({ method }) => method === "tools/list").length, 0);
+});
+
+Deno.test("models_explore detail pagination is bounded and reports a limit reason", async () => {
+  let listCalls = 0;
+  const server = rpcProvider(({ id, method, params }) => {
+    if (method === "tools/call" && params.name === "models_get") return rpcError(id, -32601);
+    if (method === "tools/call" && params.name === "models_explore") {
+      listCalls++;
+      return toolReply(id, {
+        items: [{ id: "other-" + listCalls, output_type: "image", parameters: [] }],
+        next_page_token: "page-" + (listCalls + 1),
+        has_more: true,
+      });
+    }
+    if (method === "tools/list") return rpcResult(id, { tools: [] });
+    throw new Error("Unexpected provider method");
+  });
+  assertEquals(await catalogFailure(server.provider.call("models_get", { model_id: "model-1" })), "discovery_limit_reached");
+  assertEquals(listCalls, 3);
+  assertEquals(server.calls.filter(({ method }) => method === "tools/list").length, 1);
+});
+
+Deno.test("tools/list discovery retries allowlisted aliases with schema-derived arguments", async () => {
+  const listServer = rpcProvider(({ id, method, params }) => {
+    if (method === "tools/call" && params.name === "models_list") return rpcError(id, -32601);
+    if (method === "tools/call" && params.name === "models_explore") return rpcError(id, -32601);
+    if (method === "tools/list") {
+      if (params?.cursor === "tools-2") {
+        return rpcResult(id, {
+          tools: [toolDefinition("models.list", inputSchema({
+            output_type: { type: "string", enum: ["image"] },
+            limit: { type: "integer", minimum: 1, maximum: 25 },
+            cursor: { type: "string" },
+            context: { type: "string" },
+          }, ["context"]))],
+        });
+      }
+      assertEquals(params, {});
+      return rpcResult(id, {
+        tools: [toolDefinition("generate_image", inputSchema({ prompt: { type: "string" } }))],
+        nextCursor: "tools-2",
+      });
+    }
+    if (method === "tools/call" && params.name === "models.list") {
+      assertEquals(params.arguments, {
+        output_type: "image",
+        limit: 25,
+        cursor: "page-2",
+        context: "Browse available image models",
+      });
+      return toolReply(id, { items: [fallbackModel] });
+    }
+    throw new Error("Unexpected provider method " + params?.name);
+  });
+  assertEquals(await listServer.provider.call("models_list", { type: "image", limit: 40, after: "page-2" }), {
+    items: [fallbackModel],
+  });
+  assertEquals(listServer.calls.slice(2).map(({ method, params }) => method === "tools/call" ? params.name : method), [
+    "models_list",
+    "models_explore",
+    "tools/list",
+    "tools/list",
+    "models.list",
+  ]);
+  assertEquals(listServer.calls.slice(2).map(({ method, params }) => method === "tools/list" ? params : undefined), [
+    undefined,
+    undefined,
+    {},
+    { cursor: "tools-2" },
+    undefined,
+  ]);
+  assertFallbackSession(listServer.calls);
+
+  const getServer = rpcProvider(({ id, method, params }) => {
+    if (method === "tools/call" && params.name === "models_get") return rpcError(id, -32601);
+    if (method === "tools/call" && params.name === "models_explore") {
+      if (params.arguments.action === "get") {
+        return toolReply(id, fallbackModel);
+      }
+      return rpcError(id, -32601);
+    }
+    if (method === "tools/list") {
+      return rpcResult(id, {
+        tools: [toolDefinition("get_model", inputSchema({
+          id: { type: "string", minLength: 1 },
+          context: { type: "string" },
+        }, ["id", "context"]))],
+      });
+    }
+    if (method === "tools/call" && params.name === "get_model") {
+      assertEquals(params.arguments, { id: "model-1", context: "Browse available image models" });
+      return toolReply(id, fallbackModel);
+    }
+    throw new Error("Unexpected provider method " + params?.name);
+  });
+  assertEquals(await getServer.provider.call("models_get", { model_id: "model-1" }), fallbackModel);
+  assertFallbackSession(getServer.calls);
+
+  const exploreGet = rpcProvider(({ id, method, params }) => {
+    if (method === "tools/call" && params.name === "models_get") return rpcError(id, -32601);
+    if (method === "tools/call" && params.name === "models_explore") {
+      if (params.arguments.action === "get") {
+        assertEquals(params.arguments, {
+          action: "get",
+          model_id: "model-1",
+          context: "Browse available image models",
+        });
+        return toolReply(id, fallbackModel);
+      }
+      return rpcError(id, -32601);
+    }
+    if (method === "tools/list") {
+      return rpcResult(id, {
+        tools: [toolDefinition("models_explore", inputSchema({
+          action: { type: "string", enum: ["list", "get"] },
+          model_id: { type: "string", minLength: 1 },
+          context: { type: "string" },
+        }, ["action", "model_id", "context"]))],
+      });
+    }
+    throw new Error("Unexpected provider method " + params?.name);
+  });
+  assertEquals(await exploreGet.provider.call("models_get", { model_id: "model-1" }), fallbackModel);
+  assertFallbackSession(exploreGet.calls);
+});
+
+Deno.test("catalog discovery does not repeat identical calls and rejects incompatible schemas", async () => {
+  const identical = rpcProvider(({ id, method, params }) => {
+    if (method === "tools/call" && params.name === "models_list") return rpcError(id, -32602);
+    if (method === "tools/call" && params.name === "models_explore") return rpcError(id, -32601);
+    if (method === "tools/list") {
+      return rpcResult(id, {
+        tools: [toolDefinition("models_list", inputSchema({
+          type: { type: "string", enum: ["image"] },
+          limit: { type: "integer", minimum: 1, maximum: 100 },
+        }, ["type", "limit"]))],
+      });
+    }
+    throw new Error("Unexpected provider method");
+  });
+  assertEquals(await catalogFailure(identical.provider.call("models_list", { type: "image", limit: 40 })), "unchanged_arguments");
+  assertEquals(identical.calls.filter(({ method, params }) => method === "tools/call" && params.name === "models_list").length, 1);
+  assertEquals(identical.calls.filter(({ method, params }) => method === "tools/call" && params.name === "models_explore").length, 1);
+
+  const incompatible = rpcProvider(({ id, method, params }) => {
+    if (method === "tools/call" && params.name === "models_list") return rpcError(id, -32601);
+    if (method === "tools/call" && params.name === "models_explore") return rpcError(id, -32601);
+    if (method === "tools/list") {
+      return rpcResult(id, {
+        tools: [toolDefinition("models.list", inputSchema({
+          type: { type: "string" },
+          limit: { type: "integer", multipleOf: 5 },
+        }, ["type", "limit"]))],
+      });
+    }
+    throw new Error("Unexpected provider method");
+  });
+  assertEquals(await catalogFailure(incompatible.provider.call("models_list", { type: "image", limit: 40 })), "incompatible_input_schema");
+  assertEquals(incompatible.calls.filter(({ method, params }) => method === "tools/call" && params.name === "models.list").length, 0);
+
+  const absent = rpcProvider(({ id, method, params }) => {
+    if (method === "tools/call" && params.name === "models_list") return rpcError(id, -32601);
+    if (method === "tools/call" && params.name === "models_explore") return rpcError(id, -32601);
+    if (method === "tools/list") {
+      return rpcResult(id, {
+        tools: [toolDefinition("generate_image", inputSchema({ prompt: { type: "string" } }))],
+      });
+    }
+    throw new Error("Unexpected provider method");
+  });
+  assertEquals(await catalogFailure(absent.provider.call("models_list", { type: "image", limit: 40 })), "tool_absent");
+  assertEquals(absent.calls.filter(({ method, params }) => method === "tools/call" && params.name === "generate_image").length, 0);
+});
+
+Deno.test("catalog retry failures and discovery failures keep distinct fixed reasons", async () => {
+  const retryCase = async (code: number) => {
+    const server = rpcProvider(({ id, method, params }) => {
+      if (method === "tools/call" && params.name === "models_list") return rpcError(id, -32601);
+      if (method === "tools/call" && params.name === "models_explore") return rpcError(id, -32601);
+      if (method === "tools/list") {
+        return rpcResult(id, {
+          tools: [toolDefinition("models.list", inputSchema({
+            type: { type: "string", enum: ["image"] },
+            limit: { type: "integer", minimum: 1, maximum: 100 },
+          }, ["type", "limit"]))],
+        });
+      }
+      if (method === "tools/call" && params.name === "models.list") {
+        assertEquals(params.arguments, { type: "image", limit: 40 });
+        return rpcError(id, code);
+      }
+      throw new Error("Unexpected provider method");
+    });
+    assertEquals(await catalogFailure(server.provider.call("models_list", { type: "image", limit: 40 })),
+      code === -32602 ? "invalid_params" : "rpc_error");
+    assertEquals(server.calls.filter(({ method, params }) => method === "tools/call" && params.name === "models.list").length, 1);
+  };
+  await retryCase(-32602);
+  await retryCase(-32000);
+
+  const discoveryCases: [string, (call: ObservedCall) => Response][] = [
+    ["discovery_method_not_found", ({ id }) => rpcError(id, -32601)],
+    ["discovery_invalid_params", ({ id }) => rpcError(id, -32602)],
+    ["discovery_rpc_error", ({ id }) => rpcError(id, -32000)],
+    ["discovery_transport", () => new Response("private provider detail", { status: 503 })],
+    ["discovery_malformed_payload", ({ id }) => rpcResult(id, { tools: "not-a-list" })],
+    ["discovery_conflicting_payload", ({ id }) => rpcResult(id, {
+      tools: [
+        toolDefinition("models.list", inputSchema({ type: { type: "string", enum: ["image"] }, limit: { type: "integer" } })),
+        toolDefinition("models.list", inputSchema({ type: { type: "string", enum: ["video"] }, limit: { type: "integer" } })),
+      ],
+    })],
+  ];
+  for (const [expected, toolsReply] of discoveryCases) {
+    const server = rpcProvider(({ id, method, params, headers }) => {
+      if (method === "tools/call" && params.name === "models_list") return rpcError(id, -32601);
+      if (method === "tools/call" && params.name === "models_explore") return rpcError(id, -32601);
+      if (method === "tools/list") return toolsReply({ id, method, params, headers });
+      throw new Error("Unexpected provider method");
+    });
+    assertEquals(await catalogFailure(server.provider.call("models_list", { type: "image", limit: 40 })), expected);
+  }
+
+  const exploreTransport = rpcProvider(({ id, method, params }) => {
+    if (method === "tools/call" && params.name === "models_list") return rpcError(id, -32601);
+    if (method === "tools/call" && params.name === "models_explore") {
+      return new Response("private provider detail", { status: 503 });
+    }
+    throw new Error("Unexpected provider method");
+  });
+  assertEquals(await catalogFailure(exploreTransport.provider.call("models_list", { type: "image", limit: 40 })), "discovery_transport");
+  assertEquals(exploreTransport.calls.filter(({ method }) => method === "tools/list").length, 0);
+
+  const malformedExplore = rpcProvider(({ id, method, params }) => {
+    if (method === "tools/call" && params.name === "models_list") return rpcError(id, -32601);
+    if (method === "tools/call" && params.name === "models_explore") return toolReply(id, { notice: "no items" });
+    if (method === "tools/list") return rpcResult(id, { tools: [] });
+    throw new Error("Unexpected provider method");
+  });
+  assertEquals(await catalogFailure(malformedExplore.provider.call("models_list", { type: "image", limit: 40 })), "discovery_malformed_payload");
+
+  const toolErrorExplore = rpcProvider(({ id, method, params }) => {
+    if (method === "tools/call" && params.name === "models_list") return rpcError(id, -32601);
+    if (method === "tools/call" && params.name === "models_explore") return rpcResult(id, { isError: true });
+    if (method === "tools/list") return rpcResult(id, { tools: [] });
+    throw new Error("Unexpected provider method");
+  });
+  assertEquals(await catalogFailure(toolErrorExplore.provider.call("models_list", { type: "image", limit: 40 })), "discovery_tool_error");
+
+  let page = 0;
+  const boundedTools = rpcProvider(({ id, method, params }) => {
+    if (method === "tools/call" && params.name === "models_list") return rpcError(id, -32601);
+    if (method === "tools/call" && params.name === "models_explore") return rpcError(id, -32601);
+    if (method === "tools/list") {
+      page++;
+      return rpcResult(id, { tools: [], nextCursor: "cursor-" + page });
+    }
+    throw new Error("Unexpected provider method");
+  });
+  assertEquals(await catalogFailure(boundedTools.provider.call("models_list", { type: "image", limit: 40 })), "discovery_limit_reached");
+  assertEquals(boundedTools.calls.filter(({ method }) => method === "tools/list").length, 3);
 });
