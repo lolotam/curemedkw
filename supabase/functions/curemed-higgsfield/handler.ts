@@ -42,6 +42,10 @@ function importedMediaId(payload: Record<string, unknown>): string {
   return payload.media_id;
 }
 
+// Cached media IDs stay valid six hours; the in-memory map holds at most this many entries.
+const mediaIdTtl = 6 * 60 * 60 * 1000;
+const mediaIdCacheLimit = 500;
+
 // Known provider failures map to fixed reasons; anything else (network, timeout, redirect) is "transport".
 const quoteFailureReasons: Record<string, string> = {
   [providerFailures.http]: "http_error",
@@ -113,6 +117,15 @@ async function downloadImage(fetcher: typeof fetch, url: URL, headers: Record<st
 }
 
 export function createHandler(db: SupabaseClient, configuration: () => Config, fetcher = fetch, identify = adminCallerId) {
+  // In-memory only: each handler instance (and each test fixture) owns its own cache,
+  // keyed per connection binding so disconnects or another account never share IDs.
+  const mediaCache = new Map<string, { mediaId: string; expiresAt: number }>();
+  const bindingKey = (provider: { id: string | null; generation: string }) => `${provider.id}\n${provider.generation}\n`;
+  // A failed generation may mean the provider dropped an imported image; forget this binding's IDs.
+  const forgetBindingMedia = (provider: { id: string | null; generation: string }) => {
+    const prefix = bindingKey(provider);
+    for (const key of [...mediaCache.keys()]) if (key.startsWith(prefix)) mediaCache.delete(key);
+  };
   const connection = () => db.from(tables.connection);
   const loadConnection = async (onStatus?: (status: number) => void): Promise<ConnectionRow> => {
     const result = await connection().select("connection_id,sealed,generation").eq("singleton", true).single();
@@ -279,18 +292,57 @@ export function createHandler(db: SupabaseClient, configuration: () => Config, f
       ? await savedReferences(config, body.productId, references, hasReferenceList)
       : [];
     // Higgsfield takes media IDs, not URLs, in params.medias: import each saved image first.
-    const medias = slot && urls.length
-      ? await diagnosed("quote_media_import", () => Promise.all(urls.map(async (url) => ({
-        role: slot.role, value: importedMediaId(await provider.call("media_import_url", { url, type: "image" })),
-      }))))
-      : undefined;
-    const quote = quoteDetails(await diagnosed("quote_estimate", () => provider.call("estimate_image_cost", {
-      params: {
-        ...settings, model: id, prompt,
-        ...(folderId !== undefined ? { folder_id: folderId } : {}),
-        ...(medias ? { medias } : {}),
-      },
-    })));
+    // Cache IDs per connection binding so repeat quotes skip reimporting the same image.
+    const mediaKey = (url: string) => bindingKey(provider) + url;
+    const mediaId = async (url: string) => {
+      const hit = mediaCache.get(mediaKey(url));
+      if (hit && hit.expiresAt > Date.now()) return hit.mediaId;
+      const value = importedMediaId(await provider.call("media_import_url", { url, type: "image" }));
+      // Delete first so a re-imported key moves to the newest insertion slot; past the cap, evict in insertion (FIFO) order.
+      mediaCache.delete(mediaKey(url));
+      mediaCache.set(mediaKey(url), { mediaId: value, expiresAt: Date.now() + mediaIdTtl });
+      while (mediaCache.size > mediaIdCacheLimit) mediaCache.delete(mediaCache.keys().next().value!);
+      return value;
+    };
+    const importAll = () => slot && urls.length
+      ? diagnosed("quote_media_import", async () => {
+        // allSettled keeps the IDs that did import cached even when a sibling import fails.
+        const results = await Promise.allSettled(urls.map(mediaId));
+        const failed = results.find((result) => result.status === "rejected");
+        if (failed) throw failed.reason;
+        return results.map((result) => ({ role: slot.role, value: (result as PromiseFulfilledResult<string>).value }));
+      })
+      : Promise.resolve(undefined);
+    const reused = urls.some((url) => (mediaCache.get(mediaKey(url))?.expiresAt ?? 0) > Date.now());
+    let medias = await importAll();
+    const estimate = async () => {
+      try {
+        return await provider.call("estimate_image_cost", {
+          params: {
+            ...settings, model: id, prompt,
+            ...(folderId !== undefined ? { folder_id: folderId } : {}),
+            ...(medias ? { medias } : {}),
+          },
+        });
+      } catch (error) {
+        // Drop the entries this quote used (not ones another quote replaced meanwhile) so later quotes import fresh.
+        urls.forEach((url, index) => {
+          if (mediaCache.get(mediaKey(url))?.mediaId === medias?.[index]?.value) mediaCache.delete(mediaKey(url));
+        });
+        throw error;
+      }
+    };
+    let estimated: Awaited<ReturnType<typeof estimate>>;
+    if (reused) {
+      try {
+        estimated = await estimate();
+      } catch {
+        // The provider may have dropped a cached ID before its TTL: import fresh copies and retry once.
+        medias = await importAll();
+        estimated = await diagnosed("quote_estimate", estimate);
+      }
+    } else estimated = await diagnosed("quote_estimate", estimate);
+    const quote = quoteDetails(estimated);
     const expiresAt = since(300_000);
     read(await db.from(tables.quotes).delete().lt("expires_at", since()));
     const row = read(await db.from(tables.quotes).insert({
@@ -457,6 +509,8 @@ export function createHandler(db: SupabaseClient, configuration: () => Config, f
         } catch {
           // A paid tool call can fail after the provider has accepted it.
         }
+        // Only a definite failure points at bad media; an unknown outcome may still be an accepted job.
+        if (update.status === "failed") forgetBindingMedia(provider);
         return await saveSubmission(id, owner, update);
       }
       case "download": {
@@ -477,6 +531,7 @@ export function createHandler(db: SupabaseClient, configuration: () => Config, f
           jobs: job.provider_ids.map((job_id, index) => ({ job_id, index })), timeout_seconds: 0,
         }), job.provider_ids, config.outputHosts);
         if (snapshot.status === "running") return publicJob(job);
+        if (snapshot.status === "failed") forgetBindingMedia(provider);
         const saved = read(await db.from(tables.jobs).update(snapshot).eq("id", id).eq("status", "running")
           .select("*").maybeSingle()) as Job | null;
         return publicJob(saved ?? (await getJob(id, owner)) ?? job);
