@@ -270,7 +270,7 @@ function ProductEditor({ id }: { id?: string }) {
   };
 
   const removeGalleryAt = (idx: number) => {
-    update("gallery", form.gallery.filter((_, i) => i !== idx));
+    setForm((current) => ({ ...current, gallery: current.gallery.filter((_, i) => i !== idx) }));
     setSelected((prev) => {
       const next = new Set<number>();
       prev.forEach((i) => {
@@ -1061,10 +1061,12 @@ function ProductEditor({ id }: { id?: string }) {
           if (!upscaleTarget) return;
           if (upscaleTarget.kind === "main") {
             update("mainImage", newUrl);
-          } else if (typeof upscaleTarget.index === "number") {
-            const next = [...form.gallery];
-            next[upscaleTarget.index] = newUrl;
-            update("gallery", next);
+          } else {
+            setForm((current) => ({
+              ...current,
+              gallery: current.gallery.map((url, index) =>
+                index === upscaleTarget.index && url === upscaleTarget.url ? newUrl : url),
+            }));
           }
         }}
       />

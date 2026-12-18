@@ -23,6 +23,12 @@ function fixture() {
   ]);
   const options = { key: "mock-key", output, ambiguous: false, image: png };
   const submissions: Row[] = [];
+  const polls: string[] = [];
+  let receiptWrites = 0;
+  const faults: {
+    prediction?: () => Response;
+    receiptWrite?: (row: Row, patch: Row) => Response | undefined;
+  } = {};
   const dbFetch: typeof fetch = async (input, init) => {
     const request = new Request(input, init);
     const url = new URL(request.url);
@@ -60,7 +66,16 @@ function fixture() {
       if (filter.startsWith("gt.")) return String(row[key]) > filter.slice(3);
       return true;
     }));
-    if (init?.method === "PATCH") for (const row of matched) Object.assign(row, body);
+    if (init?.method === "PATCH") {
+      if (url.searchParams.get("status") === "eq.submitting") {
+        receiptWrites++;
+        if (matched[0]) {
+          const failure = faults.receiptWrite?.(matched[0], body);
+          if (failure) return failure;
+        }
+      }
+      for (const row of matched) Object.assign(row, body);
+    }
     return json(headers.get("Accept")?.includes("vnd.pgrst.object") ? matched[0] ?? null : matched);
   };
 
@@ -80,7 +95,9 @@ function fixture() {
       return json({ data: { id: "mock-prediction", urls: { get: "https://ignored.example" } } });
     }
     assertEquals(url.pathname, "/api/v1/model/prediction/mock-prediction");
-    return json({ data: { id: "mock-prediction", status: "completed", outputs: [options.output] } });
+    polls.push(url.pathname);
+    return faults.prediction?.() ??
+      json({ data: { id: "mock-prediction", status: "completed", outputs: [options.output] } });
   };
 
   const client = createClient("https://db.example", "mock-service", {
@@ -95,7 +112,7 @@ function fixture() {
       body: JSON.stringify({ action, ...params }),
     }));
   const call = async (...args: Parameters<typeof send>) => (await send(...args)).json();
-  return { call, send, options, tables, submissions };
+  return { call, send, options, tables, submissions, polls, faults, get receiptWrites() { return receiptWrites; } };
 }
 
 const editQuote = { model: edit, prompt: " Product on white ", productId: product, references: [gallery, main],
@@ -183,4 +200,72 @@ Deno.test("Atlas rejects unsafe provider output and never resubmits an ambiguous
   assertEquals(await ambiguous.call("generate", { id: quoteId, credits: null }), job);
   assertEquals(await ambiguous.call("job", { id: quoteId }), job);
   assertEquals(ambiguous.submissions.length, 1);
+});
+
+Deno.test("Atlas persists explicit terminal failures and accepts successful status aliases", async () => {
+  for (const [status, outputs, expected] of [
+    ["error", [output], "failed"],
+    ["completed", [], "failed"],
+    ["succeeded", undefined, "failed"],
+    ["success", [null], "failed"],
+    ["succeeded", [output], "succeeded"],
+    ["success", [output], "succeeded"],
+  ] as const) {
+    const t = fixture();
+    await t.call("quote", textQuote);
+    await t.call("generate", { id: quoteId, credits: null });
+    t.faults.prediction = () => json({ data: { id: "mock-prediction", status, outputs } });
+    const job = { id: quoteId, status: expected, outputs: expected === "succeeded" ? [output] : [] };
+    assertEquals(await t.call("job", { id: quoteId }), job);
+    assertEquals(await t.call("job", { id: quoteId }), job);
+    assertEquals(t.polls.length, 1);
+  }
+});
+
+Deno.test("Atlas leaves malformed or ambiguous poll responses recoverable", async () => {
+  const t = fixture();
+  await t.call("quote", textQuote);
+  await t.call("generate", { id: quoteId, credits: null });
+  for (const response of [
+    () => new Response("invalid JSON"),
+    () => json({ data: { id: "different-prediction", status: "error" } }),
+    () => json({ error: "upstream timeout" }, 503),
+  ]) {
+    t.faults.prediction = response;
+    assertEquals((await t.send("job", { id: quoteId })).status, 502);
+    assertEquals(t.tables.get("product_atlas_jobs")?.[0].status, "running");
+  }
+  t.faults.prediction = () => json({ data: { id: "mock-prediction", status: "unrecognized" } });
+  assertEquals((await t.call("job", { id: quoteId })).status, "running");
+  t.faults.prediction = undefined;
+  assertEquals((await t.call("job", { id: quoteId })).status, "succeeded");
+});
+
+Deno.test("Atlas retries transient receipt failures with a bounded number of writes and one submission", async () => {
+  for (const failedWrites of [2, 3]) {
+    const t = fixture();
+    t.faults.receiptWrite = () => t.receiptWrites <= failedWrites ? json({ message: "DB unavailable" }, 503) : undefined;
+    await t.call("quote", textQuote);
+    const result = await t.send("generate", { id: quoteId, credits: null });
+    const recovered = failedWrites === 2;
+    assertEquals(result.status, recovered ? 200 : 502);
+    assertEquals((await t.call("generate", { id: quoteId, credits: null })).status, recovered ? "running" : "submitting");
+    assertEquals(t.receiptWrites, 3);
+    assertEquals(t.submissions.length, 1);
+  }
+});
+
+Deno.test("Atlas reads back a committed receipt after response loss and preserves newer job state", async () => {
+  for (const newerStatus of ["running", "succeeded"]) {
+    const t = fixture();
+    const outputs = newerStatus === "succeeded" ? [output] : [];
+    t.faults.receiptWrite = (row, patch) => {
+      Object.assign(row, patch, { status: newerStatus, outputs });
+      return json({ message: "Response lost" }, 503);
+    };
+    await t.call("quote", textQuote);
+    assertEquals(await t.call("generate", { id: quoteId, credits: null }), { id: quoteId, status: newerStatus, outputs });
+    assertEquals(t.receiptWrites, 1);
+    assertEquals(t.submissions.length, 1);
+  }
 });

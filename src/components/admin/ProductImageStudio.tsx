@@ -9,15 +9,15 @@ import { readHiggsfieldJob, useHiggsfieldJob } from "@/hooks/useHiggsfieldJob";
 import { useAuth } from "@/lib/auth";
 import { useSiteSetting, type Product } from "@/lib/db";
 import {
-  isQuotableModelId, settingDefault, validatedFolderId,
+  isQuotableModelId, settingDefault, svgRejectsReferences, validatedFolderId,
   type Action, type HiggsfieldConnectionState, type Model, type ModelPage, type Quote, type QuoteInput, type ReferenceRole,
 } from "@/lib/higgsfieldLanding";
 import { useI18n } from "@/lib/i18n";
+import { parseProductImageDefault, productImageDefaultKey, type ProductImageProvider as Provider } from "@/lib/productImageDefault";
 import { downloadProductImage, productImages } from "@/lib/productImages";
 import { validatedSettings } from "../../../supabase/functions/curemed-higgsfield/schema";
 import { HiggsfieldSetting } from "./HiggsfieldSetting";
 
-type Provider = "higgsfield" | "atlascloud";
 type Request = <T>(body: Action) => Promise<T>;
 type Translate = (en: string, ar: string) => string;
 type Props = {
@@ -40,26 +40,32 @@ export function ProductImageStudio(props: Props) {
 }
 
 function Studio({ product, userId, lang, text, ...importProps }: Props & { userId: string; lang: string; text: Translate }) {
-  const { data: defaultValue, isError: defaultError } = useSiteSetting<string>("product_image_higgsfield_model", "");
-  const configured = typeof defaultValue === "string" ? defaultValue : "";
-  const defaultProvider = configured.startsWith("atlascloud:") ? "atlascloud" : "higgsfield";
-  const defaultId = defaultProvider === "atlascloud" ? configured.slice("atlascloud:".length) : configured;
+  const setting = useSiteSetting<unknown>(productImageDefaultKey, "");
   const [providerOverride, setProvider] = useState<Provider>(() =>
     providers.find((entry) => readHiggsfieldJob(userId, product.id, namespace(entry))));
+  const [openingDefault, setOpeningDefault] = useState<{
+    model: ReturnType<typeof parseProductImageDefault>; error: boolean;
+  }>();
   const [open, setOpen] = useState(false);
-  const provider = providerOverride ?? defaultProvider;
+  const provider = providerOverride ?? openingDefault?.model?.provider ?? "higgsfield";
 
-  return <Dialog open={open} onOpenChange={setOpen}>
+  return <Dialog open={open} onOpenChange={(next) => {
+    if (next) {
+      if (setting.isPending) return;
+      setOpeningDefault({ model: setting.isError ? null : parseProductImageDefault(setting.data), error: setting.isError });
+    }
+    setOpen(next);
+  }}>
     <DialogTrigger asChild>
-      <Button type="button" variant="outline" size="sm" className="gap-1.5">
+      <Button type="button" variant="outline" size="sm" className="gap-1.5" disabled={setting.isPending} aria-busy={setting.isPending}>
         <Sparkles aria-hidden="true" className="h-3.5 w-3.5" />
         {text("Product image studio", "استوديو صور المنتج")}
       </Button>
     </DialogTrigger>
-    <ProviderStudio key={provider} provider={provider} text={text} lang={lang} open={open}
+    {openingDefault && <ProviderStudio key={provider} provider={provider} text={text} lang={lang} open={open}
       product={product} userId={userId} {...importProps}
-      preferredId={provider === defaultProvider ? defaultId : ""} defaultError={defaultError}
-      selectProvider={setProvider} />
+      preferredId={provider === openingDefault.model?.provider ? openingDefault.model.id : ""} defaultError={openingDefault.error}
+      selectProvider={setProvider} />}
   </Dialog>;
 }
 
@@ -70,18 +76,18 @@ function ProviderStudio({ provider, selectProvider, preferredId, defaultError, o
   }) {
   const [selectedModel, setModel] = useState<string>();
   const request: Request = (body) => productImages(provider, body);
-  const jobState = useHiggsfieldJob(userId, product.id, open, onImport, {
-    namespace: namespace(provider), request, upload,
-    download: (id, index) => downloadProductImage(provider, id, index),
+  const jobState = useHiggsfieldJob({
+    userId, productId: product.id, open, onSelect: onImport,
+    options: { namespace: namespace(provider), request, upload, download: (id, index) => downloadProductImage(provider, id, index) },
   });
   const { jobId, generation, attach, reset, submit } = jobState;
   const [imported, setImported] = useState<number[]>([]);
   const connection = useQuery({
     queryKey: ["product-image-studio", userId, provider, "connection"],
-    queryFn: () => request<HiggsfieldConnectionState>({ action: "connection" }),
-    enabled: open && provider === "higgsfield", retry: false,
+    queryFn: () => request<Pick<HiggsfieldConnectionState, "connected" | "connectionId">>({ action: "connection" }),
+    enabled: open && !jobId, retry: false,
   });
-  const ready = provider === "atlascloud" || (connection.data?.connected && !connection.isError);
+  const ready = connection.isSuccess && connection.data.connected;
   const key = ["product-image-studio", userId, provider, connection.data?.connectionId];
   const models = useInfiniteQuery({
     queryKey: [...key, "models"],
@@ -117,6 +123,9 @@ function ProviderStudio({ provider, selectProvider, preferredId, defaultError, o
         "ولّد صورًا لهذا المنتج المحفوظ، وأضف النتائج المختارة إلى مسودة المعرض، ثم احفظ المنتج.",
       )}</DialogDescription>
     </div>
+    {defaultError && !jobId && <p role="alert">{text(
+      "The saved default could not be loaded. Choose a model.", "تعذّر تحميل النموذج الافتراضي المحفوظ. اختر نموذجًا.",
+    )}</p>}
     <label className="grid gap-1 text-sm font-medium">
       {text("Provider", "المزوّد")}
       <select className={selectClass} value={provider} disabled={locked}
@@ -125,23 +134,31 @@ function ProviderStudio({ provider, selectProvider, preferredId, defaultError, o
       </select>
     </label>
     {!jobId && <>
-      {provider === "higgsfield" && connection.isPending && <p role="status">{text("Checking connection…", "جارٍ التحقق من الاتصال…")}</p>}
-      {provider === "higgsfield" && connection.isError && <Button type="button" variant="outline" onClick={() => void connection.refetch()}>
-        {text("Retry checking connection", "أعد التحقق من الاتصال")}
-      </Button>}
-      {provider === "higgsfield" && connection.data?.connected === false && <Link className="underline" to="/admin/models?tab=image">
+      {connection.isPending && <p role="status">{text("Checking connection…", "جارٍ التحقق من الاتصال…")}</p>}
+      {connection.isError && <p role="alert">{text("The provider connection could not be checked.", "تعذّر التحقق من اتصال المزوّد.")}</p>}
+      {provider === "higgsfield" && connection.isSuccess && !ready && <Link className="underline" to="/admin/models?tab=image">
         {text("Connect Higgsfield in Image Models", "اربط Higgsfield في نماذج الصور")}
       </Link>}
+      {provider === "atlascloud" && connection.isSuccess && !ready && <p role="alert">{text(
+        "Atlas Cloud is not connected. Ask the administrator to configure its API key.",
+        "Atlas Cloud غير متصل. اطلب من مسؤول النظام إعداد مفتاح API الخاص به.",
+      )}</p>}
+      {(connection.isError || (provider === "atlascloud" && connection.isSuccess && !ready)) &&
+        <Button type="button" variant="outline" disabled={connection.isFetching} onClick={() => void connection.refetch()}>
+          {text("Retry checking connection", "أعد التحقق من الاتصال")}
+        </Button>}
       {ready && <>
         <label className="grid gap-1 text-sm font-medium">
           {text("Image model", "نموذج الصور")}
           <select className={selectClass} disabled={locked} value={modelId}
-            onChange={(event) => setModel(event.currentTarget.value)}>
+            onChange={(event) => {
+              setModel(event.currentTarget.value);
+              generation.reset();
+            }}>
             <option value="">{text("Choose a model", "اختر نموذجًا")}</option>
             {catalog.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}
           </select>
         </label>
-        {defaultError && <p role="alert">{text("The saved default could not be loaded. Choose a model.", "تعذّر تحميل النموذج الافتراضي المحفوظ. اختر نموذجًا.")}</p>}
         {(models.isPending || findingDefault || model.isFetching && !model.data) &&
           <p role="status">{text("Loading models or settings…", "جارٍ تحميل النماذج أو الإعدادات…")}</p>}
         {preferredId && selectedModel === undefined && !modelId && models.isSuccess && !findingDefault &&
@@ -160,12 +177,13 @@ function ProviderStudio({ provider, selectProvider, preferredId, defaultError, o
         {model.data?.id === modelId && !model.isError && <QuoteForm
           key={JSON.stringify([connection.data?.connectionId, model.data, savedReferences(product)])}
           model={model.data} product={product} provider={provider} request={request} text={text} locked={locked || model.isFetching || connection.isFetching}
+          clearGenerationError={generation.reset}
           generate={(quote) => {
             selectProvider(provider);
             void submit(quote);
           }} />}
       </>}
-      {generation.error && <p role="alert">{text("Generation was refused. Request a fresh estimate.", "رُفض التوليد. اطلب تقديرًا جديدًا.")}</p>}
+      {generation.error && <p role="alert">{studioErrorText(generation.error.message, text, "generation")}</p>}
     </>}
     {jobId && <JobResults state={jobState} text={text} imported={imported}
       markImported={(index) => setImported((previous) => [...previous, index])}
@@ -186,9 +204,9 @@ function savedReferences(product: Props["product"]) {
   return [...new Set(urls)];
 }
 
-function QuoteForm({ model, product, provider, request, text, locked, generate }: {
+function QuoteForm({ model, product, provider, request, text, locked, clearGenerationError, generate }: {
   model: Model; product: Props["product"]; provider: Provider; request: Request;
-  text: Translate; locked: boolean; generate: (quote: Quote) => void;
+  text: Translate; locked: boolean; clearGenerationError: () => void; generate: (quote: Quote) => void;
 }) {
   const id = useId();
   const [prompt, setPrompt] = useState("");
@@ -208,9 +226,15 @@ function QuoteForm({ model, product, provider, request, text, locked, generate }
     (!required || mandatory) && Number.isInteger(min) && Number.isInteger(max) && min >= 0 && max >= Math.max(1, min));
   const role = roles.find((entry) => entry.role === roleId);
   const transferKey = JSON.stringify([role?.role, chosen]);
-  const outputFormat = model.fields.find((field) => field.name === "output_format");
-  const format = settings.output_format === undefined && outputFormat ? settingDefault(outputFormat) : settings.output_format;
-  const svgConflict = chosen.length > 0 && format === "svg";
+  function settingValue(name: string) {
+    const field = model.fields.find((entry) => entry.name === name);
+    return settings[name] === undefined && field ? settingDefault(field) : settings[name];
+  }
+  const svgConflict = chosen.length > 0 && settingValue("output_format") === "svg" && svgRejectsReferences(model);
+  const vectorizing = provider === "higgsfield" && model.id === "ideogram_vector" && settingValue("operation") === "vectorize";
+  const invalidVectorReferences = vectorizing && chosen.length !== 1;
+  const batchSize = settingValue("batch_size");
+  const invalidVectorBatch = vectorizing && batchSize !== undefined && batchSize !== 1;
   const validReferences = role ? chosen.length >= Math.max(1, role.min) && chosen.length <= role.max : !required;
   const estimate = useMutation({
     mutationFn: ({ body }: { body: QuoteInput; transferKey: string }) =>
@@ -225,12 +249,14 @@ function QuoteForm({ model, product, provider, request, text, locked, generate }
     setApproval("");
     setInputError(undefined);
     estimate.reset();
+    clearGenerationError();
   }
 
   async function requestEstimate(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     event.stopPropagation();
     if (busy || estimating.current || unsupported || !prompt.trim() || !validReferences || svgConflict ||
+        invalidVectorReferences || invalidVectorBatch ||
         (chosen.length > 0 && transfer !== transferKey) || !event.currentTarget.reportValidity()) return;
     invalidate();
     let body: QuoteInput;
@@ -275,13 +301,6 @@ function QuoteForm({ model, product, provider, request, text, locked, generate }
   }
 
   const quoteError = inputError ?? estimate.error?.message;
-  const quoteErrorText = quoteError === "invalid_reference"
-    ? text("The selected images are no longer eligible. Check the saved product images.", "????? ??????? ??? ????? ????. ???? ??? ?????? ????????.")
-    : quoteError === "quote_expired"
-      ? text("The estimate expired. Request a new estimate.", "????? ?????? ???????. ???? ??????? ??????.")
-      : quoteError === "invalid_settings"
-        ? text("Check the required settings and allowed values.", "???? ????????? ???????? ?????? ??????? ???.")
-        : text("The provider could not estimate this request. Try again.", "????? ??? ??????? ????? ????? ?????. ???? ??? ????.");
 
   return <form className="min-w-0 space-y-4" onSubmit={(event) => void requestEstimate(event)}>
     {unsupported ? <p role="alert">{text(
@@ -338,6 +357,8 @@ function QuoteForm({ model, product, provider, request, text, locked, generate }
         </fieldset>}
       </>}
       {svgConflict && <p role="alert">{text("SVG output is unavailable with reference images.", "صيغة SVG غير متاحة مع الصور المرجعية.")}</p>}
+      {invalidVectorReferences && <p role="alert">{text("Vectorizing requires exactly one reference image.", "يتطلب التحويل إلى صورة متجهة صورة مرجعية واحدة بالضبط.")}</p>}
+      {invalidVectorBatch && <p role="alert">{text("For vectorizing, set the batch size to 1.", "اضبط حجم الدفعة على 1 للتحويل إلى صورة متجهة.")}</p>}
       {chosen.length > 0 && <label className="flex items-start gap-2 rounded-md border bg-muted/30 p-3 text-sm">
         <input type="checkbox" checked={transfer === transferKey}
           onChange={(event) => {
@@ -349,13 +370,12 @@ function QuoteForm({ model, product, provider, request, text, locked, generate }
           `قد ينقل تقدير التكلفة الصور المحفوظة المحددة (${chosen.length}) إلى ${providerNames[provider]} قبل التوليد. أوافق على النقل.`,
         )}
       </label>}
-      <Button type="submit" variant="outline" disabled={!prompt.trim() || !validReferences || svgConflict || (chosen.length > 0 && transfer !== transferKey)}>
+      <Button type="submit" variant="outline" disabled={!prompt.trim() || !validReferences || svgConflict ||
+        invalidVectorReferences || invalidVectorBatch || (chosen.length > 0 && transfer !== transferKey)}>
         {estimate.isPending ? text("Estimating…", "جارٍ تقدير التكلفة…") : text("Estimate cost", "قدّر التكلفة")}
       </Button>
     </fieldset>}
-    {(inputError || estimate.isError) && <p role="alert" className="text-sm text-destructive">{estimate.error?.message === "invalid_reference"
-      ? text("The selected images are no longer eligible. Check the saved product images.", "الصور المحددة غير مؤهلة الآن. راجع صور المنتج المحفوظة.")
-      : text("Check the model settings and request a fresh estimate.", "راجع إعدادات النموذج واطلب تقديرًا جديدًا.")}</p>}
+    {quoteError && <p role="alert" className="text-sm text-destructive">{studioErrorText(quoteError, text, "quote")}</p>}
     {quote && <div className="space-y-3 rounded-md border p-3">
       <p className="font-medium" dir="auto">{providerNames[provider]} · {model.name}</p>
       <p role="status">{quote.credits === null
@@ -381,6 +401,19 @@ function QuoteForm({ model, product, provider, request, text, locked, generate }
       </Button>
     </div>}
   </form>;
+}
+
+function studioErrorText(error: string, text: Translate, phase: "quote" | "generation") {
+  switch (error) {
+    case "invalid_reference": return text("The selected images are no longer eligible. Check the saved product images.", "الصور المحددة غير مؤهلة الآن. راجع صور المنتج المحفوظة.");
+    case "quote_expired": return text("The estimate expired. Request a new estimate.", "انتهت صلاحية التقدير. اطلب تقديرًا جديدًا.");
+    case "quote_changed": return text("The estimate changed. Request a new estimate.", "تغيّر التقدير. اطلب تقديرًا جديدًا.");
+    case "invalid_settings": return text("Check the required settings and allowed values.", "راجع الإعدادات المطلوبة والقيم المسموح بها.");
+    case "svg_output_with_reference": return text("SVG output is unavailable with reference images.", "صيغة SVG غير متاحة مع الصور المرجعية.");
+    default: return phase === "generation"
+      ? text("Generation was refused. Request a fresh estimate.", "رُفض التوليد. اطلب تقديرًا جديدًا.")
+      : text("The provider could not estimate this request. Try again.", "تعذّر على المزوّد تقدير تكلفة الطلب. حاول مرة أخرى.");
+  }
 }
 
 function JobResults({ state, text, imported, markImported, resetJob }: {

@@ -90,11 +90,21 @@ export function createHandler(db: SupabaseClient, configuration: () => Config, f
     } catch {
       // Atlas may have accepted a paid request without returning a usable receipt.
     }
-    const saved: Job | null = read(await db.from(jobs)
-      .update({ status: providerId ? "running" : "unknown", provider_id: providerId })
-      .eq("id", id).eq("owner_id", owner).eq("status", "submitting").select("*").single());
-    if (!saved) throw new Error("Generation record unavailable");
-    return publicJob(saved);
+    const receipt = { status: providerId ? "running" : "unknown", provider_id: providerId };
+    for (const delay of [0, 100, 250]) {
+      if (delay) await new Promise((resolve) => setTimeout(resolve, delay));
+      try {
+        const saved: Job | null = read(await db.from(jobs).update(receipt)
+          .eq("id", id).eq("owner_id", owner).eq("status", "submitting").select("*").maybeSingle());
+        if (saved) return publicJob(saved);
+      } catch {
+        // A lost database response can hide a committed receipt.
+      }
+      const existing = await getJob(id, owner).catch(() => undefined);
+      if (existing && existing.status !== "submitting") return publicJob(existing);
+      if (existing === null) break;
+    }
+    throw new Error("Generation record unavailable");
   }
 
   async function poll(body: Record<string, unknown>, owner: string, config: Config) {

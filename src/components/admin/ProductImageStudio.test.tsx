@@ -4,7 +4,9 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { MemoryRouter } from "react-router-dom";
 import { beforeEach, afterEach, describe, expect, it, vi } from "vitest";
 import { higgsfieldJobStorageKey } from "@/hooks/useHiggsfieldJob";
+import { qk, useSiteSetting } from "@/lib/db";
 import type { Action, Model } from "@/lib/higgsfieldLanding";
+import { productImageDefaultKey } from "@/lib/productImageDefault";
 import { ProductImageStudio } from "./ProductImageStudio";
 
 const mocks = vi.hoisted(() => ({
@@ -13,11 +15,14 @@ const mocks = vi.hoisted(() => ({
   user: "test-user" as string | null,
   lang: "en",
   defaultModel: "",
+  readDefault: vi.fn(),
 }));
 vi.mock("@/lib/productImages", () => ({ productImages: mocks.api, downloadProductImage: mocks.download }));
 vi.mock("@/lib/auth", () => ({ useAuth: () => ({ user: mocks.user && { id: mocks.user } }) }));
 vi.mock("@/lib/i18n", () => ({ useI18n: () => ({ lang: mocks.lang }) }));
-vi.mock("@/lib/db", () => ({ useSiteSetting: () => ({ data: mocks.defaultModel }) }));
+vi.mock("@/integrations/supabase/clientRuntime", () => ({
+  supabase: { from: () => ({ select: () => ({ eq: () => ({ maybeSingle: mocks.readDefault }) }) }) },
+}));
 vi.mock("@/lib/higgsfieldLanding", async () => ({
   ...await import("../../../supabase/functions/curemed-higgsfield/schema"),
   higgsfield: vi.fn(),
@@ -41,13 +46,16 @@ const onImport = vi.fn();
 
 function renderStudio(children = <ProductImageStudio product={product} upload={upload} onImport={onImport} />) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-  return render(children, { wrapper: ({ children }) => <QueryClientProvider client={client}>
+  const view = render(children, { wrapper: ({ children }) => <QueryClientProvider client={client}>
     <MemoryRouter future={{ v7_startTransition: true, v7_relativeSplatPath: true }}>{children}</MemoryRouter>
   </QueryClientProvider> });
+  return { ...view, client };
 }
 
-function open() {
-  fireEvent.click(screen.getByRole("button", { name: "Product image studio" }));
+async function open(name = "Product image studio") {
+  const trigger = screen.getByRole("button", { name });
+  await waitFor(() => expect(trigger).toBeEnabled());
+  fireEvent.click(trigger);
 }
 
 function edit(name: string, value: string) {
@@ -76,6 +84,7 @@ beforeEach(() => {
   mocks.user = "test-user";
   mocks.lang = "en";
   mocks.defaultModel = "model-a";
+  mocks.readDefault.mockImplementation(async () => ({ data: { value: mocks.defaultModel }, error: null }));
   mocks.api.mockImplementation(async (provider, body: Action) => {
     switch (body.action) {
       case "connection": return { connected: true, connectionId: "connection" };
@@ -113,10 +122,70 @@ describe("Product image studio", () => {
     expect(mocks.api).not.toHaveBeenCalled();
   });
 
+  it("waits for the deferred default and keeps the active draft when the cached default changes", async () => {
+    let resolveDefault: (value: { data: { value: string }; error: null }) => void;
+    mocks.readDefault.mockImplementationOnce(() => new Promise((resolve) => { resolveDefault = resolve; }));
+    function DefaultObserver() {
+      const setting = useSiteSetting(productImageDefaultKey, "");
+      return <output data-testid="current-default">{setting.data}</output>;
+    }
+    const { client } = renderStudio(<>
+      <DefaultObserver />
+      <ProductImageStudio product={product} upload={upload} onImport={onImport} />
+    </>);
+    await waitFor(() => expect(mocks.readDefault).toHaveBeenCalledOnce());
+    const trigger = screen.getByRole("button", { name: "Product image studio" });
+    expect(trigger).toBeDisabled();
+    fireEvent.click(trigger);
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(mocks.api).not.toHaveBeenCalled();
+
+    await act(async () => resolveDefault({ data: { value: "atlascloud:atlas-model" }, error: null }));
+    await open();
+    const prompt = await screen.findByLabelText("Prompt");
+    edit("Prompt", "Keep this draft");
+    act(() => { client.setQueryData(qk.siteSetting(productImageDefaultKey), "model-a"); });
+    await waitFor(() => expect(screen.getByTestId("current-default")).toHaveTextContent("model-a"));
+    expect(screen.getByLabelText("Provider")).toHaveValue("atlascloud");
+    expect(screen.getByLabelText("Image model")).toHaveValue("atlas-model");
+    expect(screen.getByLabelText("Prompt")).toBe(prompt);
+    expect(prompt).toHaveValue("Keep this draft");
+    expect(mocks.api.mock.calls.every(([provider]) => provider === "atlascloud")).toBe(true);
+
+    click("Close");
+    await open();
+    await screen.findByLabelText("Prompt");
+    expect(screen.getByLabelText("Provider")).toHaveValue("higgsfield");
+    expect(screen.getByLabelText("Image model")).toHaveValue("model-a");
+  });
+
+  it("shows a settings read error and allows a manual model choice", async () => {
+    mocks.readDefault.mockResolvedValueOnce({ data: null, error: new Error("read denied") });
+    renderStudio();
+    await open();
+    expect(screen.getByRole("alert")).toHaveTextContent("The saved default could not be loaded. Choose a model.");
+    await screen.findByRole("option", { name: "Model B" });
+    expect(screen.getByLabelText("Image model")).toHaveValue("");
+    edit("Image model", "model-b");
+    expect(await screen.findByLabelText("Prompt")).toBeVisible();
+  });
+
+  it("checks Atlas connectivity before requesting the catalog and allows retry", async () => {
+    mocks.defaultModel = "atlascloud:atlas-model";
+    mocks.api.mockResolvedValueOnce({ connected: false });
+    renderStudio();
+    await open();
+    expect(await screen.findByRole("alert")).toHaveTextContent("Atlas Cloud is not connected");
+    expect(mocks.api.mock.calls).toEqual([["atlascloud", { action: "connection" }]]);
+    click("Retry checking connection");
+    expect(await screen.findByLabelText("Prompt")).toBeVisible();
+    expect(actions("connection")).toHaveLength(2);
+  });
+
   it("validates the paged default, sends only ordered saved references with permission, and separately confirms cost", async () => {
     const parentSave = vi.fn((event) => event.preventDefault());
     renderStudio(<form onSubmit={parentSave}><ProductImageStudio product={product} upload={upload} onImport={onImport} /></form>);
-    open();
+    await open();
     await fillReferences();
     expect(screen.getByLabelText("Image model")).toHaveValue("model-a");
     expect(screen.queryByLabelText("Saved image 3")).toBeNull();
@@ -143,7 +212,7 @@ describe("Product image studio", () => {
   it("does not substitute a missing model and clears estimates and model settings on selection changes", async () => {
     mocks.defaultModel = "missing";
     renderStudio();
-    open();
+    await open();
     await screen.findByText("The configured model is unavailable. Choose a model.");
     expect(screen.getByLabelText("Image model")).toHaveValue("");
     edit("Image model", "model-a");
@@ -161,7 +230,7 @@ describe("Product image studio", () => {
 
   it("requires Atlas unknown-charge confirmation and never calls the previous provider after the switch", async () => {
     renderStudio();
-    open();
+    await open();
     await screen.findByLabelText("Prompt");
     edit("Provider", "atlascloud");
     await screen.findByRole("option", { name: "Atlas model" });
@@ -184,7 +253,7 @@ describe("Product image studio", () => {
     mocks.defaultModel = "atlascloud:atlas-edit";
     const gallery = Array.from({ length: 11 }, (_, index) => `https://images.example.test/gallery-${index}.png`);
     renderStudio(<ProductImageStudio product={{ ...product, gallery }} upload={upload} onImport={onImport} />);
-    open();
+    await open();
     await screen.findByLabelText("Prompt");
     edit("Prompt", "Edit my product photo");
     edit("Reference role", "image");
@@ -199,6 +268,85 @@ describe("Product image studio", () => {
       action: "quote", model: "atlas-edit", prompt: "Edit my product photo", settings: {}, productId: product.id,
       role: "image", references: [mainImage, ...gallery.slice(0, 9)],
     }]]);
+  });
+
+  it.each([false, true])("allows SVG references according to the model capability (rejects: %s)", async (rejectsSvg) => {
+    const original = mocks.api.getMockImplementation();
+    mocks.api.mockImplementation((provider, body: Action) => body.action === "model" ? {
+      ...model,
+      fields: [{ name: "output_format", type: "string", default: "svg", options: ["svg", "png"],
+        description: rejectsSvg ? "SVG does not accept reference images" : undefined }],
+    } : original(provider, body));
+    renderStudio();
+    await open();
+    await fillReferences();
+    fireEvent.click(screen.getByLabelText(/I agree to this transfer/));
+    if (rejectsSvg) {
+      expect(screen.getByRole("alert")).toHaveTextContent("SVG output is unavailable with reference images.");
+      expect(screen.getByRole("button", { name: "Estimate cost" })).toBeDisabled();
+      expect(actions("quote")).toHaveLength(0);
+      edit("output_format", "1");
+    }
+    click("Estimate cost");
+    await screen.findByText("Estimated cost: 3 credits.");
+    expect(actions("quote")[0][1]).toMatchObject({ settings: { output_format: rejectsSvg ? "png" : "svg" } });
+  });
+
+  it("validates Vectorize reference and batch counts before estimating", async () => {
+    mocks.defaultModel = "ideogram_vector";
+    const original = mocks.api.getMockImplementation();
+    mocks.api.mockImplementation((provider, body: Action) => {
+      if (body.action === "models") return { items: [{ id: "ideogram_vector", name: "Ideogram Vector" }], next: null };
+      if (body.action === "model") return {
+        id: "ideogram_vector", name: "Ideogram Vector",
+        fields: [
+          { name: "operation", type: "string", default: "vectorize" },
+          { name: "batch_size", type: "number", default: 2 },
+        ],
+        referenceRoles: [{ role: "image", min: 0, max: 2, required: false }],
+      };
+      return original(provider, body);
+    });
+    renderStudio();
+    await open();
+    await fillReferences();
+    fireEvent.click(screen.getByLabelText(/I agree to this transfer/));
+    expect(screen.getByText("Vectorizing requires exactly one reference image.")).toBeVisible();
+    expect(screen.getByText("For vectorizing, set the batch size to 1.")).toBeVisible();
+    expect(screen.getByRole("button", { name: "Estimate cost" })).toBeDisabled();
+    expect(actions("quote")).toHaveLength(0);
+
+    fireEvent.click(screen.getByLabelText("Saved image 2"));
+    fireEvent.click(screen.getByLabelText(/I agree to this transfer/));
+    edit("batch_size", "1");
+    click("Estimate cost");
+    await screen.findByText("Estimated cost: 3 credits.");
+    expect(actions("quote")[0][1]).toMatchObject({
+      references: [mainImage], settings: { operation: "vectorize", batch_size: 1 },
+    });
+  });
+
+  it("localizes quote and generation errors in Arabic and clears them on edits", async () => {
+    mocks.lang = "ar";
+    mocks.defaultModel = "atlascloud:atlas-model";
+    renderStudio();
+    await open("استوديو صور المنتج");
+    await screen.findByLabelText("وصف الصورة");
+    edit("وصف الصورة", "صورة المنتج");
+    mocks.api.mockRejectedValueOnce(new Error("invalid_reference"));
+    click("قدّر التكلفة");
+    expect(await screen.findByRole("alert")).toHaveTextContent("الصور المحددة غير مؤهلة الآن. راجع صور المنتج المحفوظة.");
+    edit("وصف الصورة", "صورة واضحة للمنتج");
+    expect(screen.queryByRole("alert")).toBeNull();
+
+    click("قدّر التكلفة");
+    fireEvent.click(await screen.findByLabelText("أوافق على التوليد بتكلفة غير معروفة."));
+    mocks.api.mockRejectedValueOnce(new Error("quote_expired"));
+    click("أكّد وولّد الصور");
+    expect(await screen.findByRole("alert")).toHaveTextContent("انتهت صلاحية التقدير. اطلب تقديرًا جديدًا.");
+    await waitFor(() => expect(screen.getByLabelText("وصف الصورة")).toBeEnabled());
+    edit("وصف الصورة", "صورة بخلفية بيضاء");
+    await waitFor(() => expect(screen.queryByRole("alert")).toBeNull());
   });
 
   it("recovers the right provider and imports only selected outputs into current gallery state", async () => {
@@ -220,7 +368,7 @@ describe("Product image studio", () => {
     }
 
     renderStudio(<Draft />);
-    open();
+    await open();
     await screen.findByRole("img", { name: "Generated image 2" });
     expect(actions("job")).toEqual([["atlascloud", { action: "job", id: "atlas-job" }]]);
     click("Add image 2 to gallery");
@@ -239,7 +387,7 @@ describe("Product image studio", () => {
     let finishDownload: (file: File) => void;
     mocks.download.mockImplementation(() => new Promise<File>((resolve) => { finishDownload = resolve; }));
     const view = renderStudio();
-    open();
+    await open();
     await screen.findByRole("img", { name: "Generated image 1" });
     click("Add image 1 to gallery");
     await waitFor(() => expect(mocks.download).toHaveBeenCalledOnce());
@@ -252,6 +400,7 @@ describe("Product image studio", () => {
   it("recovers an unconfirmed paid submission without automatically generating again", async () => {
     mocks.api.mockImplementation(async (_provider, body: Action) => {
       switch (body.action) {
+        case "connection": return { connected: true };
         case "models": return { items: [{ id: "atlas-model", name: "Atlas model" }], next: null };
         case "model": return { id: "atlas-model", name: "Atlas model", fields: [], referenceRoles: [] };
         case "quote": return { id: "uncertain", credits: null, adjusted: [], expiresAt: new Date(Date.now() + 60_000).toISOString() };
@@ -261,7 +410,7 @@ describe("Product image studio", () => {
     });
     mocks.defaultModel = "atlascloud:atlas-model";
     renderStudio();
-    open();
+    await open();
     await screen.findByLabelText("Prompt");
     edit("Prompt", "Generate an image");
     click("Estimate cost");
@@ -270,7 +419,7 @@ describe("Product image studio", () => {
     click("Confirm and generate");
     await screen.findByText(/Submission could not be verified/);
     click("Close");
-    open();
+    await open();
     click("Check job status");
     expect(actions("generate")).toHaveLength(1);
     expect(screen.getByLabelText("Provider")).toBeDisabled();
@@ -280,7 +429,7 @@ describe("Product image studio", () => {
     mocks.lang = "ar";
     const view = renderStudio();
     const trigger = screen.getByRole("button", { name: "استوديو صور المنتج" });
-    fireEvent.click(trigger);
+    await open("استوديو صور المنتج");
     const dialog = await screen.findByRole("dialog", { name: "استوديو صور المنتج" });
     expect(dialog).toHaveAttribute("dir", "rtl");
     expect(dialog).toHaveAccessibleDescription();

@@ -67,6 +67,7 @@ beforeEach(() => {
   api.upsert.mockResolvedValue({ error: null });
   api.connection.mockResolvedValue({ connected: true, connectionId: "test-connection" });
   api.productImages.mockImplementation(async (provider: string, body: Action) => {
+    if (provider === "atlascloud" && body.action === "connection") return { connected: true };
     if (body.action === "models") {
       if (provider === "atlascloud") return page(atlas);
       return body.after ? page(second) : page({ id: "first", name: "First model" }, "page-2");
@@ -104,7 +105,7 @@ it("requires an explicit selection and validates a later-page Higgsfield model b
   expect(api.upsert).toHaveBeenCalledWith({ key: settingKey, value: second.id }, { onConflict: "key" });
 });
 
-it("loads Atlas Cloud directly and stores a provider-prefixed model id", async () => {
+it("checks Atlas Cloud connectivity and stores a provider-prefixed model id", async () => {
   renderSetting();
   await chooseProvider("atlascloud");
   await screen.findByRole("option", { name: atlas.name });
@@ -112,8 +113,38 @@ it("loads Atlas Cloud directly and stores a provider-prefixed model id", async (
   fireEvent.click(saveButton());
   await screen.findByText("Default model saved.");
   expect(api.connection).not.toHaveBeenCalled();
+  expect(api.productImages.mock.calls[0]).toEqual(["atlascloud", { action: "connection" }]);
   expect(api.productImages).toHaveBeenCalledWith("atlascloud", { action: "model", model: atlas.id });
   expect(api.upsert).toHaveBeenCalledWith({ key: settingKey, value: "atlascloud:" + atlas.id }, { onConflict: "key" });
+});
+
+it("allows saving a model with alternate roles for its required image slot", async () => {
+  api.productImages.mockResolvedValueOnce({ connected: true });
+  api.productImages.mockResolvedValueOnce(page(atlas));
+  api.productImages.mockResolvedValueOnce({
+    ...atlas,
+    referenceRoles: [
+      { role: "image", min: 1, max: 1, required: true },
+      { role: "start_image", min: 1, max: 1, required: true },
+    ],
+  });
+  renderSetting();
+  await chooseProvider("atlascloud");
+  await screen.findByRole("option", { name: atlas.name });
+  selectModel(atlas.id);
+  fireEvent.click(saveButton());
+  expect(await screen.findByText("Default model saved.")).toBeVisible();
+});
+
+it("does not load Atlas models until connected", async () => {
+  api.productImages.mockResolvedValueOnce({ connected: false });
+  renderSetting();
+  await chooseProvider("atlascloud");
+  expect(await screen.findByRole("alert")).toHaveTextContent("Atlas Cloud is not connected");
+  expect(api.productImages.mock.calls).toEqual([["atlascloud", { action: "connection" }]]);
+  expect(saveButton()).toBeDisabled();
+  fireEvent.click(screen.getByRole("button", { name: "Retry checking connection" }));
+  expect(await screen.findByRole("option", { name: atlas.name })).toBeInTheDocument();
 });
 
 it("keeps a stored Atlas default selected and supports explicit reset", async () => {

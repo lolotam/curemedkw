@@ -9,15 +9,15 @@ import {
   type HiggsfieldConnectionState, type Model, type ModelPage,
 } from "@/lib/higgsfieldLanding";
 import { useI18n } from "@/lib/i18n";
+import {
+  encodeProductImageDefault, parseProductImageDefault, productImageDefaultKey as settingsKey,
+  type ProductImageDefault as Selection,
+} from "@/lib/productImageDefault";
 import { productImages } from "@/lib/productImages";
 
-type Provider = "higgsfield" | "atlascloud";
-type Selection = { provider: Provider; id: string };
 type Draft = { saved: string; selection: Selection | null };
 
-const settingsKey = "product_image_higgsfield_model";
 const settingsQueryKey = qk.siteSetting(settingsKey);
-const atlasPrefix = "atlascloud:";
 const providerNames = { higgsfield: "Higgsfield", atlascloud: "Atlas Cloud" };
 
 async function readDefault() {
@@ -26,21 +26,10 @@ async function readDefault() {
   return typeof data?.value === "string" ? data.value : "";
 }
 
-function parseDefault(value: string): Selection | null {
-  if (!value) return null;
-  return value.startsWith(atlasPrefix)
-    ? { provider: "atlascloud", id: value.slice(atlasPrefix.length) }
-    : { provider: "higgsfield", id: value };
-}
-
-function encodeDefault({ provider, id }: Selection) {
-  return provider === "atlascloud" ? atlasPrefix + id : id;
-}
-
 async function validateModel({ provider, id }: Selection) {
   const detail = await productImages<Model>(provider, { action: "model", model: id });
-  // The product studio can supply images under one reference role per request.
-  if (detail.id !== id || detail.unsupportedReference || detail.referenceRoles.filter((role) => role.required).length > 1) {
+  // The product studio can supply images under one reference role per request. Required roles can be alternatives for that slot.
+  if (detail.id !== id || detail.unsupportedReference) {
     throw new Error("invalid_model");
   }
   return detail;
@@ -54,16 +43,22 @@ export function ProductImageDefaultModel() {
   const [draft, setDraft] = useState<Draft>();
   const setting = useQuery({ queryKey: settingsQueryKey, queryFn: readDefault, retry: false });
   const saved = typeof setting.data === "string" ? setting.data : "";
-  const savedModel = parseDefault(saved);
+  const savedModel = parseProductImageDefault(saved);
   const selection = draft?.saved === saved ? draft.selection : savedModel;
   const provider = selection?.provider;
   const connection = useQuery({
     queryKey: connectionKey, queryFn: getHiggsfieldConnection,
     enabled: provider === "higgsfield" || savedModel?.provider === "higgsfield", retry: false,
   });
+  const atlasConnection = useQuery({
+    queryKey: ["product-image-default", "atlascloud", "connection"],
+    queryFn: () => productImages<Pick<HiggsfieldConnectionState, "connected">>("atlascloud", { action: "connection" }),
+    enabled: provider === "atlascloud" || savedModel?.provider === "atlascloud", retry: false,
+  });
   const connectionId = connection.data?.connectionId;
   const connected = connection.isSuccess && connection.data.connected;
-  const catalogReady = provider === "atlascloud" || (provider === "higgsfield" && connected);
+  const atlasConnected = atlasConnection.isSuccess && atlasConnection.data.connected;
+  const catalogReady = provider === "atlascloud" ? atlasConnected : provider === "higgsfield" && connected;
   const catalog = useInfiniteQuery({
     queryKey: ["product-image-default", "catalog", provider, provider === "higgsfield" ? connectionId : undefined],
     enabled: catalogReady, retry: false,
@@ -82,7 +77,7 @@ export function ProductImageDefaultModel() {
   const savedDetail = useQuery({
     queryKey: savedDetailKey, queryFn: () => validateModel(savedModel!), retry: false,
     enabled: !!savedModel && isQuotableModelId(savedModel.id)
-      && (savedModel.provider === "atlascloud" || connected),
+      && (savedModel.provider === "atlascloud" ? atlasConnected : connected),
   });
   const stale = savedModel && (!isQuotableModelId(savedModel.id) || savedDetail.error?.message === "invalid_model"
     || (provider === savedModel.provider && catalogReady && catalog.isSuccess && !catalog.isFetching
@@ -99,7 +94,7 @@ export function ProductImageDefaultModel() {
         }
       }
       // An empty string clears the default through the same admin-only upsert.
-      const value = next ? encodeDefault(next) : "";
+      const value = next ? encodeProductImageDefault(next) : "";
       await cache.cancelQueries({ queryKey: settingsQueryKey, exact: true });
       const { error } = await supabase.from("site_settings").upsert({ key: settingsKey, value }, { onConflict: "key" });
       if (error) throw new Error("settings_write_failed");
@@ -171,6 +166,20 @@ export function ProductImageDefaultModel() {
             ? text("The Higgsfield connection could not be checked.", "تعذّر التحقق من اتصال Higgsfield.")
             : text("Connect Higgsfield above to browse its image models.", "اربط Higgsfield أعلاه لعرض نماذج الصور.")}
       </p>}
+      {provider === "atlascloud" && !atlasConnected && <div className="space-y-2">
+        <p className="text-sm" role={atlasConnection.isPending ? "status" : "alert"}>
+          {atlasConnection.isPending
+            ? text("Checking Atlas Cloud connection…", "جارٍ التحقق من اتصال Atlas Cloud…")
+            : atlasConnection.isError
+              ? text("The Atlas Cloud connection could not be checked.", "تعذّر التحقق من اتصال Atlas Cloud.")
+              : text("Atlas Cloud is not connected. Ask the administrator to configure its API key.",
+                "Atlas Cloud غير متصل. اطلب من مسؤول النظام إعداد مفتاح API الخاص به.")}
+        </p>
+        {!atlasConnection.isPending && <Button type="button" variant="outline" disabled={atlasConnection.isFetching}
+          onClick={() => void atlasConnection.refetch()}>
+          {text("Retry checking connection", "أعد التحقق من الاتصال")}
+        </Button>}
+      </div>}
       {provider && <div className="space-y-1">
         <label htmlFor={id + "-model"} className="block text-sm font-medium">
           {text("Product image model", "نموذج صور المنتج")}
@@ -206,7 +215,7 @@ export function ProductImageDefaultModel() {
       </p>}
       <div className="flex flex-wrap gap-2">
         <Button type="button" disabled={!selection || !inCatalog || !catalogReady || catalog.isError
-          || catalog.isFetching || save.isPending || encodeDefault(selection) === saved}
+          || catalog.isFetching || save.isPending || encodeProductImageDefault(selection) === saved}
           onClick={() => { if (selection) save.mutate(selection); }}>
           {text("Save default model", "احفظ النموذج الافتراضي")}
         </Button>

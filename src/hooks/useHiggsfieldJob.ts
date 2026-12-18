@@ -23,7 +23,13 @@ type JobOptions = {
   upload: (file: File) => Promise<string>;
 };
 
-export function useHiggsfieldJob(userId: string, productId: string | undefined, open: boolean, onSelect: (asset: string) => void, options?: JobOptions) {
+export function useHiggsfieldJob({ userId, productId, open, onSelect, options }: {
+  userId: string;
+  productId?: string;
+  open: boolean;
+  onSelect: (asset: string) => void;
+  options?: JobOptions;
+}) {
   const namespace = options?.namespace;
   const request = options?.request ?? higgsfield;
   const storageKey = higgsfieldJobStorageKey(userId, productId, namespace);

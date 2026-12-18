@@ -7,7 +7,7 @@ import { useAuth } from "@/lib/auth";
 import { useI18n } from "@/lib/i18n";
 import { useHiggsfieldJob } from "@/hooks/useHiggsfieldJob";
 import {
-  connectionKey, getHiggsfieldConnection, higgsfield, isQuotableModelId, settingDefault, validatedFolderId,
+  connectionKey, getHiggsfieldConnection, higgsfield, isQuotableModelId, settingDefault, svgRejectsReferences, validatedFolderId,
   type Model, type ModelPage, type Quote, type QuoteInput, type ReferenceRole,
 } from "@/lib/higgsfieldLanding";
 import { HiggsfieldSetting } from "./HiggsfieldSetting";
@@ -34,7 +34,7 @@ function BannerForm({ userId, productId, referenceUrl, onSelect }: Props & { use
   const [role, setRole] = useState<ReferenceRole["role"] | "">("");
   const [quote, setQuote] = useState<Quote>();
   const [inputError, setInputError] = useState(false);
-  const { jobId, job, generation, attach, asset, submit, reset, importResult } = useHiggsfieldJob(userId, productId, open, onSelect);
+  const { jobId, job, generation, attach, asset, submit, reset, importResult } = useHiggsfieldJob({ userId, productId, open, onSelect });
 
   const connection = useQuery({ queryKey: connectionKey, queryFn: getHiggsfieldConnection, enabled: open, retry: false });
   const models = useInfiniteQuery({
@@ -61,12 +61,19 @@ function BannerForm({ userId, productId, referenceUrl, onSelect }: Props & { use
   const roles = model.data?.referenceRoles ?? [];
   const needsReference = roles.some((entry) => entry.required);
   const selectedRole = roles.some((entry) => entry.role === role) ? role : needsReference ? roles[0].role : "";
-  const outputFormatField = model.data?.fields.find((field) => field.name === "output_format");
-  const outputFormat = outputFormatField ? (settings.output_format === undefined
-    ? settingDefault(outputFormatField) : settings.output_format) : undefined;
-  const svgOutputWithReference = modelId === "gpt_image_2_6" && outputFormat === "svg" && !!reference && !!selectedRole;
+  const hasReference = !!reference && !!selectedRole;
+  function settingValue(name: string) {
+    const field = model.data?.fields.find((entry) => entry.name === name);
+    return settings[name] === undefined && field ? settingDefault(field) : settings[name];
+  }
+  const svgOutputWithReference = !!model.data && svgRejectsReferences(model.data) && settingValue("output_format") === "svg" && hasReference;
+  const vectorizing = modelId === "ideogram_vector" && settingValue("operation") === "vectorize";
+  const batchSize = settingValue("batch_size");
+  const validationError = svgOutputWithReference ? "svg_output_with_reference"
+    : vectorizing && !hasReference ? "vector_reference_required"
+      : vectorizing && batchSize !== undefined && batchSize !== 1 ? "vector_batch_size" : undefined;
   const canQuote = !!model.data && !model.isError && !model.data.unsupportedReference && !!prompt.trim()
-    && (!needsReference || !!reference) && !svgOutputWithReference && !jobId;
+    && (!needsReference || hasReference) && !validationError && !jobId;
   const busy = estimate.isPending || generation.isPending || attach.isPending;
   const unavailable = (key?: string) => {
     switch (key) {
@@ -74,6 +81,8 @@ function BannerForm({ userId, productId, referenceUrl, onSelect }: Props & { use
       case "invalid_reference": return text("This model needs a supported public catalog image reference.", "يتطلب هذا النموذج صورة مرجعية عامة ومدعومة من الكتالوج.");
       case "unsupported_reference": return text("This model requires media the editor cannot provide. Choose a different model.", "يتطلب هذا النموذج وسائط لا يدعمها المحرّر. اختر نموذجًا آخر.");
       case "svg_output_with_reference": return text("SVG output does not support reference images. Choose another output format or omit the reference image.", "لا يدعم إخراج SVG الصور المرجعية. اختر صيغة إخراج أخرى أو تابع بدون صورة مرجعية.");
+      case "vector_reference_required": return text("Vectorizing requires exactly one reference image.", "يتطلب التحويل إلى صورة متجهة صورة مرجعية واحدة بالضبط.");
+      case "vector_batch_size": return text("For vectorizing, set the batch size to 1.", "اضبط حجم الدفعة على 1 للتحويل إلى صورة متجهة.");
       case "refresh_in_progress": return text("The connection is refreshing. Check generation status again shortly.", "جارٍ تجديد الاتصال. تحقّق من حالة التوليد بعد قليل.");
       case "reconnect_required": return text("Reconnect the original Higgsfield account in Image Models, then check the generation status.", "أعد ربط حساب Higgsfield الأصلي في نماذج الصور، ثم تحقّق من حالة طلب التوليد.");
       case "generation_setup_failed": return text("Higgsfield could not prepare this request. Retry the same confirmation while the estimate is valid.",
@@ -86,11 +95,17 @@ function BannerForm({ userId, productId, referenceUrl, onSelect }: Props & { use
     }
   };
 
+  function invalidateQuote() {
+    setInputError(false);
+    setQuote(undefined);
+    estimate.reset();
+    if (!jobId) generation.reset();
+  }
+
   function requestQuote(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (!canQuote || busy || !event.currentTarget.reportValidity()) return;
-    setInputError(false);
-    setQuote(undefined);
+    invalidateQuote();
     try {
       const parsed = Object.fromEntries(Object.entries(settings).flatMap(([key, value]) => {
         if (value === undefined) return [];
@@ -120,7 +135,7 @@ function BannerForm({ userId, productId, referenceUrl, onSelect }: Props & { use
     if (!retrySetup) setQuote(undefined);
   }
 
-  const quoteError = svgOutputWithReference ? "svg_output_with_reference" : estimate.error?.message;
+  const quoteError = validationError ?? estimate.error?.message;
   const jobState = job.data?.status;
   const terminalJobLookup = !!job.error && terminalJobLookupErrors.has(job.error.message);
   const submissionUnconfirmed = jobState === "unknown" || (!job.data && generation.isError);
@@ -156,8 +171,7 @@ function BannerForm({ userId, productId, referenceUrl, onSelect }: Props & { use
               setSettings({});
               setFolderId(undefined);
               setRole("");
-              setQuote(undefined);
-              if (estimate.error?.message === "svg_output_with_reference") estimate.reset();
+              invalidateQuote();
             }}>
             <option value="">{models.isPending ? text("Loading models…", "جارٍ تحميل النماذج…") : text("Pick a model", "اختر نموذجًا")}</option>
             {modelsList.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}
@@ -178,7 +192,7 @@ function BannerForm({ userId, productId, referenceUrl, onSelect }: Props & { use
             <label htmlFor={id + "-prompt"} className="block text-sm font-medium">{text("Prompt", "وصف الصورة")}</label>
             <Textarea id={id + "-prompt"} required maxLength={8000} value={prompt} onChange={(event) => {
               setPrompt(event.target.value);
-              setQuote(undefined);
+              invalidateQuote();
             }} />
           </div>
           {reference && roles.length > 0 && <div className="flex flex-wrap items-center gap-3">
@@ -188,8 +202,7 @@ function BannerForm({ userId, productId, referenceUrl, onSelect }: Props & { use
               <select className="rounded-md border border-input bg-background p-2" value={selectedRole}
                 disabled={needsReference && roles.length === 1} onChange={(event) => {
                   setRole(event.target.value as ReferenceRole["role"] | "");
-                  setQuote(undefined);
-                  if (estimate.error?.message === "svg_output_with_reference") estimate.reset();
+                  invalidateQuote();
                 }}>
                 {!needsReference && <option value="">{text("Omit reference", "بدون صورة مرجعية")}</option>}
                 {roles.map(({ role: option }) => <option key={option} value={option}>{{
@@ -205,15 +218,14 @@ function BannerForm({ userId, productId, referenceUrl, onSelect }: Props & { use
               value={folderId === undefined ? model.data.folderField.default : folderId}
               onChange={(value) => {
                 setFolderId(typeof value === "string" ? value : value === null ? null : undefined);
-                setQuote(undefined);
+                invalidateQuote();
               }} />}
             {model.data.fields.map((field) => <HiggsfieldSetting key={field.name} field={field}
               value={Object.prototype.hasOwnProperty.call(settings, field.name) && settings[field.name] !== undefined
                 ? settings[field.name] : settingDefault(field)}
               onChange={(value) => {
                 setSettings((previous) => ({ ...previous, [field.name]: value }));
-                setQuote(undefined);
-                if (field.name === "output_format" && estimate.error?.message === "svg_output_with_reference") estimate.reset();
+                invalidateQuote();
               }} />)}
           </div>
         </fieldset>}
@@ -233,7 +245,7 @@ function BannerForm({ userId, productId, referenceUrl, onSelect }: Props & { use
           {quote.adjusted.length > 0 && " " + text("Provider adjusted settings: ", "عدّل المزوّد الإعدادات التالية: ") + quote.adjusted.join(", ")}
         </p>}
         {(inputError || quoteError || (!jobId && generation.error)) && <p role="alert" className="text-destructive">
-          {inputError && quoteError !== "svg_output_with_reference" ? text("Check the settings or request a fresh estimate.", "راجع الإعدادات أو اطلب تقديرًا جديدًا.")
+          {inputError && !validationError ? text("Check the settings or request a fresh estimate.", "راجع الإعدادات أو اطلب تقديرًا جديدًا.")
             : unavailable(quoteError ?? generation.error?.message)}
         </p>}
       </form>}

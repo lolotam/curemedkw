@@ -46,11 +46,14 @@ export function atlas(fetcher: typeof fetch, key: string, hosts: string[]) {
       if (!predictionId.test(id)) throw new Error("Invalid Atlas prediction ID");
       const data = await request("/prediction/" + encodeURIComponent(id));
       if (data.id !== id) throw new Error("Atlas returned a different prediction");
-      if (data.status === "failed" || data.status === "timeout" || data.status === "canceled" || data.status === "cancelled") {
+      if (data.status === "error" || data.status === "failed" || data.status === "timeout" ||
+        data.status === "canceled" || data.status === "cancelled") {
         return { status: "failed", outputs: [] };
       }
-      if (data.status !== "completed") return { status: "running", outputs: [] };
-      if (!Array.isArray(data.outputs) || !data.outputs.length) return { status: "running", outputs: [] };
+      if (data.status !== "completed" && data.status !== "succeeded" && data.status !== "success") {
+        return { status: "running", outputs: [] };
+      }
+      if (!Array.isArray(data.outputs) || !data.outputs.length) return { status: "failed", outputs: [] };
       const outputs = data.outputs.map((value) => outputUrl(value, hosts)?.href);
       if (outputs.some((url) => !url)) return { status: "failed", outputs: [] };
       return { status: "succeeded", outputs: [...new Set(outputs as string[])] };

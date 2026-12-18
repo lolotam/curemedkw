@@ -25,8 +25,18 @@ export type Action =
   | { action: "job"; id: string }
   | { action: "download"; id: string; index: number };
 
-async function invoke<T>(body: Action) {
-  const result = await supabase.functions.invoke<T>("curemed-higgsfield", { body });
+type ImageFunctionName = "curemed-higgsfield" | "product-atlas";
+
+/** @internal Shared browser transport for the image Edge functions. */
+export async function invokeImageFunction<T>(name: ImageFunctionName, body: Action) {
+  if (body.action === "quote") {
+    // JSON.stringify would silently turn a non-finite number into null.
+    JSON.stringify(body.settings, (_key, value) => {
+      if (typeof value === "number" && !Number.isFinite(value)) throw new Error("invalid_settings");
+      return value;
+    });
+  }
+  const result = await supabase.functions.invoke<T>(name, { body });
   if (result.error) {
     const detail = result.response && await result.response.json().catch(() => null);
     throw new Error(typeof detail?.error === "string" ? detail.error : "provider_unavailable");
@@ -36,19 +46,25 @@ async function invoke<T>(body: Action) {
 }
 
 export async function higgsfield<T>(body: Action): Promise<T> {
-  if (body.action === "quote") {
-    // JSON.stringify would silently turn a non-finite number into null.
-    JSON.stringify(body.settings, (_key, value) => {
-      if (typeof value === "number" && !Number.isFinite(value)) throw new Error("invalid_settings");
-      return value;
-    });
-  }
-  return (await invoke<T>(body)).data;
+  return (await invokeImageFunction<T>("curemed-higgsfield", body)).data;
 }
 
 const extensions: Record<string, string> = {
   "image/png": "png", "image/jpeg": "jpg", "image/webp": "webp", "image/avif": "avif", "image/gif": "gif",
 };
+const higgsfieldImageTypes = [...Object.keys(extensions), "image/svg+xml"];
+
+/** @internal Downloads and validates the SDK's binary response for either image provider. */
+export async function downloadImageOutput(
+  name: ImageFunctionName, id: string, index: number, allowedTypes: readonly string[],
+) {
+  const { data, response } = await invokeImageFunction<Blob>(name, { action: "download", id, index });
+  const type = response?.headers.get("X-Image-Type") ?? "";
+  if (!allowedTypes.includes(type) || !(data instanceof Blob) || !data.size || data.size > 50 * 1024 * 1024) {
+    throw new Error("invalid_output");
+  }
+  return { data, type };
+}
 
 async function rasterizeSvg(blob: Blob) {
   const url = URL.createObjectURL(new Blob([blob], { type: "image/svg+xml" }));
@@ -72,11 +88,7 @@ async function rasterizeSvg(blob: Blob) {
 }
 
 export async function downloadHiggsfieldImage(id: string, index: number) {
-  const { data, response } = await invoke<Blob>({ action: "download", id, index });
-  const type = response?.headers.get("X-Image-Type") ?? "";
-  if ((!extensions[type] && type !== "image/svg+xml") || !(data instanceof Blob) || !data.size || data.size > 50 * 1024 * 1024) {
-    throw new Error("invalid_output");
-  }
+  const { data, type } = await downloadImageOutput("curemed-higgsfield", id, index, higgsfieldImageTypes);
   if (type === "image/svg+xml") return new File([await rasterizeSvg(data)], "higgsfield-" + id + "-" + (index + 1) + ".png", { type: "image/png" });
   return new File([data], `higgsfield-${id}-${index + 1}.${extensions[type]}`, { type });
 }
