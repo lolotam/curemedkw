@@ -116,8 +116,8 @@ The PostgREST authenticator loads `safeupdate` at login. An unconditional deleti
 Heavy scope approved for the CureMed image catalog. Keep the existing OAuth binding, deployment limited to `curemed-higgsfield`, and no paid requests. A successful connection check confirms a stored binding only. It does not prove MCP catalog access.
 
 1. In Admin > AI Models > Image Models choose Higgsfield without saving a default. Verify that the first list request returns image models and subsequent pages append unique IDs. A separate provider account or a cached catalog is insufficient evidence.
-2. Select an explicit model, verify that its detail request succeeds, and inspect the corresponding settings in the product image studio. Check that switching models changes the available controls. Leave the product and default unchanged. Do not request a quote or generate images.
-3. If a request fails, record the operation, fixed diagnostic category and HTTP status only. Never copy account details, authorization headers, callback parameters, cursors or provider response bodies into logs or tickets. Verify the same action after the fix. Preserve the previous function source for rollback.
+2. Open Product image studio on a saved product, choose Higgsfield, select an explicit model and verify the detail request and corresponding settings. Check that switching models changes the available controls. Leave the product and default unchanged. Do not request a quote or generate images.
+3. If a request fails, record only `stage` (`catalog_connection`, `catalog_mcp_initialize`, `catalog_mcp_initialized`, `models_list`, `models_get`), `status` (HTTP code or null) and `reason` (`connection_failed`, `transport`, `method_not_found`, `rpc_error`, `tool_error`, `malformed_envelope`, `malformed_payload`, `conflicting_payload`, `invalid_catalog_schema`). Never copy account details, authorization headers, callback parameters, cursors or provider response bodies into logs or tickets. Verify the same action after the fix. Preserve the previous function source for rollback.
 
 ## Rollback rehearsal
 

@@ -253,7 +253,7 @@ function fixture(configuredHosts = ["catalog.example"], mainImage = reference, c
     const reply = providerReplies.get(stage);
     if (reply) return reply(rpc.id);
     if (rpc.method === brokenSetup) return new Response(null, { status: 503 });
-    if (rpc.method === "initialize") return Response.json({ id: rpc.id, result: { protocolVersion: "2025-06-18" } }, {
+    if (rpc.method === "initialize") return Response.json({ jsonrpc: "2.0", id: rpc.id, result: { protocolVersion: "2025-06-18" } }, {
       headers: { "mcp-session-id": "test-session" },
     });
     assertEquals(headers.get("mcp-session-id"), "test-session");
@@ -1301,6 +1301,7 @@ Deno.test("image catalog accepts direct, structured and text results over JSON a
     await t.connect();
     const forms = [
       (id: unknown, payload: Row) => Response.json(profileRpc(id, { result: payload })),
+      (id: unknown, payload: Row) => Response.json(profileRpc(id, { result: { structuredContent: null, content: [profileText(payload)] } })),
       (id: unknown, payload: Row) => Response.json(profileRpc(id, { result: { structuredContent: { result: payload } } })),
       (id: unknown, payload: Row) => profileSse(
         profileRpc(99, { result: { error: diagnosticSecret } }),
@@ -1323,12 +1324,29 @@ Deno.test("image catalog accepts direct, structured and text results over JSON a
   });
 });
 
+Deno.test("catalog diagnostics isolate connection faults from refusals and estimate failures", async () => {
+  await withDiagnosticLogs(async (logs) => {
+    const t = fixture();
+    assertEquals((await t.json("models")).error, "not_connected");
+    await t.connect();
+    t.providerReplies.set("estimate_image_cost", () => new Response(diagnosticSecret, { status: 503 }));
+    assertEquals((await t.quote()).error, "provider_unavailable");
+    assertEquals(logs, []);
+    t.tables.get("curemed_higgsfield_connection")![0].sealed = diagnosticSecret;
+    assertEquals((await t.json("models")).error, "provider_unavailable");
+    assertEquals(logs, [[{ stage: "catalog_connection", status: null, reason: "connection_failed" }]]);
+  });
+});
+
 Deno.test("image catalog rejects ambiguous replies and reports fixed diagnostics", async () => {
   const result = { items: [sampleModel] };
   const reply = (id: unknown, fields: Row) => Response.json(profileRpc(id, fields));
   const failures = [
     ["initialize", (id?: number) => reply(id, { error: { code: -32601, message: diagnosticSecret } }), "catalog_mcp_initialize", 200, "method_not_found"],
     ["initialize", (id?: number) => reply(id, { error: { code: -32000, message: diagnosticSecret } }), "catalog_mcp_initialize", 200, "rpc_error"],
+    ["initialize", (id?: number) => reply(String(id), { result: {} }), "catalog_mcp_initialize", 200, "malformed_envelope"],
+    ["models_list", (id?: number) => reply(id, { error: { code: -32000, message: diagnosticSecret } }), "models_list", 200, "rpc_error"],
+    ["models_list", (id?: number) => reply(id, { result: { structuredContent: null } }), "models_list", 200, "malformed_payload"],
     ["initialize", () => new Response(diagnosticSecret, { status: 403 }), "catalog_mcp_initialize", 403, "transport"],
     ["notifications/initialized", () => new Response(diagnosticSecret, { status: 503 }), "catalog_mcp_initialized", 503, "transport"],
     ["models_list", () => { throw new Error(diagnosticSecret); }, "models_list", null, "transport"],

@@ -177,10 +177,10 @@ type McpMethod = "initialize" | "notifications/initialized" | "tools/call";
 
 type McpFailureReason =
   | "transport" | "method_not_found" | "rpc_error" | "tool_error"
-  | "malformed_envelope" | "malformed_payload" | "conflicting_identity";
+  | "malformed_envelope" | "malformed_payload";
 
 export class ProfileResponseError extends Error {
-  constructor(readonly reason: McpFailureReason) {
+  constructor(readonly reason: McpFailureReason | "conflicting_identity") {
     super("Invalid Higgsfield profile response");
   }
 }
@@ -244,7 +244,7 @@ function toolPayloads(result: Params, Failure: ResponseError) {
 
   if (Object.hasOwn(result, "result")) throw new Failure("malformed_envelope");
   const payloads: Params[] = [];
-  if (hasStructured) {
+  if (hasStructured && !(Failure === CatalogResponseError && result.structuredContent == null)) {
     const structured = result.structuredContent;
     if (!structured || typeof structured !== "object" || Array.isArray(structured)) {
       throw new Failure("malformed_payload");
@@ -327,13 +327,11 @@ export function mcp(fetcher: typeof fetch, token: string, observe?: (method: Mcp
     const messages = response.headers.get("content-type")?.includes("text/event-stream")
       ? raw.split(/\r?\n\r?\n/).map((event) => event.split(/\r?\n/).filter((line) => line.startsWith("data:")).map((line) => line.slice(5)).join("\n")).filter(Boolean)
       : [raw];
-    if (Failure && method !== "initialize") return strictRpcResult(messages, id, Failure);
+    if (Failure) return strictRpcResult(messages, id, Failure);
     for (const message of messages) {
       let reply: Record<string, unknown>;
       try { reply = record(JSON.parse(message)); } catch { continue; }
       if (reply.id !== id) continue;
-      // Keep legacy initialize successes compatible while classifying catalog RPC errors.
-      if (Failure && Object.hasOwn(reply, "error")) return strictRpcResult(messages, id, Failure);
       if (!reply.result || reply.error) break;
       return record(reply.result);
     }
