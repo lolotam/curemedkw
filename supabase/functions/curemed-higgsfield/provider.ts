@@ -182,6 +182,7 @@ type Tools = {
   get_profile: Record<string, never>;
   models_list: { type: "image"; limit: number; after?: string };
   models_get: { model_id: string };
+  media_import_url: { url: string; type: "image" };
   estimate_image_cost: { params: Params };
   generate_image: { params: { ref: string } };
   jobs_wait: { jobs: { index: number; job_id: string }[]; timeout_seconds: 0 };

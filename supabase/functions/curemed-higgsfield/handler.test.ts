@@ -8,6 +8,14 @@ const product = "00000000-0000-4000-8000-000000000001";
 const remoteJob = "00000000-0000-4000-8000-000000000002";
 const secondRemoteJob = "00000000-0000-4000-8000-000000000003";
 const reference = "https://catalog.example/products/photo.png";
+// The fake provider imports each reference URL and answers with a stable media ID per URL.
+const importedMediaIds = new Map<string, string>();
+function imported(url: string) {
+  if (!importedMediaIds.has(url)) {
+    importedMediaIds.set(url, `00000000-0000-4000-8000-${String(importedMediaIds.size + 1).padStart(12, "0")}`);
+  }
+  return importedMediaIds.get(url)!;
+}
 const output = "https://cdn.example/results/image.png";
 const secondOutput = "https://cdn.example/results/second.png";
 const callback = "https://curemed.example/admin/models";
@@ -295,7 +303,17 @@ function fixture(configuredHosts = ["catalog.example"], mainImage = reference, c
         data = args.after ? { items: [{ ...sampleModel, id: "next_model" }], next_page_token: "", has_more: false }
           : { items: [sampleModel], next_page_token: "", has_more: false };
         break;
-      case "estimate_image_cost": data = { quote_ref: "quote:test", cost: { credits_exact: 2.5 } }; break;
+      case "media_import_url":
+        assertEquals(Object.keys(args).sort(), ["type", "url"]);
+        assertEquals(args.type, "image");
+        data = { media_id: imported(String(args.url)), type: "image", source_url: args.url };
+        break;
+      case "estimate_image_cost":
+        for (const media of ((args.params as Row | undefined)?.medias as Row[] | undefined) ?? []) {
+          assert(!String(media.value).startsWith("https://"), "estimate must receive media IDs, not URLs");
+        }
+        data = { quote_ref: "quote:test", cost: { credits_exact: 2.5 } };
+        break;
       case "generate_image":
         assertEquals(args, { params: { ref: "quote:test" } });
         if (brokenGeneration) throw new Error("Response lost");
@@ -389,7 +407,7 @@ Deno.test("admin OAuth, refresh, paginated image models, quote, generation, poll
   const quoted = t.requests.find((req) => req.name === "estimate_image_cost")?.args.params as Row;
   assertEquals(quoted.quality, 3);
   assertEquals(quoted.seed, null);
-  assertEquals(quoted.medias, [{ role: "image", value: reference }]);
+  assertEquals(quoted.medias, [{ role: "image", value: imported(reference) }]);
   assertEquals(t.requests.filter((req) => req.name === "generate_image").length, 0);
   assertEquals((await t.json("generate", { id: quote.id, credits: 1 })).error, "quote_changed");
   await Promise.all([t.json("generate", quote), t.json("generate", quote)]);
@@ -794,7 +812,7 @@ Deno.test("quotes an optional folder only through its dedicated input and valida
   assertEquals((await t.quote({ folderId: "folder-01", settings: { style_id: styleId, bounding_boxes: boxes } })).credits, 2.5);
   assertEquals(estimates()[0].args.params, {
     model: sampleModel.id, prompt: "Product on a neutral background",
-    medias: [{ role: "image", value: reference }], folder_id: "folder-01", style_id: styleId, bounding_boxes: boxes,
+    medias: [{ role: "image", value: imported(reference) }], folder_id: "folder-01", style_id: styleId, bounding_boxes: boxes,
   });
   for (const id of ["00000000-0000-0000-0000-000000000000", "ffffffff-ffff-ffff-ffff-ffffffffffff"]) {
     assertEquals((await t.quote({ settings: { style_id: id } })).credits, 2.5);
@@ -834,7 +852,7 @@ Deno.test("ms_image accepts an optional non-null folder and quotes its image ref
     assertEquals(model.folderField, { ...folder, nullable: false, min: 1, max: 160 });
     assertEquals((await t.quote(request)).credits, 2.5);
     assertEquals(estimates().at(-1)?.args.params, {
-      model: "ms_image", prompt: "Product on a neutral background", medias: [{ role: "image", value: reference }],
+      model: "ms_image", prompt: "Product on a neutral background", medias: [{ role: "image", value: imported(reference) }],
     });
     assertEquals((await t.quote({ ...request, folderId: "folder-01" })).credits, 2.5);
     assertEquals((estimates().at(-1)?.args.params as Row).folder_id, "folder-01");
@@ -859,7 +877,7 @@ Deno.test("image_references from provider catalog descriptors quote as the image
     assertEquals((await t.json("model", { model })).referenceRoles, [{ role: "image", required: false, min: 0, max: 1 }]);
     assertEquals((await t.quote({ model, settings: {} })).credits, 2.5);
     assertEquals(estimates().at(-1)?.args.params, {
-      model, prompt: "Product on a neutral background", medias: [{ role: "image", value: reference }],
+      model, prompt: "Product on a neutral background", medias: [{ role: "image", value: imported(reference) }],
     });
     for (const role of ["image_references", "mask", "video_references"]) {
       assertEquals((await t.quote({ model, settings: {}, role })).error, "invalid_reference");
@@ -891,7 +909,7 @@ Deno.test("gpt_image_2_6 refuses a PNG reference with SVG output before estimati
   const prompt = "Product on a neutral background";
   assertEquals(estimates().map(({ args }) => args.params), [
     { model, prompt, ...svgSettings },
-    { model, prompt, ...pngSettings, medias: [{ role: "image", value: reference }] },
+    { model, prompt, ...pngSettings, medias: [{ role: "image", value: imported(reference) }] },
   ]);
 });
 
@@ -933,8 +951,8 @@ Deno.test("studio quotes only ordered, distinct saved product images under one s
   assertEquals((await t.json("quote", input)).credits, 2.5);
   assertEquals((await t.quote()).credits, 2.5);
   assertEquals(estimates().map(({ args }) => (args.params as Row).medias), [
-    [{ role: "image", value: gallery }, { role: "image", value: reference }],
-    [{ role: "image", value: reference }],
+    [{ role: "image", value: imported(gallery) }, { role: "image", value: imported(reference) }],
+    [{ role: "image", value: imported(reference) }],
   ]);
 });
 
@@ -1345,11 +1363,27 @@ Deno.test("catalog diagnostics isolate connection faults from refusals and estim
     await t.connect();
     t.providerReplies.set("estimate_image_cost", () => new Response(diagnosticSecret, { status: 503 }));
     assertEquals((await t.quote()).error, "provider_unavailable");
-    assertEquals(logs, []);
+    assertEquals(logs.splice(0), [[{ stage: "quote_estimate", status: null, reason: "provider_failed" }]]);
     t.tables.get("curemed_higgsfield_connection")![0].sealed = diagnosticSecret;
     assertEquals((await t.json("models")).error, "provider_unavailable");
     assertEquals(logs, [[{ stage: "catalog_connection", status: null, reason: "connection_failed" }]]);
   });
+});
+
+Deno.test("a failed reference import stops the quote before any estimate and logs only a fixed stage", async () => {
+  const importReply = (id?: number) => Response.json({ jsonrpc: "2.0", id, result: { content: [
+    { type: "text", text: JSON.stringify({ media_id: diagnosticSecret }) },
+  ] } });
+  for (const reply of [() => new Response(diagnosticSecret, { status: 503 }), importReply]) {
+    await withDiagnosticLogs(async (logs) => {
+      const t = fixture();
+      await t.connect();
+      t.providerReplies.set("media_import_url", reply);
+      assertEquals((await t.quote()).error, "provider_unavailable");
+      assertEquals(t.requests.filter((call) => call.name === "estimate_image_cost"), []);
+      assertEquals(logs, [[{ stage: "quote_media_import", status: null, reason: "provider_failed" }]]);
+    });
+  }
 });
 
 Deno.test("image catalog rejects ambiguous replies and reports fixed diagnostics", async () => {

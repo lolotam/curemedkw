@@ -35,6 +35,21 @@ type FinishStage = typeof mcpFinishStages[keyof typeof mcpFinishStages]
 class Refusal extends Error {}
 
 const since = (ms = 0) => new Date(Date.now() + ms).toISOString();
+
+function importedMediaId(payload: Record<string, unknown>): string {
+  if (typeof payload.media_id !== "string" || !uuid.test(payload.media_id)) throw new Error("Higgsfield media import failed");
+  return payload.media_id;
+}
+
+// Log only a fixed stage name when a quote step fails; provider replies may echo URLs or account details.
+async function diagnosed<T>(stage: "quote_media_import" | "quote_estimate", run: () => Promise<T>): Promise<T> {
+  try {
+    return await run();
+  } catch (error) {
+    if (!(error instanceof Refusal)) console.error({ stage, status: null, reason: "provider_failed" });
+    throw error;
+  }
+}
 function callbackUrl(value: string): URL | null {
   const url = https(value);
   return url && url.href === `${url.origin}/admin/models` ? url : null;
@@ -247,17 +262,22 @@ export function createHandler(db: SupabaseClient, configuration: () => Config, f
       if (references.length !== 1) throw new Refusal("invalid_reference");
       if (settings.batch_size !== undefined && settings.batch_size !== 1) throw new Refusal("invalid_settings");
     }
-    const medias = slot && references.length
-      ? (await savedReferences(config, body.productId, references, hasReferenceList))
-        .map((value) => ({ role: slot.role, value }))
+    const urls = slot && references.length
+      ? await savedReferences(config, body.productId, references, hasReferenceList)
+      : [];
+    // Higgsfield takes media IDs, not URLs, in params.medias: import each saved image first.
+    const medias = slot && urls.length
+      ? await diagnosed("quote_media_import", () => Promise.all(urls.map(async (url) => ({
+        role: slot.role, value: importedMediaId(await provider.call("media_import_url", { url, type: "image" })),
+      }))))
       : undefined;
-    const quote = quoteDetails(await provider.call("estimate_image_cost", {
+    const quote = quoteDetails(await diagnosed("quote_estimate", () => provider.call("estimate_image_cost", {
       params: {
         ...settings, model: id, prompt,
         ...(folderId !== undefined ? { folder_id: folderId } : {}),
         ...(medias ? { medias } : {}),
       },
-    }));
+    })));
     const expiresAt = since(300_000);
     read(await db.from(tables.quotes).delete().lt("expires_at", since()));
     const row = read(await db.from(tables.quotes).insert({

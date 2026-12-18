@@ -127,6 +127,12 @@ The function keeps trying `models_list` and `models_get` first. When either retu
 
 For a function-only release, back up the previous function directory and verify the archive. Check the deployed files against the merged tree. In the live product studio, compare at least two models with different settings. Record the option count and control names only. Do not save a default, edit the product, submit an estimate or generate an image. A passing offline catalog test alone does not verify the connected account.
 
+### Quote reference import
+
+Higgsfield's `estimate_image_cost` accepts uploaded media IDs in `params.medias`, not raw HTTPS URLs. Before each estimate, the function imports every selected saved product image with `media_import_url` (`type: "image"`) and sends the returned `media_id` values with the model's reference role. A missing or non-UUID `media_id` stops the quote before any estimate call. Each estimate imports the images again, so every quote adds entries to the connected account's media library.
+
+A failed import or estimate returns `provider_unavailable` and logs only `stage` (`quote_media_import` or `quote_estimate`), `status: null` and `reason: "provider_failed"`. In the live product studio, select saved images, give consent and request an estimate. A credit quote and the Generate button confirm the fix. An estimate spends no credits. Do not click Generate without the account owner's approval.
+
 ## Rollback rehearsal
 
 Pause staging publication and generation first. For content recovery, restore a known-good revision into the draft, verify it in preview, then explicitly confirm publication. To rehearse return to the legacy homepage after a first publish, roll back the app to the recorded compatible build and verify the legacy renderer and shopper journeys. Keep compatible additive schema and media during an app rollback.
