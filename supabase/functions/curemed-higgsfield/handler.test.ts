@@ -204,7 +204,7 @@ function fixture(configuredHosts = ["catalog.example"], mainImage = reference, c
   let pollCount = 0;
   let batchGeneration = false;
   let authChecks = 0;
-  const providerReplies = new Map<string, () => Response>();
+  const providerReplies = new Map<string, (id?: number) => Response>();
   const fetcher: typeof fetch = async (input, init) => {
     const url = String(input);
     providerUrls.push(url);
@@ -251,7 +251,7 @@ function fixture(configuredHosts = ["catalog.example"], mainImage = reference, c
     if (clerk) assertEquals(headers.get("authorization"), refreshable ? "Bearer test-rotated-access" : "Bearer test-access");
     await waitAt(stage);
     const reply = providerReplies.get(stage);
-    if (reply) return reply();
+    if (reply) return reply(rpc.id);
     if (rpc.method === brokenSetup) return new Response(null, { status: 503 });
     if (rpc.method === "initialize") return Response.json({ id: rpc.id, result: { protocolVersion: "2025-06-18" } }, {
       headers: { "mcp-session-id": "test-session" },
@@ -1283,15 +1283,82 @@ Deno.test("OAuth finish diagnostics distinguish local and database failures", as
   });
 });
 
-Deno.test("successful OAuth finish and failures outside an authorized finish emit no diagnostics", async () => {
+Deno.test("successful OAuth finish and rejected requests emit no diagnostics", async () => {
   await withDiagnosticLogs(async (logs) => {
     const t = fixture();
     await t.connect();
     assertEquals((await t.send("finish", {}, null)).status, 403);
     assertEquals((await t.json("invalid-action")).error, "invalid_request");
-    t.modelUnavailable();
-    assertEquals((await t.json("model", { model: sampleModel.id })).error, "provider_unavailable");
+    assertEquals((await t.send("models", {}, null)).status, 403);
+    assertEquals((await t.json("models", { after: false })).error, "invalid_request");
     assertEquals(logs, []);
+  });
+});
+
+Deno.test("image catalog accepts direct, structured and text results over JSON and SSE", async () => {
+  await withDiagnosticLogs(async (logs) => {
+    const t = fixture();
+    await t.connect();
+    const forms = [
+      (id: unknown, payload: Row) => Response.json(profileRpc(id, { result: payload })),
+      (id: unknown, payload: Row) => Response.json(profileRpc(id, { result: { structuredContent: { result: payload } } })),
+      (id: unknown, payload: Row) => profileSse(
+        profileRpc(99, { result: { error: diagnosticSecret } }),
+        profileRpc(id, { result: { content: [
+          { type: "text", text: "Image catalog" }, profileText(null), profileText(false), profileText(2),
+          profileText("annotation"), profileText({ result: payload }),
+        ] } }),
+      ),
+      (id: unknown, payload: Row) => profileSse(profileRpc(id, {
+        result: { structuredContent: payload, content: [profileText(Object.fromEntries(Object.entries(payload).reverse()))] },
+      })),
+    ];
+    for (const reply of forms) {
+      t.providerReplies.set("models_list", (id) => reply(id, { items: [sampleModel], next_page_token: "next" }));
+      t.providerReplies.set("models_get", (id) => reply(id, sampleModel));
+      assertEquals(await t.json("models"), { items: [{ id: sampleModel.id, name: sampleModel.name }], next: "next" });
+      assertEquals(await t.json("model", { model: sampleModel.id }), modelSpec(sampleModel, sampleModel.id));
+    }
+    assertEquals(logs, []);
+  });
+});
+
+Deno.test("image catalog rejects ambiguous replies and reports fixed diagnostics", async () => {
+  const result = { items: [sampleModel] };
+  const reply = (id: unknown, fields: Row) => Response.json(profileRpc(id, fields));
+  const failures = [
+    ["initialize", () => new Response(diagnosticSecret, { status: 403 }), "catalog_mcp_initialize", 403, "transport"],
+    ["notifications/initialized", () => new Response(diagnosticSecret, { status: 503 }), "catalog_mcp_initialized", 503, "transport"],
+    ["models_list", () => { throw new Error(diagnosticSecret); }, "models_list", null, "transport"],
+    ["models_list", (id?: number) => reply(String(id), { result }), "models_list", 200, "malformed_envelope"],
+    ["models_list", (id?: number) => reply(id, { result, jsonrpc: "1.0" }), "models_list", 200, "malformed_envelope"],
+    ["models_list", (id?: number) => profileSse(profileRpc(id, { result }), profileRpc(id, { result })), "models_list", 200, "malformed_envelope"],
+    ["models_list", (id?: number) => reply(id, { error: { code: -32601, message: diagnosticSecret } }), "models_list", 200, "method_not_found"],
+    ["models_list", (id?: number) => reply(id, { result: { structuredContent: result, content: [
+      profileText({ error: diagnosticSecret, submitted: false }),
+    ] } }), "models_list", 200, "tool_error"],
+    ["models_list", (id?: number) => reply(id, { result: { structuredContent: result, content: [
+      { type: "text", text: "{" + diagnosticSecret },
+    ] } }), "models_list", 200, "malformed_payload"],
+    ["models_list", (id?: number) => reply(id, { result: { structuredContent: result, content: [
+      profileText({ items: [] }),
+    ] } }), "models_list", 200, "conflicting_payload"],
+    ["models_list", (id?: number) => reply(id, { result: { ...result, structuredContent: result } }), "models_list", 200, "malformed_envelope"],
+    ["models_list", (id?: number) => reply(id, { result: { items: diagnosticSecret } }), "models_list", 200, "invalid_catalog_schema"],
+    ["models_get", (id?: number) => reply(id, { result: { ...sampleModel, id: "other_model" } }), "models_get", 200, "invalid_catalog_schema", 400],
+    ["models_get", (id?: number) => reply(id, { result: { ...sampleModel, parameters: [{ name: "prompt", type: "string" }] } }), "models_get", 200, "invalid_catalog_schema", 400],
+  ] as const;
+  await withDiagnosticLogs(async (logs) => {
+    const t = fixture();
+    await t.connect();
+    for (const [request, response, stage, status, reason, publicStatus = 502] of failures) {
+      t.providerReplies.set(request, response);
+      const result = request === "models_get" ? await t.send("model", { model: sampleModel.id }) : await t.send("models");
+      assertEquals(result.status, publicStatus);
+      assertEquals(await result.json(), { error: publicStatus === 400 ? "invalid_model" : "provider_unavailable" });
+      assertEquals(logs.splice(0), [[{ stage, status, reason }]]);
+      t.providerReplies.delete(request);
+    }
   });
 });
 
