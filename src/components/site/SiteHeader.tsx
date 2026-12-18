@@ -1,3 +1,6 @@
+import type { ReactNode } from "react";
+import { LandingAnchor } from "@/components/landing/LandingAnchor";
+import { localized, type LandingHeader } from "@/lib/landingBuilder";
 import { Link, useLocation, useNavigate } from "react-router-dom";
 import { Menu, Moon, Sun, Globe, X, Bell, Mail, User as UserIcon, LogOut, Package, ChevronDown, Shield } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
@@ -24,7 +27,14 @@ import {
   SheetDescription,
 } from "@/components/ui/sheet";
 
-export function SiteHeader() {
+interface SiteHeaderProps {
+  landing?: LandingHeader;
+  landingLogo?: string;
+  search?: ReactNode;
+  preview?: boolean;
+}
+
+export function SiteHeader({ landing, landingLogo, search, preview = false }: SiteHeaderProps = {}) {
   const { t, lang, setLang } = useI18n();
   const { theme, toggle } = useTheme();
   const location = useLocation();
@@ -40,6 +50,7 @@ export function SiteHeader() {
   const activeBrandKey = slugToBrand(firstSegment);
   const { data: brandLogo } = useBrandingBrandLogo(activeBrandKey);
   const logoSrc =
+    landingLogo ||
     (activeBrandKey && brandLogo?.trim()) ||
     brandingLogo?.trim() ||
     defaultLogo;
@@ -73,40 +84,47 @@ export function SiteHeader() {
     };
   }, [open]);
 
+  const customLinks = landing?.links.filter((link) => link.enabled && link.href && localized(link.title, lang));
+  const menu = (close?: () => void) => customLinks?.map((link) => (
+    <LandingAnchor className="lb-nav-link" key={link.id} href={link.href} preview={preview}
+      onClick={close}>{localized(link.title, lang)}</LandingAnchor>
+  ));
   const isActive = (path: string) => location.pathname === path;
 
   return (
     <header
+      data-landing-header={landing?.variant}
       className={cn(
         "sticky top-0 z-40 border-b border-border/50 bg-background/85 backdrop-blur supports-[backdrop-filter]:bg-background/70",
         "transition-transform duration-300 will-change-transform",
-        hidden && "-translate-y-full",
+        !preview && hidden && "-translate-y-full",
       )}
     >
-      <div className="container flex h-16 md:h-20 xl:h-24 items-center justify-between gap-2 md:gap-4">
-        <Link to="/curemed" className="flex items-center gap-2 min-w-0">
-          <img
+      <div className={cn("container flex items-center justify-between", landing ? "lb-header-inner" : "h-16 md:h-20 xl:h-24 gap-2 md:gap-4")}>
+        <LandingAnchor href="/curemed" preview={preview} className={cn("flex items-center gap-2 min-w-0", landing && "lb-header-brand")}>
+          {landing?.showLogo === false ? <strong>CureMed</strong> : <img
             src={logoSrc}
             alt="Curemed"
             width={240}
             height={96}
-            className={cn("h-10 md:h-14 xl:h-20 w-auto brand-logo-img", removeBg && "brand-logo-img--remove-white")}
-          />
-        </Link>
+            className={cn("w-auto brand-logo-img", !landing && "h-10 md:h-14 xl:h-20", removeBg && "brand-logo-img--remove-white")}
+          />}
+        </LandingAnchor>
 
-        <nav className="hidden items-center gap-3 xl:gap-5 lg:flex">
+        {landing ? landing.showMenu && <nav className="lb-header-nav" aria-label={t("header.menu")}>{menu()}</nav> : <nav className="hidden items-center gap-3 xl:gap-5 lg:flex">
           <NavItem to="/curemed" label={t("nav.home")} active={isActive("/curemed")} />
           <PartnersMenu active={BRAND_LIST.some((b) => location.pathname.startsWith(`/${b.slug}`))} label={t("nav.partners")} lang={lang} />
           <NavItem to="/about" label={t("nav.about")} active={isActive("/about")} />
           <NavItem to="/contact" label={t("nav.contact")} active={isActive("/contact")} />
-        </nav>
+        </nav>}
 
-        <div className="flex items-center gap-0.5 sm:gap-1">
-          {isAdmin && <AdminBell />}
-          <UserNotificationBell />
-          {showCart && <CartIcon />}
-          <div className="hidden sm:flex items-center gap-0.5">
-            <UserMenu />
+        <div className={cn("flex items-center gap-0.5 sm:gap-1", landing && "lb-header-actions")}>
+          {search}
+          {!preview && isAdmin && <AdminBell />}
+          {!preview && <UserNotificationBell />}
+          {!preview && showCart && <CartIcon />}
+          <div className={cn("items-center gap-0.5", landing ? "lb-header-user" : "hidden sm:flex")}>
+            {!preview && <UserMenu />}
             <Button
               variant="ghost"
               size="sm"
@@ -117,23 +135,30 @@ export function SiteHeader() {
               <Globe className="h-4 w-4" />
               <span className="text-xs font-semibold">{lang === "en" ? "AR" : "EN"}</span>
             </Button>
-            <Button variant="ghost" size="icon" onClick={toggle} aria-label={t("header.toggleTheme")}>
+            {!preview && <Button variant="ghost" size="icon" onClick={toggle} aria-label={t("header.toggleTheme")}>
               {theme === "dark" ? <Sun className="h-4 w-4" /> : <Moon className="h-4 w-4" />}
-            </Button>
+            </Button>}
           </div>
           <Button
             variant="ghost"
             size="icon"
-            className="lg:hidden h-10 w-10"
+            className={cn("h-10 w-10", landing ? "lb-header-toggle" : "lg:hidden")}
             onClick={() => setOpen(!open)}
             aria-label={t("header.menu")}
+            aria-expanded={open}
           >
             {open ? <X className="h-5 w-5" /> : <Menu className="h-5 w-5" />}
           </Button>
         </div>
       </div>
 
-      {open && (
+      {open && landing && (
+        <div className="lb-header-dropdown border-t bg-background">
+          {landing.showMenu && menu(() => setOpen(false))}
+          {!preview && <MobileUserLinks onNavigate={() => setOpen(false)} />}
+        </div>
+      )}
+      {open && !landing && (
         <div className="border-t border-border/50 bg-background lg:hidden max-h-[calc(100vh-4rem)] overflow-y-auto">
           <div className="container flex flex-col gap-1 py-3">
             <MobileItem to="/curemed" label={t("nav.home")} onClick={() => setOpen(false)} />

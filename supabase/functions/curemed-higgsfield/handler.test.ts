@@ -1,0 +1,909 @@
+import { assert, assertEquals, assertRejects, assertThrows } from "jsr:@std/assert@1";
+import { createHandler } from "./handler.ts";
+import { referenceHosts, vault } from "./provider.ts";
+import { modelSpec, validatedSettings } from "./schema.ts";
+
+type Row = Record<string, unknown>;
+const product = "00000000-0000-4000-8000-000000000001";
+const remoteJob = "00000000-0000-4000-8000-000000000002";
+const reference = "https://catalog.example/products/photo.png";
+const output = "https://cdn.example/results/image.png";
+const callback = "https://curemed.example/admin/models";
+const appOrigin = "https://curemedkw.com";
+
+const mockClient = "test-credential";
+const mockRefresh = "test-refresh";
+
+class FakeTable {
+  private operation = "select";
+  private filters: ((row: Row) => boolean)[] = [];
+  private values: Row = {};
+  private returning = false;
+
+  constructor(private rows: Row[], private beforeUpdate: (values: Row) => boolean) {}
+  select() { this.returning = true; return this; }
+  delete() { this.operation = "delete"; return this; }
+  insert(values: Row) { this.operation = "insert"; this.values = values; return this; }
+  update(values: Row) { this.operation = "update"; this.values = values; return this; }
+  eq(key: string, value: unknown) { this.filters.push((row) => row[key] === value); return this; }
+  gt(key: string, value: string) { this.filters.push((row) => row[key] != null && String(row[key]) > value); return this; }
+  lt(key: string, value: string) { this.filters.push((row) => row[key] != null && String(row[key]) < value); return this; }
+  or(expression: string) {
+    const alternatives = expression.split(",").map((clause) => {
+      const first = clause.indexOf(".");
+      const second = clause.indexOf(".", first + 1);
+      const key = clause.slice(0, first);
+      const operation = clause.slice(first + 1, second);
+      const value = clause.slice(second + 1);
+      if (operation === "is" && value === "null") return (row: Row) => row[key] === null;
+      if (operation === "lt") return (row: Row) => row[key] != null && String(row[key]) < value;
+      throw new Error("Unsupported test filter: " + clause);
+    });
+    this.filters.push((row) => alternatives.some((test) => test(row)));
+    return this;
+  }
+  then(resolve: (result: { data: Row[] | null; error: Error | null }) => void) { resolve(this.run()); }
+  maybeSingle() {
+    const result = this.run();
+    return Promise.resolve({ data: result.data?.[0] ?? null, error: result.error, status: result.error ? 503 : 200 });
+  }
+  single() { return this.maybeSingle(); }
+
+  private run() {
+    const matches = this.rows.filter((row) => this.filters.every((filter) => filter(row)));
+    if (this.operation === "insert") {
+      const row = { id: crypto.randomUUID(), created_at: new Date().toISOString(), outputs: [], provider_ids: [], ...this.values };
+      this.rows.push(row);
+      return { data: this.returning ? [row] : null, error: null };
+    }
+    if (this.operation === "delete") {
+      for (const row of matches) this.rows.splice(this.rows.indexOf(row), 1);
+    }
+    if (this.operation === "update") {
+      if (!this.beforeUpdate(this.values)) return { data: null, error: new Error("Transient test database failure") };
+      matches.forEach((row) => Object.assign(row, this.values));
+    }
+    return { data: this.returning ? matches.map((row) => ({ ...row })) : null, error: null };
+  }
+}
+
+const sampleModel = {
+  id: "mock_image", name: "Mock Image", output_type: "image",
+  aspect_ratios: ["1:1", "4:5"],
+  parameters: [
+    { name: "quality", type: "number", min: 1, max: 8, default: 3 },
+    { name: "colors", type: "string_array", item_format: "hex_color", max: 2 },
+    { name: "layers", type: "object_array" },
+    { name: "seed", type: "number", nullable: true, required: "optional", default: null },
+    { name: "filter", type: "string", required: "optional", default: null },
+  ],
+  medias: [{ type: "image", roles: ["image"] }],
+};
+
+const folderParameter = { name: "folder_id", type: "string", required: "optional", nullable: true, default: null };
+const styleParameter = {
+  name: "style_id", type: "string", required: "optional", format: "regex",
+  pattern: "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$",
+};
+const boundingBoxes = { name: "bounding_boxes", type: "object_array", max: 2, default: [] };
+
+function fixture(configuredHosts = ["catalog.example"], mainImage = reference, callbackUrl = callback) {
+  const tables = new Map<string, Row[]>([["products", [{ id: product, main_image: mainImage }]]]);
+  const rows = (name: string) => {
+    if (!tables.has(name)) tables.set(name, name === "curemed_higgsfield_connection" ? [{
+      singleton: true, generation: crypto.randomUUID(), connection_id: null, sealed: null,
+      refresh_lease: null, refresh_until: null,
+    }] : []);
+    return tables.get(name)!;
+  };
+  let receiptFailures = 0;
+  let receiptWrites = 0;
+  const db = {
+    from: (name: string) => new FakeTable(rows(name), (values) => {
+      if (name !== "curemed_higgsfield_jobs" || !values.provider_ids) return true;
+      receiptWrites++;
+      return receiptWrites > receiptFailures;
+    }),
+    rpc: (name: string, args: Row) => {
+      const binding = rows("curemed_higgsfield_connection")[0];
+      const jobs = rows("curemed_higgsfield_jobs");
+      const recoverable = jobs.some((job) =>
+        job.connection_id === binding.connection_id && ["submitting", "running"].includes(String(job.status)));
+      const reply = (data: string | boolean) => Promise.resolve({ data, error: null });
+      if (name === "curemed_higgsfield_has_recoverable_jobs") return reply(recoverable);
+      if (name === "curemed_higgsfield_reserve_job") {
+        if (jobs.some((job) => job.id === args.p_id && job.owner_id === args.p_owner_id)) return reply("existing");
+        if (!binding.connection_id || binding.connection_id !== args.p_connection_id || binding.generation !== args.p_generation) {
+          return reply("connection_changed");
+        }
+        if (!rows("curemed_higgsfield_quotes").some((quote) =>
+          quote.id === args.p_id && quote.owner_id === args.p_owner_id && quote.connection_id === binding.connection_id &&
+          Date.parse(String(quote.expires_at)) > Date.now())) return reply("quote_expired");
+        jobs.push({
+          id: args.p_id, owner_id: args.p_owner_id, connection_id: binding.connection_id, status: "submitting",
+          created_at: new Date().toISOString(), outputs: [], provider_ids: [],
+        });
+        return reply("reserved");
+      }
+      if (binding.connection_id !== args.p_connection_id || binding.generation !== args.p_generation) return reply("connection_changed");
+      const states = rows("curemed_higgsfield_states");
+      if (name === "curemed_higgsfield_store_state") {
+        states.push({ id: args.p_id, owner_id: args.p_owner_id, sealed: args.p_sealed, expires_at: args.p_expires_at });
+        return reply("ok");
+      }
+      if (name !== "curemed_higgsfield_change_connection") throw new Error("Unexpected RPC " + name);
+      if (recoverable && args.p_new_connection_id && args.p_reauthorized_sealed) {
+        if (binding.sealed !== args.p_expected_sealed) return reply("connection_changed");
+        if (Date.parse(String(binding.refresh_until)) > Date.now()) return reply("refresh_in_progress");
+        Object.assign(binding, {
+          generation: crypto.randomUUID(), sealed: args.p_reauthorized_sealed, refresh_lease: null, refresh_until: null,
+        });
+        states.length = 0;
+        return reply("reauthorized");
+      }
+      if (args.p_new_connection_id === null || !recoverable) {
+        binding.generation = crypto.randomUUID();
+        states.length = 0;
+      }
+      if (recoverable) return reply("jobs_require_connection");
+      Object.assign(binding, {
+        connection_id: args.p_new_connection_id, sealed: args.p_sealed, refresh_lease: null, refresh_until: null,
+      });
+      return reply("ok");
+    },
+  } as unknown as Parameters<typeof createHandler>[0];
+  const requests: { name: string; args: Row }[] = [];
+  const oauthCalls: URLSearchParams[] = [];
+  let brokenGeneration = false;
+  let brokenSetup: string | undefined;
+  let profile: Row = { id: "profile-1", email: "shared@example.test" };
+  let refreshable = true;
+  const gates = new Map<string, { enter: () => void; resume: Promise<void> }>();
+  const pause = (stage: string) => {
+    const entered = Promise.withResolvers<void>();
+    const resume = Promise.withResolvers<void>();
+    gates.set(stage, { enter: entered.resolve, resume: resume.promise });
+    return { entered: entered.promise, release: resume.resolve };
+  };
+  const waitAt = async (stage: string) => {
+    const gate = gates.get(stage);
+    if (!gate) return;
+    gates.delete(stage);
+    gate.enter();
+    await gate.resume;
+  };
+  let brokenModelLookup = false;
+  let descriptor: Row = sampleModel;
+  let pollCount = 0;
+  let authChecks = 0;
+  const fetcher: typeof fetch = async (input, init) => {
+    const url = String(input);
+    assertEquals(init?.redirect, "error");
+    if (url.endsWith("/oauth-protected-resource")) return Response.json({ authorization_servers: ["https://fnf-device-auth.higgsfield.ai"] });
+    if (url.endsWith("/oauth-authorization-server")) return Response.json({
+      authorization_endpoint: "https://fnf-device-auth.higgsfield.ai/authorize",
+      token_endpoint: "https://fnf-device-auth.higgsfield.ai/token",
+      registration_endpoint: "https://fnf-device-auth.higgsfield.ai/register",
+    });
+    if (url.endsWith("/register")) {
+      await waitAt("register");
+      assertEquals(JSON.parse(String(init?.body)).redirect_uris, [callback]);
+      return Response.json({ client_id: "test-client", client_secret: mockClient });
+    }
+    if (url.endsWith("/token")) {
+      const args = new URLSearchParams(String(init?.body));
+      oauthCalls.push(args);
+      const refreshing = args.get("grant_type") === "refresh_token";
+      await waitAt(refreshing ? "refresh" : "exchange");
+      return Response.json({
+        access_token: refreshing ? "test-rotated-access" : "test-access",
+        ...(refreshable && { refresh_token: mockRefresh }),
+        expires_in: refreshing ? 3600 : 30,
+      });
+    }
+    if (url === output) return new Response(Uint8Array.of(137, 80, 78, 71), { headers: { "Content-Type": "image/png" } });
+    assertEquals(url, "https://mcp.higgsfield.ai/mcp");
+    const headers = new Headers(init?.headers);
+    const rpc = JSON.parse(String(init?.body));
+    await waitAt(rpc.params?.name ?? rpc.method);
+    if (rpc.method === brokenSetup) return new Response(null, { status: 503 });
+    if (rpc.method === "initialize") return Response.json({ id: rpc.id, result: { protocolVersion: "2025-06-18" } }, {
+      headers: { "mcp-session-id": "test-session" },
+    });
+    assertEquals(headers.get("mcp-session-id"), "test-session");
+    if (rpc.method === "notifications/initialized") return new Response(null, { status: 202 });
+    const { name, arguments: args } = rpc.params;
+    assertEquals(headers.get("authorization"), name === "get_profile" || !refreshable ? "Bearer test-access" : "Bearer test-rotated-access");
+    requests.push({ name, args });
+    let data;
+    switch (name) {
+      case "get_profile":
+        assertEquals(args, {});
+        data = profile;
+        break;
+      case "models_list":
+        data = args.after ? { items: [{ ...sampleModel, id: "next_model" }], next_page_token: "" }
+          : { items: [
+            sampleModel,
+            { id: "video_model", output_type: "video" },
+            { id: "auto", output_type: "image" },
+            { id: "invalid model", output_type: "image" },
+          ], next_page_token: "page-2" };
+        break;
+      case "models_get":
+        if (brokenModelLookup) return new Response(null, { status: 503 });
+        data = descriptor;
+        break;
+      case "estimate_image_cost": data = { quote_ref: "quote:test", cost: { credits_exact: 2.5 } }; break;
+      case "generate_image":
+        assertEquals(args, { params: { ref: "quote:test" } });
+        if (brokenGeneration) throw new Error("Response lost");
+        data = { job_id: remoteJob };
+        break;
+      case "jobs_wait":
+        assertEquals(args, { jobs: [{ index: 0, job_id: remoteJob }], timeout_seconds: 0 });
+        data = { jobs: [{ job_id: remoteJob, status: ++pollCount === 1 ? "queued" : "completed", type: "image", result_url: output }] };
+        break;
+      default: throw new Error("Unexpected provider action");
+    }
+    const result = JSON.stringify({ id: rpc.id, result: { content: [{ type: "text", text: JSON.stringify(data) }] } });
+    return new Response("data: " + result + "\n\n", { headers: { "Content-Type": "text/event-stream" } });
+  };
+  const handle = createHandler(db, () => ({
+    key: btoa("x".repeat(32)), callback: callbackUrl, referenceHosts: configuredHosts, outputHosts: ["cdn.example"],
+  }), fetcher, (req) => {
+    authChecks++;
+    return Promise.resolve(req.headers.get("x-test-user"));
+  });
+  const send = (action: string, params: Row = {}, owner: string | null = "admin-one", origin?: string) => handle(new Request(callback, {
+    method: "POST", headers: { ...(owner && { "x-test-user": owner }), ...(origin && { origin }) }, body: JSON.stringify({ action, ...params }),
+  }));
+  const json = async (action: string, params: Row = {}, owner?: string) => (await send(action, params, owner)).json();
+  const snapshot = async () => {
+    const binding = await json("connection");
+    return { expectedConnectionId: binding.connectionId ?? null, expectedGeneration: binding.generation };
+  };
+  const start = async (owner?: string) => {
+    const started = await json("connect", await snapshot(), owner);
+    const authorization = new URL(started.url);
+    assertEquals(authorization.searchParams.get("code_challenge_method"), "S256");
+    assert(authorization.searchParams.get("code_challenge"));
+    return { state: authorization.searchParams.get("state"), code: "test-code" };
+  };
+  const connect = async () => {
+    const { state, code } = await start();
+    assertEquals((await json("finish", { state, code })).connected, true);
+    assert(oauthCalls[0].get("code_verifier"));
+    const stored = tables.get("curemed_higgsfield_connection")?.[0];
+    assert(typeof stored?.sealed === "string" && !stored.sealed.includes("test-"));
+  };
+  const quote = (override: Row = {}) => json("quote", {
+    model: sampleModel.id, prompt: "Product on a neutral background", settings: { colors: ["#123abc"], layers: [{ weight: 2 }] },
+    productId: product, reference, role: "image", ...override,
+  });
+  return {
+    handle, send, json, start, connect, quote, snapshot, requests, oauthCalls, tables, pause, authChecks: () => authChecks,
+    failReceipts: (count: number) => { receiptFailures = count; },
+    receiptWrites: () => receiptWrites,
+    failSetup: (stage?: string) => { brokenSetup = stage; },
+    setProfile: (value: Row) => { profile = value; },
+    disableRefresh: () => { refreshable = false; },
+    loseResponse: () => { brokenGeneration = true; },
+    modelUnavailable: () => { brokenModelLookup = true; },
+    setModel: (model: Row) => { descriptor = model; },
+  };
+}
+
+Deno.test("admin OAuth, refresh, paginated image models, quote, generation, poll and download", async () => {
+  const t = fixture();
+  assertEquals((await t.send("connect", {}, null)).status, 403);
+  await t.connect();
+  assertEquals(await t.json("models"), { items: [{ id: sampleModel.id, name: sampleModel.name }], next: "page-2" });
+  assertEquals(await t.json("models", { after: "page-2" }), { items: [{ id: "next_model", name: sampleModel.name }], next: null });
+  assertEquals(t.oauthCalls.length, 2);
+  assertEquals(t.oauthCalls[1].get("refresh_token"), mockRefresh);
+  const refused = await t.json("quote", { model: sampleModel.id, prompt: "Photo", productId: product, reference: "https://evil.example/image.png", role: "image" });
+  assertEquals(refused.error, "invalid_reference");
+  const quote = await t.quote();
+  assertEquals(quote.credits, 2.5);
+  const quoted = t.requests.find((req) => req.name === "estimate_image_cost")?.args.params as Row;
+  assertEquals(quoted.quality, 3);
+  assertEquals(quoted.seed, null);
+  assertEquals(quoted.medias, [{ role: "image", value: reference }]);
+  assertEquals(t.requests.filter((req) => req.name === "generate_image").length, 0);
+  assertEquals((await t.json("generate", { id: quote.id, credits: 1 })).error, "quote_changed");
+  await Promise.all([t.json("generate", quote), t.json("generate", quote)]);
+  assertEquals(t.requests.filter((req) => req.name === "generate_image").length, 1);
+  assertEquals((await t.json("job", { id: quote.id }, "admin-two")).error, "job_not_found");
+  assertEquals((await t.json("job", { id: quote.id })).status, "running");
+  assertEquals((await t.json("job", { id: quote.id })).outputs, [output]);
+  const image = await t.send("download", { id: quote.id, index: 0 }, "admin-one", appOrigin);
+  assertEquals(image.headers.get("Access-Control-Allow-Origin"), appOrigin);
+  assertEquals(image.headers.get("Vary"), "Origin");
+  assertEquals(image.headers.get("Content-Type"), "application/octet-stream");
+  assertEquals(image.headers.get("Access-Control-Expose-Headers"), "Content-Length, X-Image-Type");
+  assertEquals(image.headers.get("X-Image-Type"), "image/png");
+  assertEquals(new Uint8Array(await image.arrayBuffer()), Uint8Array.of(137, 80, 78, 71));
+});
+
+Deno.test("only allowed browser origins get CORS and denied requests never reach authorization", async () => {
+  const t = fixture();
+  const preflight = (origin: string) => t.handle(new Request(callback, { method: "OPTIONS", headers: {
+    origin, "Access-Control-Request-Method": "POST", "Access-Control-Request-Headers": "authorization, apikey, x-client-info, content-type",
+  } }));
+  const allowed = await preflight(appOrigin);
+  assertEquals(allowed.status, 204);
+  assertEquals(allowed.headers.get("Access-Control-Allow-Origin"), appOrigin);
+  assertEquals(allowed.headers.get("Vary"), "Origin");
+  assert(allowed.headers.get("Access-Control-Allow-Methods")?.includes("POST"));
+  for (const header of ["authorization", "apikey", "x-client-info", "content-type"]) {
+    assert(allowed.headers.get("Access-Control-Allow-Headers")?.split(",").map((value) => value.trim()).includes(header));
+  }
+  for (const origin of ["https://attacker.example", "null", appOrigin + ".example"]) {
+    for (const denied of [await preflight(origin), await t.send("connect", {}, "admin-one", origin)]) {
+      assertEquals(denied.status, 403);
+      assertEquals(denied.headers.get("Access-Control-Allow-Origin"), null);
+      assertEquals(denied.headers.get("Vary"), "Origin");
+    }
+  }
+  assertEquals(t.authChecks(), 0);
+  assertEquals([...t.tables.keys()], ["products"]);
+  const error = await t.send("connect", {}, null, appOrigin);
+  assertEquals(error.status, 403);
+  assertEquals(error.headers.get("Access-Control-Allow-Origin"), appOrigin);
+  assertEquals(error.headers.get("Vary"), "Origin");
+  const native = await t.send("connection");
+  assertEquals(native.status, 200);
+  assertEquals(native.headers.get("Access-Control-Allow-Origin"), null);
+});
+
+Deno.test("catalog references accept only exact configured HTTPS hosts", async () => {
+  assertEquals(referenceHosts("https://catalog.example", undefined, " CATALOG.example, Extra.example "), ["catalog.example", "extra.example"]);
+  assertEquals(referenceHosts("http://internal:8000", "https://catalog.example/gateway", "*.example, https://extra.example, catalog.example:8443"), ["catalog.example"]);
+  assertEquals(referenceHosts("http://internal:8000", "http://catalog.example", ""), []);
+  for (const hosts of [
+    referenceHosts("https://catalog.example", undefined, ""),
+    referenceHosts("http://internal:8000", "https://catalog.example", ""),
+    referenceHosts("http://internal:8000", undefined, "catalog.example"),
+  ]) {
+    const t = fixture(hosts);
+    await t.connect();
+    assertEquals((await t.quote()).credits, 2.5);
+  }
+  const hostileReference = "https://curemedkw.com/products/photo.png";
+  const t = fixture([], hostileReference);
+  await t.connect();
+  const denied = await t.send("quote", { model: sampleModel.id, prompt: "Photo", productId: product, reference: hostileReference, role: "image" }, "admin-one", appOrigin);
+  assertEquals((await denied.json()).error, "invalid_reference");
+  assertEquals(t.requests.filter(({ name }) => name === "estimate_image_cost").length, 0);
+});
+
+Deno.test("callback rejects a custom port before starting OAuth", async () => {
+  const t = fixture([], reference, "https://curemed.example:8443/admin/models");
+  assertEquals((await t.json("connect")).error, "not_configured");
+  assertEquals([...t.tables.keys()], ["products"]);
+});
+
+Deno.test("an ambiguous provider submission never resubmits the quote", async () => {
+  const t = fixture();
+  await t.connect();
+  const quote = await t.quote();
+  t.loseResponse();
+  assertEquals((await t.json("generate", quote)).status, "unknown");
+  assertEquals((await t.json("generate", quote)).status, "unknown");
+  assertEquals(t.requests.filter((req) => req.name === "generate_image").length, 1);
+});
+
+for (const stage of ["initialize", "notifications/initialized"]) {
+  Deno.test(`failed MCP ${stage} allows the same confirmation to be retried once`, async () => {
+    const t = fixture();
+    await t.connect();
+    const quote = await t.quote();
+    t.failSetup(stage);
+    assertEquals((await t.json("generate", quote)).error, "generation_setup_failed");
+    assertEquals((await t.json("job", { id: quote.id })).error, "job_not_found");
+    assertEquals(t.requests.filter(({ name }) => name === "generate_image").length, 0);
+    t.failSetup();
+    await Promise.all([t.json("generate", quote), t.json("generate", quote)]);
+    assertEquals((await t.json("generate", quote)).status, "running");
+    assertEquals(t.requests.filter(({ name }) => name === "generate_image").length, 1);
+  });
+}
+
+Deno.test("a transient ID receipt write retries the receipt without calling generate again", async () => {
+  const t = fixture();
+  await t.connect();
+  const quote = await t.quote();
+  t.failReceipts(2);
+  assertEquals((await t.json("generate", quote)).status, "running");
+  assertEquals(t.receiptWrites(), 3);
+  assertEquals((await t.json("job", { id: quote.id })).status, "running");
+  assertEquals((await t.json("job", { id: quote.id })).outputs, [output]);
+  assertEquals(t.requests.filter(({ name }) => name === "generate_image").length, 1);
+});
+
+Deno.test("receipt exhaustion leaves the paid reservation bound and prevents resubmission", async () => {
+  const t = fixture();
+  await t.connect();
+  const quote = await t.quote();
+  t.failReceipts(3);
+  assertEquals((await t.json("generate", quote)).error, "provider_unavailable");
+  assertEquals((await t.json("generate", quote)).status, "submitting");
+  assertEquals((await t.json("disconnect", await t.snapshot())).error, "jobs_require_connection");
+  assertEquals(t.receiptWrites(), 3);
+  assertEquals(t.requests.filter(({ name }) => name === "generate_image").length, 1);
+});
+
+Deno.test("a generation reserved during OAuth keeps its binding through refresh and poll", async () => {
+  const t = fixture();
+  await t.connect();
+  const quote = await t.quote();
+  const original = await t.snapshot();
+  const staleCallback = await t.start("admin-two");
+  const callbackExchange = t.pause("exchange");
+  const finishing = t.json("finish", staleCallback, "admin-two");
+  await callbackExchange.entered;
+  const call = t.pause("generate_image");
+  const generating = t.json("generate", quote);
+  await call.entered;
+  t.setProfile({ id: "different", email: "shared@example.test" });
+  callbackExchange.release();
+  assertEquals((await finishing).error, "jobs_require_connection");
+  assertEquals((await t.json("disconnect", original, "admin-two")).error, "jobs_require_connection");
+  call.release();
+  assertEquals((await generating).status, "running");
+  const binding = t.tables.get("curemed_higgsfield_connection")![0];
+  const crypt = await vault(btoa("x".repeat(32)));
+  const credential = await crypt.open<{ tokens: { expires: number } }>(String(binding.sealed), String(binding.connection_id));
+  credential.tokens.expires = 0;
+  binding.sealed = await crypt.seal(credential, String(binding.connection_id));
+  const refresh = t.pause("refresh");
+  const polling = t.json("job", { id: quote.id });
+  await refresh.entered;
+  t.setProfile({ id: "profile-1" });
+  assertEquals((await t.json("finish", await t.start("admin-two"), "admin-two")).error, "refresh_in_progress");
+  assertEquals((await t.json("disconnect", await t.snapshot(), "admin-two")).error, "jobs_require_connection");
+  refresh.release();
+  assertEquals((await polling).status, "running");
+  assertEquals((await t.json("job", { id: quote.id })).outputs, [output]);
+  assertEquals((await t.snapshot()).expectedConnectionId, original.expectedConnectionId);
+  await t.connect();
+  assertEquals((await t.json("job", { id: quote.id })).outputs, [output]);
+  assertEquals(t.requests.filter(({ name }) => name === "generate_image").length, 1);
+});
+
+Deno.test("expired credentials without refresh recover a running job only for the original profile", async () => {
+  const t = fixture();
+  t.disableRefresh();
+  await t.connect();
+  const quote = await t.quote();
+  assertEquals((await t.json("generate", quote)).status, "running");
+  const original = await t.snapshot();
+  const binding = t.tables.get("curemed_higgsfield_connection")![0];
+  const crypt = await vault(btoa("x".repeat(32)));
+  const credential = await crypt.open<{ profileId?: string; tokens: { expires: number; refresh: string | null } }>(
+    String(binding.sealed), String(binding.connection_id),
+  );
+  assertEquals(credential.profileId, "profile-1");
+  assertEquals(credential.tokens.refresh, null);
+  credential.tokens.expires = 0;
+  binding.sealed = await crypt.seal(credential, String(binding.connection_id));
+  const expired = binding.sealed;
+  assertEquals((await t.json("job", { id: quote.id })).error, "reconnect_required");
+
+  for (const [profile, error] of [
+    [{ id: "profile-2", email: "shared@example.test" }, "jobs_require_connection"],
+    [{ email: "shared@example.test" }, "account_identity_unverified"],
+  ] as const) {
+    t.setProfile(profile);
+    assertEquals((await t.json("finish", await t.start())).error, error);
+    assertEquals(await t.snapshot(), original);
+    assertEquals(binding.sealed, expired);
+  }
+
+  delete credential.profileId;
+  binding.sealed = await crypt.seal(credential, String(binding.connection_id));
+  t.setProfile({ id: "profile-1", email: "changed@example.test" });
+  assertEquals((await t.json("finish", await t.start())).error, "jobs_require_connection");
+  binding.sealed = expired;
+
+  const first = await t.start();
+  const exchange = t.pause("exchange");
+  const stale = t.json("finish", first);
+  await exchange.entered;
+  const current = await t.json("finish", await t.start());
+  assertEquals(current, { connected: true, connectionId: original.expectedConnectionId });
+  exchange.release();
+  assertEquals((await stale).error, "connection_changed");
+  assertEquals((await t.json("disconnect", original)).error, "connection_changed");
+  assertEquals((await t.json("connect", original)).error, "connection_changed");
+  assert((await t.snapshot()).expectedGeneration !== original.expectedGeneration);
+  assertEquals((await t.json("generate", quote)).status, "running");
+  assertEquals((await t.json("job", { id: quote.id })).status, "running");
+  assertEquals((await t.json("job", { id: quote.id })).outputs, [output]);
+  assertEquals(t.requests.filter(({ name }) => name === "generate_image").length, 1);
+});
+
+Deno.test("same-account reauthorization rejects a new reservation prepared under the old generation", async () => {
+  const t = fixture();
+  await t.connect();
+  const running = await t.quote();
+  assertEquals((await t.json("generate", running)).status, "running");
+  const another = await t.quote();
+  const setup = t.pause("initialize");
+  const generating = t.json("generate", another);
+  await setup.entered;
+  const original = await t.snapshot();
+  assertEquals((await t.json("finish", await t.start())).connectionId, original.expectedConnectionId);
+  setup.release();
+  assertEquals((await generating).error, "connection_changed");
+  assertEquals(t.requests.filter(({ name }) => name === "generate_image").length, 1);
+});
+
+Deno.test("disconnect cancels other admins' OAuth before insert, after insert and during token exchange", async () => {
+  const t = fixture();
+  const initial = await t.snapshot();
+  const waiting = await t.start("admin-two");
+  const exchange = t.pause("exchange");
+  const inCallback = t.json("finish", await t.start("admin-three"), "admin-three");
+  await exchange.entered;
+  const register = t.pause("register");
+  const beforeInsert = t.json("connect", initial, "admin-four");
+  await register.entered;
+  assertEquals(await t.json("disconnect", initial), { connected: false });
+  exchange.release();
+  register.release();
+  assertEquals((await beforeInsert).error, "connection_changed");
+  assertEquals((await inCallback).error, "connection_changed");
+  assertEquals((await t.json("finish", waiting, "admin-two")).error, "oauth_failed");
+  assertEquals((await t.json("connection")).connected, false);
+  assertEquals(t.tables.get("curemed_higgsfield_states"), []);
+});
+
+Deno.test("an older callback and stale admin controls cannot overwrite a newer binding", async () => {
+  const t = fixture();
+  const initial = await t.snapshot();
+  const callback = await t.start("admin-two");
+  const exchange = t.pause("exchange");
+  const inCallback = t.json("finish", callback, "admin-two");
+  await exchange.entered;
+  await t.connect();
+  const current = await t.snapshot();
+  exchange.release();
+  assertEquals((await inCallback).error, "connection_changed");
+  assertEquals((await t.json("disconnect", initial, "admin-two")).error, "connection_changed");
+  assertEquals((await t.json("connect", initial, "admin-two")).error, "connection_changed");
+  assertEquals(await t.snapshot(), current);
+});
+
+Deno.test("replacement during MCP setup or refresh prevents a paid reservation on the old binding", async () => {
+  for (const stage of ["initialize", "refresh"]) {
+    const t = fixture();
+    await t.connect();
+    const quote = await t.quote();
+    if (stage === "refresh") {
+      const binding = t.tables.get("curemed_higgsfield_connection")![0];
+      const crypt = await vault(btoa("x".repeat(32)));
+      const credential = await crypt.open<{ tokens: { expires: number } }>(String(binding.sealed), String(binding.connection_id));
+      credential.tokens.expires = 0;
+      binding.sealed = await crypt.seal(credential, String(binding.connection_id));
+    }
+    const setup = t.pause(stage);
+    const generating = t.json("generate", quote);
+    await setup.entered;
+    await t.connect();
+    const current = await t.snapshot();
+    setup.release();
+    assertEquals((await generating).error, "connection_changed");
+    assertEquals(await t.snapshot(), current);
+    assertEquals(t.requests.filter(({ name }) => name === "generate_image").length, 0);
+  }
+});
+
+Deno.test("field schema rejects invalid bounds, options, object values and unknown settings", () => {
+  const fields = modelSpec(sampleModel, sampleModel.id).fields;
+  assertEquals(validatedSettings(fields, { aspect_ratio: "4:5", layers: [{ weight: 2 }] }), {
+    quality: 3, layers: [{ weight: 2 }], seed: null, aspect_ratio: "4:5",
+  });
+  for (const input of [{ quality: NaN }, { quality: 9 }, { aspect_ratio: "16:9" }, { prompt: "override" }, { colors: ["blue"] }, { layers: [{ url: "https://evil.example" }] }]) {
+    assertThrows(() => validatedSettings(fields, input));
+  }
+});
+
+Deno.test("model fields are projected and supported color patterns become fixed validators", () => {
+  const spec = modelSpec({ ...sampleModel, parameters: [
+    { name: "color", type: "string", pattern: "^#[0-9a-fA-F]{6}$", default: "#aabbcc", internal: { detail: "provider metadata" } },
+    { name: "palette", type: "string_array", item_pattern: "^#?[0-9A-Fa-f]{6}$", options: ["123ABC", "#aabbcc"] },
+  ] }, sampleModel.id);
+  assertEquals(spec.fields[0], { name: "color", type: "string", format: "hex_color", default: "#aabbcc" });
+  assertEquals(spec.fields[1], { name: "palette", type: "string_array", item_format: "hex_color_optional_hash", options: ["123ABC", "#aabbcc"] });
+  assertEquals(validatedSettings(spec.fields, { palette: ["123ABC", "#aabbcc"] }), { color: "#aabbcc", palette: ["123ABC", "#aabbcc"] });
+  for (const input of [{ color: "aabbcc" }, { color: "#aabbcc\n" }, { palette: ["#123"] }, { palette: ["#111111"] }, []]) {
+    assertThrows(() => validatedSettings(spec.fields, input));
+  }
+});
+
+for (const [id, required] of [
+  ["ms_image", "required"],
+  ["soul_cinema_studio", "optional"],
+  ["recraft_v4_styles", "required"],
+  ["marketing_studio_2_image", "optional"],
+] as const) {
+  Deno.test(`${id} supports plain style_id marked ${required}`, () => {
+    const style = { name: "style_id", type: "string", required } as const;
+    const { fields } = modelSpec({ id, output_type: "image", parameters: [style] }, id);
+    assertEquals(fields, [style]);
+    assertEquals(validatedSettings(fields, { style_id: "editorial-style" }), { style_id: "editorial-style" });
+    assertThrows(() => validatedSettings(fields, { style_id: 17 }), Error, "Invalid model setting");
+    if (required === "required") {
+      assertThrows(() => validatedSettings(fields, {}), Error, "Missing required setting");
+    } else {
+      assertEquals(validatedSettings(fields, {}), {});
+    }
+  });
+}
+
+Deno.test("malformed provider settings fail closed before quoting", async () => {
+  const t = fixture();
+  await t.connect();
+  for (const parameters of [
+    [{ name: "prompt", type: "string" }],
+    [{ name: "constructor", type: "bool" }],
+    [{ name: "color", type: "string" }, { name: "color", type: "number" }],
+    [{ name: "color", type: "string", pattern: "[" }],
+    [{ name: "palette", type: "string_array", item_pattern: "^red$" }],
+    [{ name: "color", type: "string", format: "unsupported" }],
+    [{ name: "color", type: "string", item_format: "hex_color" }],
+    [{ name: "quality", type: "number", min: "1" }],
+    [{ name: "quality", type: "number", min: 4, max: 3 }],
+    [{ name: "colors", type: "string_array", max: 0.5 }],
+    [{ name: "quality", type: "number", options: ["3"] }],
+    [{ name: "quality", type: "number", options: [] }],
+    [{ name: "quality", type: "number", min: 4, default: 3 }],
+    [{ name: "quality", type: "number", required: true }],
+    [{ name: "quality", type: "number", nullable: "true" }],
+    [{ name: "layers", type: "object_array", default: [{ constructor: {} }] }],
+    [{ ...folderParameter, type: "number" }],
+    [{ ...folderParameter, required: "required" }],
+    [{ ...folderParameter, nullable: "false" }],
+    [folderParameter, folderParameter],
+    [{ ...folderParameter, default: "https://example.test" }],
+    [{ ...styleParameter, pattern: "^.*$" }],
+    [{ ...styleParameter, format: "unsupported", pattern: undefined }],
+    [{ ...styleParameter, format: undefined, pattern: "^.*$" }],
+    [{ ...styleParameter, format: undefined }],
+    [{ ...styleParameter, pattern: undefined }],
+    [{ name: "style_id", type: "number" }],
+    [{ ...styleParameter, name: "other_id" }],
+    [{ ...styleParameter, type: "string_array" }],
+    [{ name: "run_id", type: "string" }],
+    [{ name: "preset_session_id", type: "string" }],
+  ]) {
+    t.setModel({ ...sampleModel, parameters });
+    assertEquals((await t.json("model", { model: sampleModel.id })).error, "invalid_model", JSON.stringify(parameters));
+    assertEquals((await t.quote()).error, "invalid_model", JSON.stringify(parameters));
+  }
+  assertEquals(t.requests.filter(({ name }) => name === "estimate_image_cost").length, 0);
+});
+
+Deno.test("quotes an optional folder only through its dedicated input and validates style IDs before estimating", async () => {
+  const t = fixture();
+  await t.connect();
+  const styleId = "01234567-89AB-7def-8ABC-0123456789ab";
+  const boxes = [{ x: 0, y: 0, width: 50, height: 30 }];
+  const estimates = () => t.requests.filter(({ name }) => name === "estimate_image_cost");
+  assertEquals((await t.quote({ folderId: "folder-01" })).error, "invalid_settings");
+
+  t.setModel({ ...sampleModel, parameters: [folderParameter, styleParameter, boundingBoxes] });
+  const model = await t.json("model", { model: sampleModel.id });
+  assertEquals(model.folderField?.name, "folder_id");
+  assertEquals(model.fields.map((field: Row) => field.name), ["style_id", "bounding_boxes", "aspect_ratio"]);
+  assertEquals((await t.quote({ folderId: "folder-01", settings: { style_id: styleId, bounding_boxes: boxes } })).credits, 2.5);
+  assertEquals(estimates()[0].args.params, {
+    model: sampleModel.id, prompt: "Product on a neutral background",
+    medias: [{ role: "image", value: reference }], folder_id: "folder-01", style_id: styleId, bounding_boxes: boxes,
+  });
+  for (const id of ["00000000-0000-0000-0000-000000000000", "ffffffff-ffff-ffff-ffff-ffffffffffff"]) {
+    assertEquals((await t.quote({ settings: { style_id: id } })).credits, 2.5);
+    assertEquals((estimates().at(-1)?.args.params as Row).folder_id, null);
+  }
+  assertEquals((await t.quote({ folderId: null, settings: {} })).credits, 2.5);
+  assertEquals((estimates().at(-1)?.args.params as Row).folder_id, null);
+  const successful = estimates().length;
+  for (const folderId of [17, {}, "", "   ", "https://example.test", "a".repeat(161)]) {
+    assertEquals((await t.quote({ folderId, settings: {} })).error, "invalid_settings");
+  }
+  for (const settings of [
+    { folder_id: "injected" }, { ref: "injected" }, { model: "injected" }, { prompt: "injected" },
+    { medias: [] }, { run_id: "injected" }, { preset_session_id: "injected" },
+    { style_id: 17 }, { style_id: "editorial-style" }, { style_id: styleId + "\n" }, { style_id: styleId.replace("-7def-", "-9def-") },
+    { style_id: styleId.replace("-8ABC-", "-7ABC-") }, { style_id: "FFFFFFFF-FFFF-FFFF-FFFF-FFFFFFFFFFFF" },
+    { bounding_boxes: [1] }, { bounding_boxes: [null] }, { bounding_boxes: [boxes[0], boxes[0], boxes[0]] },
+    { bounding_boxes: [{ folder_id: "injected" }] }, { bounding_boxes: [{ value: "https://example.test" }] },
+  ]) assertEquals((await t.quote({ settings })).error, "invalid_settings", JSON.stringify(settings));
+  assertEquals(estimates().length, successful);
+
+  t.setModel({ ...sampleModel, parameters: [{ ...folderParameter, default: undefined }] });
+  assertEquals((await t.quote({ settings: {} })).credits, 2.5);
+  assertEquals(Object.hasOwn(estimates().at(-1)?.args.params as Row, "folder_id"), false);
+});
+
+Deno.test("ms_image accepts an optional non-null folder and quotes its image reference", async () => {
+  const t = fixture();
+  await t.connect();
+  const folder = { name: "folder_id", required: "optional", type: "string", description: "Optional folder placement." };
+  const medias = [{ name: "medias", type: "image", max: 14, roles: ["image"] }];
+  const request = { model: "ms_image", settings: {} };
+  const estimates = () => t.requests.filter(({ name }) => name === "estimate_image_cost");
+  for (const parameter of [folder, { ...folder, nullable: false, default: null }]) {
+    t.setModel({ id: request.model, output_type: "image", parameters: [parameter], medias });
+    const model = await t.json("model", { model: request.model });
+    assertEquals(model.folderField, { ...folder, nullable: false, min: 1, max: 160 });
+    assertEquals((await t.quote(request)).credits, 2.5);
+    assertEquals(estimates().at(-1)?.args.params, {
+      model: "ms_image", prompt: "Product on a neutral background", medias: [{ role: "image", value: reference }],
+    });
+    assertEquals((await t.quote({ ...request, folderId: "folder-01" })).credits, 2.5);
+    assertEquals((estimates().at(-1)?.args.params as Row).folder_id, "folder-01");
+    assertEquals((await t.quote({ ...request, folderId: null })).error, "invalid_settings");
+  }
+  assertEquals(estimates().length, 4);
+});
+
+Deno.test("image_references from provider catalog descriptors quote as the image wire role", async () => {
+  const t = fixture();
+  await t.connect();
+  const imageReferences = { name: "medias", type: "image", roles: ["image_references"] };
+  const estimates = () => t.requests.filter(({ name }) => name === "estimate_image_cost");
+  for (const [model, medias] of [
+    ["gpt_image_2_6", [imageReferences]],
+    ["nano_banana_3", [
+      { ...imageReferences, roles: ["image_references", "mask", "video_references", "image"] },
+      { ...imageReferences, type: "video" },
+    ]],
+  ] as const) {
+    t.setModel({ id: model, output_type: "image", parameters: [], medias });
+    assertEquals((await t.json("model", { model })).referenceRoles, [{ role: "image", required: false }]);
+    assertEquals((await t.quote({ model, settings: {} })).credits, 2.5);
+    assertEquals(estimates().at(-1)?.args.params, {
+      model, prompt: "Product on a neutral background", medias: [{ role: "image", value: reference }],
+    });
+    for (const role of ["image_references", "mask", "video_references"]) {
+      assertEquals((await t.quote({ model, settings: {}, role })).error, "invalid_reference");
+    }
+  }
+  assertEquals(estimates().length, 2);
+});
+
+Deno.test("gpt_image_2_6 refuses a PNG reference with SVG output before estimation", async () => {
+  const t = fixture();
+  await t.connect();
+  const model = "gpt_image_2_6";
+  t.setModel({ id: model, output_type: "image",
+    parameters: [{
+      name: "output_format", type: "string", options: ["png", "svg"], default: "svg",
+      description: "Output file format. SVG does not accept reference images.",
+    }],
+    medias: [{ name: "medias", type: "image", roles: ["image_references"] }],
+  });
+  const svgSettings = { output_format: "svg" };
+  const pngSettings = { output_format: "png" };
+  const estimates = () => t.requests.filter(({ name }) => name === "estimate_image_cost");
+  assertEquals((await t.quote({ model, settings: svgSettings })).error, "svg_output_with_reference");
+  assertEquals((await t.quote({ model, settings: {} })).error, "svg_output_with_reference");
+  assertEquals((await t.quote({ model, settings: { output_format: "SVG" } })).error, "invalid_settings");
+  assertEquals(estimates().length, 0);
+  assertEquals((await t.quote({ model, settings: svgSettings, reference: undefined, role: undefined })).credits, 2.5);
+  assertEquals((await t.quote({ model, settings: pngSettings })).credits, 2.5);
+  const prompt = "Product on a neutral background";
+  assertEquals(estimates().map(({ args }) => args.params), [
+    { model, prompt, ...svgSettings },
+    { model, prompt, ...pngSettings, medias: [{ role: "image", value: reference }] },
+  ]);
+});
+
+Deno.test("OAuth state belongs to one owner and is consumed once", async () => {
+  const t = fixture();
+  const pending = await t.start();
+  assertEquals((await t.json("finish", pending, "admin-two")).error, "oauth_failed");
+  assertEquals((await t.json("finish", pending)).connected, true);
+  assertEquals((await t.json("finish", pending)).error, "oauth_failed");
+  assertEquals(t.oauthCalls.length, 1);
+});
+
+Deno.test("expired OAuth state is rejected before token exchange", async () => {
+  const t = fixture();
+  const pending = await t.start();
+  t.tables.get("curemed_higgsfield_states")![0].expires_at = new Date(Date.now() - 1000).toISOString();
+  assertEquals((await t.json("finish", pending)).error, "oauth_failed");
+  assertEquals(t.oauthCalls.length, 0);
+});
+
+Deno.test("expired quote is rejected before reserving or charging for a job", async () => {
+  const t = fixture();
+  await t.connect();
+  const quote = await t.quote();
+  t.tables.get("curemed_higgsfield_quotes")![0].expires_at = new Date(Date.now() - 1000).toISOString();
+  assertEquals((await t.json("generate", quote)).error, "quote_expired");
+  assertEquals(t.tables.get("curemed_higgsfield_jobs")?.length, 0);
+  assertEquals(t.requests.filter((request) => request.name === "generate_image").length, 0);
+});
+
+Deno.test("job status recovers after an active refresh lease expires without another generation", async () => {
+  const t = fixture();
+  await t.connect();
+  const quote = await t.quote();
+  await t.json("generate", quote);
+  const stored = t.tables.get("curemed_higgsfield_connection")![0];
+  const crypt = await vault(btoa("x".repeat(32)));
+  const connection = await crypt.open<{ tokens: { expires: number } }>(String(stored.sealed), String(stored.connection_id));
+  connection.tokens.expires = Date.now() - 1000;
+  stored.sealed = await crypt.seal(connection, String(stored.connection_id));
+  stored.refresh_until = new Date(Date.now() + 30_000).toISOString();
+  assertEquals((await t.json("job", { id: quote.id })).error, "refresh_in_progress");
+  assertEquals(t.oauthCalls.length, 2);
+  stored.refresh_until = new Date(Date.now() - 1000).toISOString();
+  assertEquals((await t.json("job", { id: quote.id })).status, "running");
+  assertEquals(t.oauthCalls.length, 3);
+  assertEquals(t.requests.filter((request) => request.name === "generate_image").length, 1);
+});
+
+Deno.test("one required image descriptor accepts exactly one of its alternative roles", async () => {
+  const t = fixture();
+  await t.connect();
+  t.setModel({ ...sampleModel, medias: [
+    { type: "image", roles: ["image_references", "image", "end_image"], min: 1, max: 2 },
+    { type: "image", roles: ["start_image"], min: 0, max: 1 },
+  ] });
+  assertEquals((await t.json("model", { model: sampleModel.id })).referenceRoles, [
+    { role: "image", required: true }, { role: "end_image", required: true },
+  ]);
+  assertEquals((await t.quote({ reference: undefined })).error, "invalid_reference");
+  assertEquals((await t.quote({ role: "start_image" })).error, "invalid_reference");
+  assertEquals((await t.quote()).credits, 2.5);
+  assertEquals((await t.quote({ role: "end_image" })).credits, 2.5);
+});
+
+Deno.test("unsupported required media is visible in model details and never reaches estimation", async () => {
+  const t = fixture();
+  await t.connect();
+  for (const medias of [
+    [{ type: "video", required: true }],
+    [{ name: "medias", type: "video", roles: ["image_references"], required: true }],
+    [{ type: "image", min: 2, max: 3 }],
+    [{ type: "image", min: 1, max: 0 }],
+    [{ type: "image", roles: ["mask"], required: true }],
+    [{ name: "medias", type: "image", roles: ["video_references"], required: true }],
+    [{ type: "image", min: "1" }],
+    [{ type: "image", roles: "image" }],
+    [{ type: "image", required: "true" }],
+    [{ type: "image", required: true }, { type: "image", roles: ["end_image"], min: 1 }],
+  ]) {
+    t.setModel({ ...sampleModel, medias });
+    assertEquals((await t.json("model", { model: sampleModel.id })).unsupportedReference, true);
+    assertEquals((await t.quote()).error, "unsupported_reference");
+  }
+  t.setModel({ ...sampleModel, medias: [{ type: "image", max: 0 }, { type: "video", min: 0 }] });
+  assertEquals((await t.json("model", { model: sampleModel.id })).referenceRoles, []);
+  assertEquals((await t.quote()).error, "invalid_reference");
+  assertEquals(t.requests.filter((request) => request.name === "estimate_image_cost").length, 0);
+});
+
+Deno.test("an invalid model descriptor and a provider outage return distinct errors", async () => {
+  const t = fixture();
+  await t.connect();
+  t.setModel({ ...sampleModel, output_type: "video" });
+  assertEquals((await t.json("model", { model: sampleModel.id })).error, "invalid_model");
+  t.modelUnavailable();
+  const result = await t.send("model", { model: sampleModel.id });
+  assertEquals(result.status, 502);
+  assertEquals(await result.json(), { error: "provider_unavailable" });
+  assertEquals((await t.quote()).error, "provider_unavailable");
+});
+
+Deno.test("vault binds ciphertext to the state or connection identifier", async () => {
+  const crypt = await vault(btoa("x".repeat(32)));
+  const value = await crypt.seal({ token: "example" }, "connection-one");
+  assertEquals(await crypt.open(value, "connection-one"), { token: "example" });
+  await assertRejects(() => crypt.open(value, "connection-two"));
+});

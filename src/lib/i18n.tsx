@@ -636,6 +636,18 @@ export function I18nProvider({ children }: { children: React.ReactNode }) {
   );
 }
 
+export function I18nPreview({ lang, setLang, children }: {
+  lang: Lang; setLang: (lang: Lang) => void; children: React.ReactNode;
+}) {
+  return (
+    <I18nContext.Provider value={{
+      lang, setLang, dir: lang === "ar" ? "rtl" : "ltr", t: (key) => TRANSLATIONS[key]?.[lang] ?? key,
+    }}>
+      {children}
+    </I18nContext.Provider>
+  );
+}
+
 export function useI18n() {
   const ctx = React.useContext(I18nContext);
   if (!ctx) {

@@ -61,3 +61,6 @@ verify_jwt = true
 
 [functions.atlascloud-models]
 verify_jwt = true
+
+[functions.curemed-higgsfield]
+verify_jwt = false

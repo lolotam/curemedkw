@@ -1,3 +1,7 @@
+import { useQuery } from "@tanstack/react-query";
+import { LandingPage } from "@/components/landing/LandingPage";
+import { PUBLISHED_LANDING_QUERY, readLandingDocument } from "@/lib/landingBuilder";
+import { getPublished } from "@/lib/landingStore";
 import { Link } from "react-router-dom";
 import { Card } from "@/components/ui/card";
 import { ArrowRight, Pill, Leaf, Sparkles, Stethoscope, ShoppingBag } from "lucide-react";
@@ -25,6 +29,51 @@ import { getBrandLogo } from "@/lib/placeholder";
 import type { BrandMeta } from "@/lib/brands";
 
 export default function CuremedHome() {
+  const { lang } = useI18n();
+  const { data: published, isPending, isError } = useQuery({
+    queryKey: PUBLISHED_LANDING_QUERY,
+    queryFn: getPublished,
+    retry: false,
+  });
+  const document = useMemo(() => readLandingDocument(published), [published]);
+  return <>
+    <CureMedHomeSeo />
+    {isPending
+      ? <SiteLayout brand="curemed" contentReady={false}>
+        <p role="status" className="container py-10">{lang === "ar" ? "جارٍ تحميل الصفحة الرئيسية…" : "Loading the homepage…"}</p>
+      </SiteLayout>
+      : !isError && document?.sections.some((section) => section.enabled)
+        ? <LandingPage document={document} /> : <LegacyHome />}
+  </>;
+}
+
+function CureMedHomeSeo() {
+  return (
+    <Seo
+      title="Curemed — Pharmaceuticals & Medical Supplies in Kuwait"
+      description="Discover Curemed’s pharmaceutical, skin care, personal care and wellness brands in Kuwait."
+      path="/curemed"
+      jsonLd={[
+        {
+          "@context": "https://schema.org",
+          "@type": "Organization",
+          name: "Curemed",
+          url: absoluteUrl("/curemed"),
+          logo: absoluteUrl("/favicon.png"),
+          areaServed: "KW",
+        },
+        {
+          "@context": "https://schema.org",
+          "@type": "WebSite",
+          name: "Curemed",
+          url: absoluteUrl("/curemed"),
+        },
+      ]}
+    />
+  );
+}
+
+function LegacyHome() {
   const { t, lang } = useI18n();
   const { data: featuredAll = [] } = useFeaturedProducts();
   const featured = featuredAll.slice(0, 8);
@@ -36,27 +85,6 @@ export default function CuremedHome() {
 
   return (
     <SiteLayout brand="curemed">
-      <Seo
-        title="Curemed — Pharmaceuticals & Medical Supplies in Kuwait"
-        description="Discover Curemed’s pharmaceutical, skin care, personal care and wellness brands in Kuwait."
-        path="/curemed"
-        jsonLd={[
-          {
-            "@context": "https://schema.org",
-            "@type": "Organization",
-            name: "Curemed",
-            url: absoluteUrl("/curemed"),
-            logo: absoluteUrl("/favicon.png"),
-            areaServed: "KW",
-          },
-          {
-            "@context": "https://schema.org",
-            "@type": "WebSite",
-            name: "Curemed",
-            url: absoluteUrl("/curemed"),
-          },
-        ]}
-      />
       <h1 className="sr-only">Curemed — Pharmaceuticals &amp; Medical Supplies in Kuwait</h1>
       <div id="hero">
         <HeroSlider pageKey="curemed" />

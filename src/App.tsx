@@ -1,6 +1,6 @@
 import { lazy, Suspense } from "react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { BrowserRouter, Navigate, Route, Routes, useParams } from "react-router-dom";
+import { createBrowserRouter, createRoutesFromElements, Navigate, Route, RouterProvider, useParams, useRouteError } from "react-router-dom";
 import { Toaster as Sonner } from "@/components/ui/sonner";
 import { Toaster } from "@/components/ui/toaster";
 import { TooltipProvider } from "@/components/ui/tooltip";
@@ -42,6 +42,7 @@ const AdminCategories = lazy(() => import("./pages/admin/AdminCategories"));
 const AdminMessages = lazy(() => import("./pages/admin/AdminMessages"));
 const AdminSubscribers = lazy(() => import("./pages/admin/AdminSubscribers"));
 const AdminLandingPages = lazy(() => import("./pages/admin/AdminLandingPages"));
+const AdminHomepageBuilder = lazy(() => import("./pages/admin/AdminHomepageBuilder"));
 const AdminLandingPageEditor = lazy(() => import("./pages/admin/AdminLandingPageEditor"));
 const AdminModels = lazy(() => import("./pages/admin/AdminModels"));
 const AdminTags = lazy(() => import("./pages/admin/AdminTags"));
@@ -79,6 +80,85 @@ function RootRoute() {
   return <Loading />;
 }
 
+function RethrowRouteError(): never {
+  // Let the entry point's global handlers recover from stale lazy chunks after deploy.
+  throw useRouteError();
+}
+
+const router = createBrowserRouter(createRoutesFromElements(
+  <Route errorElement={<RethrowRouteError />}>
+    <Route path="/" element={<RootRoute />} />
+    <Route path="/curemed" element={<CuremedHome />} />
+    <Route path="/about" element={<AboutUs />} />
+    <Route path="/contact" element={<ContactUs />} />
+    <Route path="/cart" element={<Navigate to="/checkout" replace />} />
+    <Route path="/checkout" element={<Checkout />} />
+    <Route path="/order-confirmation/:id" element={<OrderConfirmation />} />
+    <Route path="/payment/callback" element={<PaymentCallback />} />
+    <Route path="/auth" element={<Auth />} />
+    <Route path="/auth/callback" element={<AuthCallback />} />
+    <Route path="/reset-password" element={<ResetPassword />} />
+    <Route path="/account" element={<Account />} />
+    <Route path="/privacy-policy" element={<PrivacyPolicy />} />
+    <Route path="/terms-of-service" element={<TermsOfService />} />
+    <Route path="/admin/login" element={<AdminLogin />} />
+    <Route path="/admin" element={<AdminLayout />}>
+      <Route index element={<AdminOverview />} />
+      <Route path="products" element={<AdminProducts />} />
+      <Route path="products/new" element={<AdminProductEditor />} />
+      <Route path="products/:id" element={<AdminProductEditor />} />
+      <Route path="categories" element={<AdminCategories />} />
+      <Route path="tags" element={<AdminTags />} />
+      <Route path="landing" element={<AdminLandingPageEditor />} />
+      <Route path="landing/all" element={<AdminLandingPages />} />
+      <Route path="landing/homepage" element={<AdminHomepageBuilder />} />
+      <Route path="landing/:pageKey" element={<AdminLandingPageEditor />} />
+      <Route path="models" element={<AdminModels />} />
+      <Route element={<AdminChannels section="Messages" />}>
+        <Route path="messages" element={<AdminMessages />} />
+        <Route path="whatsapp/inbox" element={<AdminWhatsAppInbox />} />
+        <Route path="email" element={<AdminOrderInbox />} />
+      </Route>
+      <Route path="subscribers" element={<AdminSubscribers />} />
+      <Route path="flags" element={<AdminFlags />} />
+      <Route path="reviews" element={<AdminReviews />} />
+      <Route path="orders" element={<AdminOrders />} />
+      <Route path="users" element={<AdminUsers />} />
+      <Route path="coupons" element={<AdminCoupons />} />
+      <Route path="notifications" element={<AdminNotificationTemplates />} />
+      <Route path="branding" element={<AdminBranding />} />
+      <Route path="logs" element={<AdminLogs />} />
+      <Route path="order-email" element={<AdminOrderEmail />} />
+      <Route path="order-inbox" element={<ChannelRedirect to="/admin/email" />} />
+      <Route path="integrations" element={<ChannelRedirect to="/admin/integrations/shipa" />} />
+      <Route path="shipa" element={<ChannelRedirect to="/admin/integrations/shipa" />} />
+      <Route path="whatsapp" element={<ChannelRedirect to="/admin/integrations/whatsapp" />} />
+      <Route element={<AdminChannels section="Integrations" />}>
+        <Route path="integrations/shipa" element={<AdminIntegrations />} />
+        <Route path="integrations/whatsapp" element={<AdminWhatsApp />} />
+      </Route>
+    </Route>
+    <Route path="/categories/:slug" element={<CategoryPage />} />
+    <Route path="/category/:slug" element={<LegacyCategoryRedirect />} />
+    <Route path="/terms-and-conditions" element={<Navigate to="/terms-of-service" replace />} />
+    <Route path="/:brand/product/:slug" element={<ProductDetail />} />
+    <Route path="/:brand" element={<BrandPage />} />
+    {/* Legacy WordPress URL redirects (preserve SEO signals) */}
+    <Route path="/about-us" element={<Navigate to="/about" replace />} />
+    <Route path="/about-us/" element={<Navigate to="/about" replace />} />
+    <Route path="/contact-us" element={<Navigate to="/contact" replace />} />
+    <Route path="/contact-us/" element={<Navigate to="/contact" replace />} />
+    <Route path="/home" element={<Navigate to="/curemed" replace />} />
+    <Route path="/products" element={<Navigate to="/curemed" replace />} />
+    <Route path="/products/" element={<Navigate to="/curemed" replace />} />
+    <Route path="/product-category/:slug" element={<LegacyCategoryRedirect />} />
+    <Route path="/product-category/:slug/" element={<LegacyCategoryRedirect />} />
+    <Route path="/product/:slug" element={<Navigate to="/curemed" replace />} />
+    <Route path="/product/:slug/" element={<Navigate to="/curemed" replace />} />
+    <Route path="*" element={<NotFound />} />
+  </Route>,
+));
+
 const App = () => {
   return (
     <QueryClientProvider client={queryClient}>
@@ -90,80 +170,9 @@ const App = () => {
             <Toaster />
             <Sonner />
             <BrandingHead />
-            <BrowserRouter>
-              <Suspense fallback={<PageFallback />}>
-              <Routes>
-                <Route path="/" element={<RootRoute />} />
-                <Route path="/curemed" element={<CuremedHome />} />
-                <Route path="/about" element={<AboutUs />} />
-                <Route path="/contact" element={<ContactUs />} />
-                <Route path="/cart" element={<Navigate to="/checkout" replace />} />
-                <Route path="/checkout" element={<Checkout />} />
-                <Route path="/order-confirmation/:id" element={<OrderConfirmation />} />
-                <Route path="/payment/callback" element={<PaymentCallback />} />
-                <Route path="/auth" element={<Auth />} />
-                <Route path="/auth/callback" element={<AuthCallback />} />
-                <Route path="/reset-password" element={<ResetPassword />} />
-                <Route path="/account" element={<Account />} />
-                <Route path="/privacy-policy" element={<PrivacyPolicy />} />
-                <Route path="/terms-of-service" element={<TermsOfService />} />
-                <Route path="/admin/login" element={<AdminLogin />} />
-                <Route path="/admin" element={<AdminLayout />}>
-                  <Route index element={<AdminOverview />} />
-                  <Route path="products" element={<AdminProducts />} />
-                  <Route path="products/new" element={<AdminProductEditor />} />
-                  <Route path="products/:id" element={<AdminProductEditor />} />
-                  <Route path="categories" element={<AdminCategories />} />
-                  <Route path="tags" element={<AdminTags />} />
-                  <Route path="landing" element={<AdminLandingPageEditor />} />
-                  <Route path="landing/all" element={<AdminLandingPages />} />
-                  <Route path="landing/:pageKey" element={<AdminLandingPageEditor />} />
-                  <Route path="models" element={<AdminModels />} />
-                  <Route element={<AdminChannels section="Messages" />}>
-                    <Route path="messages" element={<AdminMessages />} />
-                    <Route path="whatsapp/inbox" element={<AdminWhatsAppInbox />} />
-                    <Route path="email" element={<AdminOrderInbox />} />
-                  </Route>
-                  <Route path="subscribers" element={<AdminSubscribers />} />
-                  <Route path="flags" element={<AdminFlags />} />
-                  <Route path="reviews" element={<AdminReviews />} />
-                  <Route path="orders" element={<AdminOrders />} />
-                  <Route path="users" element={<AdminUsers />} />
-                  <Route path="coupons" element={<AdminCoupons />} />
-                  <Route path="notifications" element={<AdminNotificationTemplates />} />
-                  <Route path="branding" element={<AdminBranding />} />
-                  <Route path="logs" element={<AdminLogs />} />
-                  <Route path="order-email" element={<AdminOrderEmail />} />
-                  <Route path="order-inbox" element={<ChannelRedirect to="/admin/email" />} />
-                  <Route path="integrations" element={<ChannelRedirect to="/admin/integrations/shipa" />} />
-                  <Route path="shipa" element={<ChannelRedirect to="/admin/integrations/shipa" />} />
-                  <Route path="whatsapp" element={<ChannelRedirect to="/admin/integrations/whatsapp" />} />
-                  <Route element={<AdminChannels section="Integrations" />}>
-                    <Route path="integrations/shipa" element={<AdminIntegrations />} />
-                    <Route path="integrations/whatsapp" element={<AdminWhatsApp />} />
-                  </Route>
-                </Route>
-                <Route path="/categories/:slug" element={<CategoryPage />} />
-                <Route path="/category/:slug" element={<LegacyCategoryRedirect />} />
-                <Route path="/terms-and-conditions" element={<Navigate to="/terms-of-service" replace />} />
-                <Route path="/:brand/product/:slug" element={<ProductDetail />} />
-                <Route path="/:brand" element={<BrandPage />} />
-                {/* Legacy WordPress URL redirects (preserve SEO signals) */}
-                <Route path="/about-us" element={<Navigate to="/about" replace />} />
-                <Route path="/about-us/" element={<Navigate to="/about" replace />} />
-                <Route path="/contact-us" element={<Navigate to="/contact" replace />} />
-                <Route path="/contact-us/" element={<Navigate to="/contact" replace />} />
-                <Route path="/home" element={<Navigate to="/curemed" replace />} />
-                <Route path="/products" element={<Navigate to="/curemed" replace />} />
-                <Route path="/products/" element={<Navigate to="/curemed" replace />} />
-                <Route path="/product-category/:slug" element={<LegacyCategoryRedirect />} />
-                <Route path="/product-category/:slug/" element={<LegacyCategoryRedirect />} />
-                <Route path="/product/:slug" element={<Navigate to="/curemed" replace />} />
-                <Route path="/product/:slug/" element={<Navigate to="/curemed" replace />} />
-                <Route path="*" element={<NotFound />} />
-              </Routes>
-              </Suspense>
-            </BrowserRouter>
+            <Suspense fallback={<PageFallback />}>
+              <RouterProvider router={router} />
+            </Suspense>
             </TooltipProvider>
             </CartProvider>
           </AuthProvider>

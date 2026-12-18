@@ -1,3 +1,4 @@
+import { HomepageBuilderEntry } from "@/components/admin/HomepageBuilderEntry";
 import { useAdminText } from "@/lib/adminText";
 import { Link } from "react-router-dom";
 import { ArrowRight, Image as ImageIcon, Sparkles, Home, ListFilter } from "lucide-react";
@@ -31,6 +32,8 @@ export default function AdminLandingPages() {
           </span>
         }
       />
+
+      <HomepageBuilderEntry />
 
       <div className="mb-6 rounded-xl border border-brand/30 bg-brand/5 px-4 py-3 flex items-center justify-between gap-3 flex-wrap">
         <p className="text-sm text-foreground/80 flex items-center gap-2">

@@ -1,3 +1,4 @@
+import { HomepageBuilderEntry } from "@/components/admin/HomepageBuilderEntry";
 import { useAdminText } from "@/lib/adminText";
 import * as React from "react";
 import { Link, useParams, useNavigate } from "react-router-dom";
@@ -313,6 +314,8 @@ export default function AdminLandingPageEditor() {
           </div>
         </div>
       </div>
+
+      <HomepageBuilderEntry />
 
       {meta ? (
         <AdminPageHeader

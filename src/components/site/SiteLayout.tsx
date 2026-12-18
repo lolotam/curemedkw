@@ -10,17 +10,19 @@ interface SiteLayoutProps {
   brand?: string;
   children: React.ReactNode;
   contentReady?: boolean;
+  header?: React.ReactNode;
+  footer?: React.ReactNode;
 }
 
-export function SiteLayout({ brand = "curemed", children, contentReady = true }: SiteLayoutProps) {
+export function SiteLayout({ brand = "curemed", children, contentReady = true, header, footer }: SiteLayoutProps) {
   const { canCheckout } = useEcommerceGates();
   useRevealStorefront(contentReady);
   return (
     <div data-brand={brand} className="min-h-screen flex flex-col bg-background text-foreground">
-      <SiteHeader />
+      {header ?? <SiteHeader />}
       <EcommerceHoldNotice />
       <main className="flex-1">{children}</main>
-      <SiteFooter brand={brand} />
+      {footer ?? <SiteFooter brand={brand} />}
       <WhatsAppFab />
       {/* The "someone just ordered…" social proof would be untrue while orders
           cannot be placed, so it is suppressed alongside checkout. */}

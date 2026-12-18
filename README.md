@@ -83,8 +83,9 @@ AI‑assisted product content pipeline, and WhatsApp order notifications.
   `user_roles`, `messages`, `subscribers`, `notifications`,
   `user_notification_templates`, `product_reviews`, `testimonials`,
   `hero_slides`, `site_settings`, `app_logs`, `whatsapp_send_logs`.
-- **Storage buckets (all public):** `hero-media`, `product-images`,
+- **Public storage buckets:** `hero-media`, `product-images`,
   `category-images`, `buket-images`, `brands-images`, `favicone`, `avatars`.
+- **Private storage buckets:** `landing-media`, `whatsapp-media`.
 - **Security:** Row Level Security (RLS) policies on all tables;
   `has_role(user_id, role)` security‑definer function for admin checks; roles
   stored in a dedicated `user_roles` table (never on profiles).
@@ -127,8 +128,9 @@ calls edge functions for privileged or AI operations.
   edge functions via `has_role`.
 - **Data storage/retrieval:** Tables in PostgreSQL; React Query caches reads.
   Helpers live in `src/lib/db.ts`.
-- **Files/uploads:** Images go to public Supabase Storage buckets; the
-  `migrate-storage-copy` edge function uploads via the service role.
+- **Files/uploads:** Catalog images use public Supabase Storage buckets.
+  Homepage builder uploads use the private `landing-media` bucket.
+  The `migrate-storage-copy` edge function uploads via the service role.
 - **Background work / webhooks:** No cron/queues in‑repo. WhatsApp messages are
   sent on demand through the `send-whatsapp` edge function, which forwards to the
   external **Postora** WhatsApp API and records results in `whatsapp_send_logs`.
@@ -202,7 +204,7 @@ curemed/
 
 | Feature | What it does | Key files | DB tables |
 |---|---|---|---|
-| Storefront home | Hero slider, carousels, featured content | `src/pages/CuremedHome.tsx`, `src/components/site/HeroSlider.tsx` | `hero_slides`, `products`, `categories` |
+| Storefront home | Published bilingual homepage, with the legacy home as a fallback | `src/pages/CuremedHome.tsx`, `src/components/landing/LandingPage.tsx` | `private.landing_publication`, `hero_slides`, `products`, `categories` |
 | Brand & category browsing | Lists products by brand/category | `src/pages/BrandPage.tsx`, `src/pages/CategoryPage.tsx` | `products`, `categories`, `product_categories`, `tags` |
 | Product detail | Product info, gallery, zoom, reviews | `src/pages/ProductDetail.tsx`, `src/components/site/ProductReviews.tsx` | `products`, `product_reviews` |
 | Cart & Checkout | Cart, coupons, Kuwait address, order placement | `src/pages/Cart.tsx`, `src/pages/Checkout.tsx`, `src/lib/cart.tsx` | `carts`, `cart_items`, `coupons`, `orders`, `order_items` |
@@ -215,9 +217,23 @@ curemed/
 | Admin: Categories/Tags/Models/Flags | Taxonomy & config management | `src/pages/admin/AdminCategories.tsx`, etc. | `categories`, `tags` |
 | Admin: Orders | View/manage orders | `src/pages/admin/AdminOrders.tsx` | `orders`, `order_items` |
 | Admin: Coupons | Discount codes | `src/pages/admin/AdminCoupons.tsx` | `coupons` |
-| Admin: Branding/Landing | Site branding, hero/landing editor | `src/pages/admin/AdminBranding.tsx`, `AdminLandingPageEditor.tsx` | `site_settings`, `hero_slides` |
+| Admin: Branding/Landing | Site branding, hero slides and the CureMed homepage builder | `src/pages/admin/AdminBranding.tsx`, `AdminLandingPageEditor.tsx`, `AdminHomepageBuilder.tsx` | `site_settings`, `hero_slides`, `private.landing_draft`, `private.landing_revisions` |
 | Admin: WhatsApp | Postora key + notification settings | `src/pages/admin/AdminWhatsApp.tsx` | `site_settings`, `whatsapp_send_logs` |
 | Admin: Logs | Operation/audit logs | `src/pages/admin/AdminLogs.tsx`, `src/lib/logs.ts` | `app_logs` |
+
+### CureMed homepage builder
+
+Open **Admin → Landing Pages → CureMed homepage** at `/admin/landing/homepage`.
+Arrange sections, edit bilingual content and preview at desktop or mobile widths.
+Automatic sections use live catalog content while retaining manual items in the draft.
+Customer reviews use approved reviews, and recently viewed products come from the visitor’s session.
+Save the draft to create a revision, then publish explicitly to update `/curemed`.
+Restoring a revision creates a new draft.
+
+Uploads use the private `landing-media` bucket, with a 50 MB limit per supported image or video.
+Documents store stable `asset:<uuid>` references. Administrators can load draft assets.
+Storefront visitors can download only assets referenced by the current publication.
+See [the homepage builder release notes](docs/releases/curemed-landing-builder-20261218.md) for deployment requirements.
 
 ---
 
@@ -291,8 +307,11 @@ public and gated by `site_settings`.
 - **Sequences:** `order_number_seq` (via `next_order_number()` → `CM-000001`).
 - **Indexes:** TODO: review per‑table indexes in migration files.
 - **Seed data:** TODO: no dedicated seed file detected; data is migration/admin‑driven.
-- **Storage buckets:** `hero-media`, `product-images`, `category-images`,
-  `buket-images`, `brands-images`, `favicone`, `avatars` (all public).
+- **Public storage buckets:** `hero-media`, `product-images`, `category-images`,
+  `buket-images`, `brands-images`, `favicone`, `avatars`.
+- **Private storage buckets:** `landing-media` and `whatsapp-media`.
+  Storefront visitors can read `landing-media` assets referenced by the current
+  homepage publication.
 
 ---
 
@@ -437,7 +456,7 @@ From `SELF_HOSTED.md` and config files:
 | **Google Search Console** | Site verification | — (meta tag) | `index.html` | Public meta tag |
 | **Facebook** | Domain verification | — (meta tag) | `index.html` | Public meta tag |
 | **Google Fonts** | Hero typography (EN/AR) | — | `index.html` | Public CDN |
-| **Supabase Storage** | Image hosting | service role | `migrate-storage-copy` | Public buckets |
+| **Supabase Storage** | Media hosting | service role | `migrate-storage-copy` | Public image buckets and private `landing-media` and `whatsapp-media` buckets |
 
 ---
 
@@ -455,8 +474,8 @@ From `SELF_HOSTED.md` and config files:
   provider/Kong limits).
 - **Input validation:** `zod` in edge functions and forms; phone/governorate
   validation in checkout.
-- **File upload restrictions:** TODO: confirm size/type limits on storage
-  uploads.
+- **File upload restrictions:** The homepage builder limits uploads by size and
+  MIME type and uses private Storage with publication-based reads.
 - **Database access rules:** RLS; roles isolated in `user_roles` to prevent
   privilege escalation.
 - **Known gaps:** `site_settings` SELECT visibility for the WhatsApp key (see
