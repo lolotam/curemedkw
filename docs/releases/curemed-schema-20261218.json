@@ -326,9 +326,9 @@
       "ordinal": 32,
       "filename": "20261218000200_curemed_higgsfield.sql",
       "path": "supabase/migrations/20261218000200_curemed_higgsfield.sql",
-      "gitBlob": "f84875179e0b3f44501bf8141740cf2d68ed85a9",
-      "sha256GitBytes": "8cb5f9d6ea9a91369d9df4689ad09ddd0884a5503b7fd42b868a390d615b6e97",
-      "bytes": 6812,
+      "gitBlob": "a0bc737b6d87edec2e48a2177b7ce5cfa6c54ddb",
+      "sha256GitBytes": "00c41dbce9f4cc48b1669bafadc896c5d2bc41ad5a0c007eeee61306b0417c35",
+      "bytes": 7672,
       "header": "create table public.curemed_higgsfield_states (",
       "activationFunctions": []
     }

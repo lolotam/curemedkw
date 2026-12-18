@@ -28,6 +28,12 @@ Provision optional values only for a separately approved provider test and throu
 
 Use a dedicated CureMed staging provider account and callback. Keep Postora configuration and credentials out of this stack. Start Connect from Image Models and complete the callback as the initiating admin. The server uses PKCE and one-use state that expires after 10 minutes. Keep authorization codes, tokens, signed URLs, and key material out of logs and release receipts. A staging snapshot containing Higgsfield connection data must stay paired with its protected staging key.
 
+### Recover a generation after authorization expires
+
+1. In Image Models, choose **Reconnect** and authorize the original Higgsfield account. If the provider offers an account picker, confirm the account before granting access. The server verifies the immutable account `id` from `get_profile({})` and keeps the evidence encrypted with the credentials. An email match supplies no account evidence.
+2. Return to the original draft in the same browser session and select **Check generation status** when shown. The existing job keeps its binding and provider receipt, so this check does not generate another image or spend credits.
+3. If different or missing identity is reported, retry with the original account. If the connection is refreshing, wait for that attempt and check the original job again. If the stored credentials predate account verification and still refresh successfully, use them to finish polling before reconnecting. If they cannot refresh, or the provider receipt is unresolved, escalate to support with the CureMed request ID. Preserve the connection and job records while support confirms the provider outcome. Keep provider identities, OAuth material, and signed URLs out of the support receipt.
+
 ## Acceptance checks
 
 - Offline, run the two Python suites below. They cover the pinned inventory, exact migrations, bounded ledger lookup with a mocked process, sample manifest contracts, and the embedded Kong CORS editor on temporary YAML fixtures.

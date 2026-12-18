@@ -72,7 +72,7 @@ export async function vault(encodedKey: string) {
 
 export type OAuthClient = { id: string; secret: string | null; tokenEndpoint: string };
 export type Tokens = { access: string; refresh: string | null; expires: number };
-export type Connection = { client: OAuthClient; tokens: Tokens };
+export type Connection = { client: OAuthClient; tokens: Tokens; profileId?: string };
 
 export async function startOAuth(fetcher: typeof fetch, callback: string, state: string, verifier: string) {
   const protectedResource = await (async () => {
@@ -128,6 +128,7 @@ export async function exchange(fetcher: typeof fetch, client: OAuthClient, args:
 
 type Params = Record<string, unknown>;
 type Tools = {
+  get_profile: Record<string, never>;
   models_list: { type: "image"; limit: number; after?: string };
   models_get: { model_id: string };
   estimate_image_cost: { params: Params };

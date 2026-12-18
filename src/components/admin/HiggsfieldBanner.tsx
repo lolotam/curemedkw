@@ -14,7 +14,7 @@ import { HiggsfieldSetting } from "./HiggsfieldSetting";
 
 type Props = { productId?: string; referenceUrl?: string; onSelect: (asset: string) => void };
 
-const terminalJobLookupErrors = new Set(["job_not_found", "connection_changed", "not_connected", "reconnect_required"]);
+const terminalJobLookupErrors = new Set(["job_not_found", "connection_changed", "not_connected"]);
 
 export function HiggsfieldBanner(props: Props) {
   const { user } = useAuth();
@@ -75,6 +75,7 @@ function BannerForm({ userId, productId, referenceUrl, onSelect }: Props & { use
       case "unsupported_reference": return text("This model requires media the editor cannot provide. Choose a different model.", "يتطلب هذا النموذج وسائط لا يدعمها المحرّر. اختر نموذجًا آخر.");
       case "svg_output_with_reference": return text("SVG output does not support reference images. Choose another output format or omit the reference image.", "لا يدعم إخراج SVG الصور المرجعية. اختر صيغة إخراج أخرى أو تابع بدون صورة مرجعية.");
       case "refresh_in_progress": return text("The connection is refreshing. Check generation status again shortly.", "جارٍ تجديد الاتصال. تحقّق من حالة التوليد بعد قليل.");
+      case "reconnect_required": return text("Reconnect the original Higgsfield account in Image Models, then check the generation status.", "أعد ربط حساب Higgsfield الأصلي في نماذج الصور، ثم تحقّق من حالة طلب التوليد.");
       case "generation_setup_failed": return text("Higgsfield could not prepare this request. Retry the same confirmation while the estimate is valid.",
         "تعذّر على Higgsfield تجهيز الطلب. أعد محاولة التأكيد نفسه ما دام التقدير صالحًا.");
       case "invalid_settings": return text("Check the required model settings and allowed values.", "راجع إعدادات النموذج المطلوبة والقيم المسموح بها.");
@@ -256,6 +257,8 @@ function BannerForm({ userId, productId, referenceUrl, onSelect }: Props & { use
           {text("If the result stays unavailable, give support this request ID:", "إذا ظلت النتيجة غير متاحة، أرسل معرّف الطلب إلى الدعم:")} <code>{jobId}</code>
         </p>}
         {job.error && <p role="alert">{unavailable(job.error.message)}</p>}
+        {job.error?.message === "reconnect_required" && connection.data?.connected &&
+          <Link className="underline" to="/admin/models?tab=image">{text("Manage Higgsfield in Image Models", "إدارة Higgsfield في نماذج الصور")}</Link>}
         <div className="flex flex-wrap gap-2">
           {(job.isError || submissionUnconfirmed) && <Button type="button" variant="outline" disabled={job.isFetching} onClick={() => void job.refetch()}>
             {text("Check generation status", "تحقّق من حالة التوليد")}

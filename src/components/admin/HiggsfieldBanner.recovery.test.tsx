@@ -39,7 +39,6 @@ it.each([
   ["job_not_found", true],
   ["connection_changed", true],
   ["not_connected", false],
-  ["reconnect_required", false],
 ])("retains the stored job after %s until the admin resets it", async (code, connected) => {
   sessionStorage.setItem(storageKey, "previous-job");
   let isConnected = connected;
@@ -70,6 +69,29 @@ it.each([
   expect(screen.queryByRole("alert")).toBeNull();
   expect(calls("job")).toEqual([{ action: "job", id: "previous-job" }]);
   expect(calls("quote")).toEqual([]);
+  expect(calls("generate")).toEqual([]);
+});
+
+it("keeps the original job available for a status check after reconnecting", async () => {
+  sessionStorage.setItem(storageKey, "previous-job");
+  let reauthorized = false;
+  sdk.invoke.mockImplementation(async (_name: string, { body }: { body: Action }) => {
+    switch (body.action) {
+      case "connection": return ok({ connected: true, connectionId: "current" });
+      case "models": return ok({ items: [], next: null });
+      case "job": return reauthorized ? ok({ id: "previous-job", status: "running", outputs: [] }) : failed("reconnect_required");
+      default: throw new Error("Unexpected action: " + body.action);
+    }
+  });
+  await openBanner();
+  expect(await screen.findByRole("alert")).toHaveTextContent("Reconnect the original Higgsfield account");
+  expect(screen.getByRole("link", { name: "Manage Higgsfield in Image Models" })).toHaveAttribute("href", "/admin/models?tab=image");
+  expect(screen.queryByRole("button", { name: "Start a new request" })).toBeNull();
+  reauthorized = true;
+  fireEvent.click(screen.getByRole("button", { name: "Check generation status" }));
+  await waitFor(() => expect(screen.queryByRole("alert")).toBeNull());
+  expect(sessionStorage.getItem(storageKey)).toBe("previous-job");
+  expect(calls("job")).toEqual(Array(2).fill({ action: "job", id: "previous-job" }));
   expect(calls("generate")).toEqual([]);
 });
 

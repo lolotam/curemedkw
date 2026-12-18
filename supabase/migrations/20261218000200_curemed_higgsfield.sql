@@ -80,9 +80,6 @@ begin
   if binding.generation is distinct from p_generation or binding.connection_id is distinct from p_connection_id then
     return 'connection_changed';
   end if;
-  if public.curemed_higgsfield_has_recoverable_jobs(binding.connection_id) then
-    return 'jobs_require_connection';
-  end if;
   delete from public.curemed_higgsfield_states where expires_at <= now();
   insert into public.curemed_higgsfield_states (id, owner_id, sealed, expires_at)
   values (p_id, p_owner_id, p_sealed, p_expires_at);
@@ -91,7 +88,8 @@ end;
 $$;
 
 create or replace function public.curemed_higgsfield_change_connection(
-  p_generation uuid, p_connection_id uuid, p_new_connection_id uuid, p_sealed text
+  p_generation uuid, p_connection_id uuid, p_new_connection_id uuid, p_sealed text,
+  p_expected_sealed text default null, p_reauthorized_sealed text default null
 )
 returns text
 language plpgsql
@@ -106,6 +104,22 @@ begin
     return 'connection_changed';
   end if;
   blocked := public.curemed_higgsfield_has_recoverable_jobs(binding.connection_id);
+
+  -- The service sends this ciphertext only after comparing the provider profile
+  -- to the identity inside the exact credential it read. Keep the job binding.
+  if blocked and p_new_connection_id is not null and p_reauthorized_sealed is not null then
+    if binding.sealed is distinct from p_expected_sealed then
+      return 'connection_changed';
+    end if;
+    if binding.refresh_until > clock_timestamp() then
+      return 'refresh_in_progress';
+    end if;
+    update public.curemed_higgsfield_connection
+    set generation = gen_random_uuid(), sealed = p_reauthorized_sealed, refresh_lease = null, refresh_until = null
+    where singleton;
+    delete from public.curemed_higgsfield_states;
+    return 'reauthorized';
+  end if;
 
   -- Disconnect cancels outstanding OAuth for all admins even if paid jobs keep
   -- the credentials in place. A refused replacement leaves the generation alone.
@@ -123,19 +137,23 @@ begin
 end;
 $$;
 
-create or replace function public.curemed_higgsfield_reserve_job(p_id uuid, p_owner_id uuid, p_connection_id uuid)
+create or replace function public.curemed_higgsfield_reserve_job(
+  p_id uuid, p_owner_id uuid, p_connection_id uuid, p_generation uuid
+)
 returns text
 language plpgsql
 set search_path = ''
 as $$
 declare
   binding_id uuid;
+  binding_generation uuid;
 begin
-  select connection_id into strict binding_id from public.curemed_higgsfield_connection where singleton for update;
+  select connection_id, generation into strict binding_id, binding_generation
+  from public.curemed_higgsfield_connection where singleton for update;
   if exists (select 1 from public.curemed_higgsfield_jobs where id = p_id and owner_id = p_owner_id) then
     return 'existing';
   end if;
-  if binding_id is distinct from p_connection_id or binding_id is null then
+  if binding_id is distinct from p_connection_id or binding_id is null or binding_generation is distinct from p_generation then
     return 'connection_changed';
   end if;
   if not exists (
@@ -152,9 +170,9 @@ $$;
 
 revoke all on function public.curemed_higgsfield_has_recoverable_jobs(uuid),
   public.curemed_higgsfield_store_state(text, uuid, text, timestamptz, uuid, uuid),
-  public.curemed_higgsfield_change_connection(uuid, uuid, uuid, text),
-  public.curemed_higgsfield_reserve_job(uuid, uuid, uuid) from public, anon, authenticated;
+  public.curemed_higgsfield_change_connection(uuid, uuid, uuid, text, text, text),
+  public.curemed_higgsfield_reserve_job(uuid, uuid, uuid, uuid) from public, anon, authenticated;
 grant execute on function public.curemed_higgsfield_has_recoverable_jobs(uuid),
   public.curemed_higgsfield_store_state(text, uuid, text, timestamptz, uuid, uuid),
-  public.curemed_higgsfield_change_connection(uuid, uuid, uuid, text),
-  public.curemed_higgsfield_reserve_job(uuid, uuid, uuid) to service_role;
+  public.curemed_higgsfield_change_connection(uuid, uuid, uuid, text, text, text),
+  public.curemed_higgsfield_reserve_job(uuid, uuid, uuid, uuid) to service_role;

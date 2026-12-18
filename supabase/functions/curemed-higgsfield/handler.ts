@@ -85,11 +85,17 @@ export function createHandler(db: SupabaseClient, configuration: () => Config, f
     return row;
   };
 
-  async function changeConnection(expected: ExpectedBinding, id: string | null, sealed: string | null) {
+  async function changeConnection(
+    expected: ExpectedBinding, id: string | null, sealed: string | null,
+    reauthorization?: { previous: string; sealed: string },
+  ) {
     const result = read(await db.rpc("curemed_higgsfield_change_connection", {
       ...expected, p_new_connection_id: id, p_sealed: sealed,
+      ...(reauthorization && { p_expected_sealed: reauthorization.previous, p_reauthorized_sealed: reauthorization.sealed }),
     }));
+    if (result === "reauthorized") return expected.p_connection_id;
     if (result !== "ok") throw new Refusal(result);
+    return id;
   }
 
   async function client(config: Config, expectedConnection?: string) {
@@ -98,8 +104,9 @@ export function createHandler(db: SupabaseClient, configuration: () => Config, f
     if (expectedConnection && stored.connection_id !== expectedConnection) throw new Refusal("connection_changed");
     const crypt = await vault(config.key);
     let credential = await crypt.open<Connection>(stored.sealed, stored.connection_id);
-    if (credential.tokens.expires - Date.now() <= 60_000) {
-      if (!credential.tokens.refresh) throw new Refusal("reconnect_required");
+    const remaining = credential.tokens.expires - Date.now();
+    if (remaining <= 0 && !credential.tokens.refresh) throw new Refusal("reconnect_required");
+    if (remaining <= 60_000 && credential.tokens.refresh) {
       const lease = crypto.randomUUID();
       const claimed = read(await connection().update({ refresh_lease: lease, refresh_until: since(30_000) })
         .eq("connection_id", stored.connection_id).eq("sealed", stored.sealed)
@@ -117,7 +124,7 @@ export function createHandler(db: SupabaseClient, configuration: () => Config, f
         await connection().update({ refresh_lease: null, refresh_until: null }).eq("refresh_lease", lease);
       }
     }
-    return { ...mcp(fetcher, credential.tokens.access), id: stored.connection_id };
+    return { ...mcp(fetcher, credential.tokens.access), id: stored.connection_id, generation: stored.generation };
   }
 
   async function reference(config: Config, productId: unknown, input: unknown) {
@@ -218,9 +225,6 @@ export function createHandler(db: SupabaseClient, configuration: () => Config, f
         if (binding.generation !== expected.p_generation || binding.connection_id !== expected.p_connection_id) {
           throw new Refusal("connection_changed");
         }
-        if (read(await db.rpc("curemed_higgsfield_has_recoverable_jobs", { p_connection_id: binding.connection_id }))) {
-          throw new Refusal("jobs_require_connection");
-        }
         const crypt = await vault(config.key);
         const state = randomString();
         const verifier = randomString();
@@ -246,9 +250,24 @@ export function createHandler(db: SupabaseClient, configuration: () => Config, f
         const tokens = await exchange(fetcher, pending.client, {
           grant_type: "authorization_code", code: body.code, code_verifier: pending.verifier, redirect_uri: pending.callback,
         });
+        const profile = await mcp(fetcher, tokens.access).call("get_profile", {});
+        const profileId = profile.id;
+        if (typeof profileId !== "string" || !profileId.trim()) throw new Refusal("account_identity_unverified");
+        const credential: Connection = { client: pending.client, tokens, profileId };
+        const binding = await loadConnection();
+        if (binding.generation !== pending.expected.p_generation || binding.connection_id !== pending.expected.p_connection_id) {
+          throw new Refusal("connection_changed");
+        }
+        let reauthorization;
+        if (binding.connection_id && binding.sealed) {
+          const previous = await crypt.open<Connection>(binding.sealed, binding.connection_id);
+          if (previous.profileId === profileId) {
+            reauthorization = { previous: binding.sealed, sealed: await crypt.seal(credential, binding.connection_id) };
+          }
+        }
         const id = crypto.randomUUID();
-        await changeConnection(pending.expected, id, await crypt.seal({ client: pending.client, tokens }, id));
-        return { connected: true, connectionId: id };
+        const connectionId = await changeConnection(pending.expected, id, await crypt.seal(credential, id), reauthorization);
+        return { connected: true, connectionId };
       }
       case "disconnect":
         await changeConnection(expectedBinding(body), null, null);
@@ -279,7 +298,7 @@ export function createHandler(db: SupabaseClient, configuration: () => Config, f
           throw new Refusal("generation_setup_failed");
         }
         const reserved = read(await db.rpc("curemed_higgsfield_reserve_job", {
-          p_id: id, p_owner_id: owner, p_connection_id: provider.id,
+          p_id: id, p_owner_id: owner, p_connection_id: provider.id, p_generation: provider.generation,
         }));
         if (reserved === "existing") {
           const existing = await getJob(id, owner);

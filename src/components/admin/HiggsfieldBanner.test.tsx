@@ -369,18 +369,28 @@ it("finishes a connection callback once, strips callback parameters, and disconn
   });
 });
 
-it("sends the displayed binding on reconnect and explains how to recover pending jobs", async () => {
+it("sends the displayed binding on reconnect", async () => {
   mockActions({
     connection: () => ok({ connected: true, connectionId: "seen-binding", generation: "seen-generation" }),
-    connect: () => refused("jobs_require_connection"),
+    connect: () => refused("connection_changed"),
   });
   renderAdmin(<HiggsfieldConnection />);
   await screen.findByText("CureMed account connected.");
   fireEvent.click(screen.getByRole("button", { name: "Reconnect" }));
-  expect(await screen.findByRole("alert")).toHaveTextContent("Check its status in the draft where it was started");
+  expect(await screen.findByRole("alert")).toHaveTextContent("The connection changed since this page was loaded");
   expect(calls("connect")).toEqual([{
     action: "connect", expectedConnectionId: "seen-binding", expectedGeneration: "seen-generation",
   }]);
+});
+
+it("explains how to recover a pending job when the OAuth callback cannot replace its account", async () => {
+  mockActions({
+    connection: () => ok({ connected: true, connectionId: "seen-binding", generation: "seen-generation" }),
+    finish: () => refused("jobs_require_connection"),
+  });
+  renderAdmin(<HiggsfieldConnection />, "/admin/models?code=test-code&state=test-state");
+  expect(await screen.findByRole("alert")).toHaveTextContent("Reconnect using the original Higgsfield account");
+  expect(calls("finish")).toEqual([{ action: "finish", code: "test-code", state: "test-state" }]);
 });
 
 it("retries the same confirmed estimate after MCP setup fails", async () => {

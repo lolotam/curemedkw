@@ -70,13 +70,19 @@ export function HiggsfieldConnection() {
       {updateError && (
         <p role="alert" className="text-destructive">
           {updateError === "jobs_require_connection"
-            ? text("A generation still needs this account. Check its status in the draft where it was started, or ask the admin who started it. If it stays stuck, contact support before changing the connection.",
-              "ما زال هناك طلب توليد يعتمد على هذا الحساب. تحقّق من حالته في المسودة التي بدأ منها أو اطلب من المشرف الذي بدأه متابعة الطلب. إذا ظلّ عالقًا، تواصل مع الدعم قبل تغيير الاتصال.")
-            : updateError === "connection_changed"
-              ? text("The connection changed since this page was loaded. Review the current connection before trying again.",
-                "تغيّر الاتصال منذ تحميل هذه الصفحة. راجع الاتصال الحالي قبل المحاولة مجددًا.")
-              : text("The connection could not be updated. Start a new connection attempt if the authorization expired.",
-                "تعذّر تحديث الاتصال. ابدأ محاولة ربط جديدة إذا انتهت صلاحية التفويض.")}
+            ? text("A generation still needs this account. Reconnect using the original Higgsfield account, then check the job in the draft. Contact support if it stays stuck.",
+              "ما زال هناك طلب توليد يعتمد على هذا الحساب. أعد الربط باستخدام حساب Higgsfield الأصلي، ثم تحقّق من الطلب في المسودة. تواصل مع الدعم إذا ظلّ عالقًا.")
+            : updateError === "account_identity_unverified"
+              ? text("Higgsfield did not provide a verifiable account ID. Reconnect using the original account or contact support.",
+                "لم يقدّم Higgsfield معرّف حساب يمكن التحقّق منه. أعد الربط بالحساب الأصلي أو تواصل مع الدعم.")
+            : updateError === "refresh_in_progress"
+              ? text("The account is refreshing. Check the generation status again shortly and reconnect if needed.",
+                "جارٍ تجديد اتصال الحساب. تحقّق من حالة التوليد بعد قليل وأعد الربط عند الحاجة.")
+              : updateError === "connection_changed"
+                ? text("The connection changed since this page was loaded. Review the current connection before trying again.",
+                  "تغيّر الاتصال منذ تحميل هذه الصفحة. راجع الاتصال الحالي قبل المحاولة مجددًا.")
+                : text("The connection could not be updated. Start a new connection attempt if the authorization expired.",
+                  "تعذّر تحديث الاتصال. ابدأ محاولة ربط جديدة إذا انتهت صلاحية التفويض.")}
         </p>
       )}
       <div className="flex flex-wrap gap-2">

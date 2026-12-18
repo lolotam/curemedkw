@@ -113,7 +113,9 @@ function fixture(configuredHosts = ["catalog.example"], mainImage = reference, c
       if (name === "curemed_higgsfield_has_recoverable_jobs") return reply(recoverable);
       if (name === "curemed_higgsfield_reserve_job") {
         if (jobs.some((job) => job.id === args.p_id && job.owner_id === args.p_owner_id)) return reply("existing");
-        if (!binding.connection_id || binding.connection_id !== args.p_connection_id) return reply("connection_changed");
+        if (!binding.connection_id || binding.connection_id !== args.p_connection_id || binding.generation !== args.p_generation) {
+          return reply("connection_changed");
+        }
         if (!rows("curemed_higgsfield_quotes").some((quote) =>
           quote.id === args.p_id && quote.owner_id === args.p_owner_id && quote.connection_id === binding.connection_id &&
           Date.parse(String(quote.expires_at)) > Date.now())) return reply("quote_expired");
@@ -126,11 +128,19 @@ function fixture(configuredHosts = ["catalog.example"], mainImage = reference, c
       if (binding.connection_id !== args.p_connection_id || binding.generation !== args.p_generation) return reply("connection_changed");
       const states = rows("curemed_higgsfield_states");
       if (name === "curemed_higgsfield_store_state") {
-        if (recoverable) return reply("jobs_require_connection");
         states.push({ id: args.p_id, owner_id: args.p_owner_id, sealed: args.p_sealed, expires_at: args.p_expires_at });
         return reply("ok");
       }
       if (name !== "curemed_higgsfield_change_connection") throw new Error("Unexpected RPC " + name);
+      if (recoverable && args.p_new_connection_id && args.p_reauthorized_sealed) {
+        if (binding.sealed !== args.p_expected_sealed) return reply("connection_changed");
+        if (Date.parse(String(binding.refresh_until)) > Date.now()) return reply("refresh_in_progress");
+        Object.assign(binding, {
+          generation: crypto.randomUUID(), sealed: args.p_reauthorized_sealed, refresh_lease: null, refresh_until: null,
+        });
+        states.length = 0;
+        return reply("reauthorized");
+      }
       if (args.p_new_connection_id === null || !recoverable) {
         binding.generation = crypto.randomUUID();
         states.length = 0;
@@ -146,6 +156,8 @@ function fixture(configuredHosts = ["catalog.example"], mainImage = reference, c
   const oauthCalls: URLSearchParams[] = [];
   let brokenGeneration = false;
   let brokenSetup: string | undefined;
+  let profile: Row = { id: "profile-1", email: "shared@example.test" };
+  let refreshable = true;
   const gates = new Map<string, { enter: () => void; resume: Promise<void> }>();
   const pause = (stage: string) => {
     const entered = Promise.withResolvers<void>();
@@ -183,12 +195,15 @@ function fixture(configuredHosts = ["catalog.example"], mainImage = reference, c
       oauthCalls.push(args);
       const refreshing = args.get("grant_type") === "refresh_token";
       await waitAt(refreshing ? "refresh" : "exchange");
-      return Response.json({ access_token: refreshing ? "test-rotated-access" : "test-access", refresh_token: mockRefresh, expires_in: refreshing ? 3600 : 30 });
+      return Response.json({
+        access_token: refreshing ? "test-rotated-access" : "test-access",
+        ...(refreshable && { refresh_token: mockRefresh }),
+        expires_in: refreshing ? 3600 : 30,
+      });
     }
     if (url === output) return new Response(Uint8Array.of(137, 80, 78, 71), { headers: { "Content-Type": "image/png" } });
     assertEquals(url, "https://mcp.higgsfield.ai/mcp");
     const headers = new Headers(init?.headers);
-    assertEquals(headers.get("authorization"), "Bearer test-rotated-access");
     const rpc = JSON.parse(String(init?.body));
     await waitAt(rpc.params?.name ?? rpc.method);
     if (rpc.method === brokenSetup) return new Response(null, { status: 503 });
@@ -198,9 +213,14 @@ function fixture(configuredHosts = ["catalog.example"], mainImage = reference, c
     assertEquals(headers.get("mcp-session-id"), "test-session");
     if (rpc.method === "notifications/initialized") return new Response(null, { status: 202 });
     const { name, arguments: args } = rpc.params;
+    assertEquals(headers.get("authorization"), name === "get_profile" || !refreshable ? "Bearer test-access" : "Bearer test-rotated-access");
     requests.push({ name, args });
     let data;
     switch (name) {
+      case "get_profile":
+        assertEquals(args, {});
+        data = profile;
+        break;
       case "models_list":
         data = args.after ? { items: [{ ...sampleModel, id: "next_model" }], next_page_token: "" }
           : { items: [
@@ -266,6 +286,8 @@ function fixture(configuredHosts = ["catalog.example"], mainImage = reference, c
     failReceipts: (count: number) => { receiptFailures = count; },
     receiptWrites: () => receiptWrites,
     failSetup: (stage?: string) => { brokenSetup = stage; },
+    setProfile: (value: Row) => { profile = value; },
+    disableRefresh: () => { refreshable = false; },
     loseResponse: () => { brokenGeneration = true; },
     modelUnavailable: () => { brokenModelLookup = true; },
     setModel: (model: Row) => { descriptor = model; },
@@ -424,6 +446,7 @@ Deno.test("a generation reserved during OAuth keeps its binding through refresh 
   const call = t.pause("generate_image");
   const generating = t.json("generate", quote);
   await call.entered;
+  t.setProfile({ id: "different", email: "shared@example.test" });
   callbackExchange.release();
   assertEquals((await finishing).error, "jobs_require_connection");
   assertEquals((await t.json("disconnect", original, "admin-two")).error, "jobs_require_connection");
@@ -437,7 +460,8 @@ Deno.test("a generation reserved during OAuth keeps its binding through refresh 
   const refresh = t.pause("refresh");
   const polling = t.json("job", { id: quote.id });
   await refresh.entered;
-  assertEquals((await t.json("connect", await t.snapshot(), "admin-two")).error, "jobs_require_connection");
+  t.setProfile({ id: "profile-1" });
+  assertEquals((await t.json("finish", await t.start("admin-two"), "admin-two")).error, "refresh_in_progress");
   assertEquals((await t.json("disconnect", await t.snapshot(), "admin-two")).error, "jobs_require_connection");
   refresh.release();
   assertEquals((await polling).status, "running");
@@ -445,6 +469,74 @@ Deno.test("a generation reserved during OAuth keeps its binding through refresh 
   assertEquals((await t.snapshot()).expectedConnectionId, original.expectedConnectionId);
   await t.connect();
   assertEquals((await t.json("job", { id: quote.id })).outputs, [output]);
+  assertEquals(t.requests.filter(({ name }) => name === "generate_image").length, 1);
+});
+
+Deno.test("expired credentials without refresh recover a running job only for the original profile", async () => {
+  const t = fixture();
+  t.disableRefresh();
+  await t.connect();
+  const quote = await t.quote();
+  assertEquals((await t.json("generate", quote)).status, "running");
+  const original = await t.snapshot();
+  const binding = t.tables.get("curemed_higgsfield_connection")![0];
+  const crypt = await vault(btoa("x".repeat(32)));
+  const credential = await crypt.open<{ profileId?: string; tokens: { expires: number; refresh: string | null } }>(
+    String(binding.sealed), String(binding.connection_id),
+  );
+  assertEquals(credential.profileId, "profile-1");
+  assertEquals(credential.tokens.refresh, null);
+  credential.tokens.expires = 0;
+  binding.sealed = await crypt.seal(credential, String(binding.connection_id));
+  const expired = binding.sealed;
+  assertEquals((await t.json("job", { id: quote.id })).error, "reconnect_required");
+
+  for (const [profile, error] of [
+    [{ id: "profile-2", email: "shared@example.test" }, "jobs_require_connection"],
+    [{ email: "shared@example.test" }, "account_identity_unverified"],
+  ] as const) {
+    t.setProfile(profile);
+    assertEquals((await t.json("finish", await t.start())).error, error);
+    assertEquals(await t.snapshot(), original);
+    assertEquals(binding.sealed, expired);
+  }
+
+  delete credential.profileId;
+  binding.sealed = await crypt.seal(credential, String(binding.connection_id));
+  t.setProfile({ id: "profile-1", email: "changed@example.test" });
+  assertEquals((await t.json("finish", await t.start())).error, "jobs_require_connection");
+  binding.sealed = expired;
+
+  const first = await t.start();
+  const exchange = t.pause("exchange");
+  const stale = t.json("finish", first);
+  await exchange.entered;
+  const current = await t.json("finish", await t.start());
+  assertEquals(current, { connected: true, connectionId: original.expectedConnectionId });
+  exchange.release();
+  assertEquals((await stale).error, "connection_changed");
+  assertEquals((await t.json("disconnect", original)).error, "connection_changed");
+  assertEquals((await t.json("connect", original)).error, "connection_changed");
+  assert((await t.snapshot()).expectedGeneration !== original.expectedGeneration);
+  assertEquals((await t.json("generate", quote)).status, "running");
+  assertEquals((await t.json("job", { id: quote.id })).status, "running");
+  assertEquals((await t.json("job", { id: quote.id })).outputs, [output]);
+  assertEquals(t.requests.filter(({ name }) => name === "generate_image").length, 1);
+});
+
+Deno.test("same-account reauthorization rejects a new reservation prepared under the old generation", async () => {
+  const t = fixture();
+  await t.connect();
+  const running = await t.quote();
+  assertEquals((await t.json("generate", running)).status, "running");
+  const another = await t.quote();
+  const setup = t.pause("initialize");
+  const generating = t.json("generate", another);
+  await setup.entered;
+  const original = await t.snapshot();
+  assertEquals((await t.json("finish", await t.start())).connectionId, original.expectedConnectionId);
+  setup.release();
+  assertEquals((await generating).error, "connection_changed");
   assertEquals(t.requests.filter(({ name }) => name === "generate_image").length, 1);
 });
 
