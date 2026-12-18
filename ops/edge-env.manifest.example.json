@@ -203,6 +203,21 @@
       ]
     },
     {
+      "name": "product-atlas",
+      "verifyJwt": false,
+      "methods": ["POST", "OPTIONS"],
+      "requiredSecrets": [
+        "SUPABASE_URL",
+        "SUPABASE_SERVICE_ROLE_KEY"
+      ],
+      "optionalSecrets": [
+        "ATLASCLOUD_API_KEY",
+        "SUPABASE_PUBLIC_URL",
+        "CUREMED_PRODUCT_ATLAS_REFERENCE_HOSTS",
+        "CUREMED_PRODUCT_ATLAS_OUTPUT_HOSTS"
+      ]
+    },
+    {
       "name": "sync-provider-models",
       "verifyJwt": false,
       "methods": [
@@ -324,6 +339,7 @@
     "order-whatsapp-dispatch",
     "order-inbox",
     "curemed-higgsfield",
+    "product-atlas",
     "sync-provider-models",
     "openrouter-models",
     "openai-models",
@@ -332,7 +348,7 @@
     "atlascloud-models"
   ],
   "schemaPrerequisites": {
-    "inventory": "docs/releases/curemed-schema-20261218.json"
+    "inventory": "docs/releases/curemed-schema-20261219.json"
   },
   "defaults": {
     "MYFATOORAH_BASE_URL": "https://api.myfatoorah.com",
