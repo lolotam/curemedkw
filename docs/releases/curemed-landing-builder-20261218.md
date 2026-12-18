@@ -43,6 +43,13 @@ python -B -m unittest discover -s scripts/tests -p 'test_curemed_schema_prerequi
 python -B -m unittest discover -s scripts/tests -p 'test_curemed_app_deployment.py'
 ```
 
+## Review regression checks
+
+- Save a draft with all sections hidden. Publishing must refuse it and keep the previous snapshot and its media grants. Duplicate section types must be rejected. Verify a reel without an eligible Instagram link exposes neither its poster nor its video.
+- Check header navigation while the publication query is pending. Cancel a sidebar navigation with unsaved edits and verify the changes survive.
+- In two admin sessions, verify a stale disconnect cannot remove a newer connection and an earlier OAuth attempt cannot restore a disconnected account. Finish recoverable work before replacing a connection.
+- A setup failure before submission permits retry of the same confirmation. After possible provider acceptance, never resubmit to obtain a receipt. If provider IDs never arrive or all receipt writes fail, retain the quote ID and timestamp for provider support and reconcile billing before considering a new request.
+
 ## Rollback rehearsal
 
 Pause staging publication and generation first. For content recovery, restore a known-good revision into the draft, verify it in preview, then explicitly confirm publication. To rehearse return to the legacy homepage after a first publish, roll back the app to the recorded compatible build and verify the legacy renderer and shopper journeys. Keep compatible additive schema and media during an app rollback.

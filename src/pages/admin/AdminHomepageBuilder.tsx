@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
-import { Link, useBeforeUnload } from "react-router-dom";
+import { Link, useBeforeUnload, useBlocker } from "react-router-dom";
 import { Eye, EyeOff, History, LayoutTemplate, Monitor, Smartphone } from "lucide-react";
 import { AdminPageHeader } from "@/components/admin/AdminPageHeader";
 import { Button } from "@/components/ui/button";
@@ -84,7 +84,11 @@ export default function AdminHomepageBuilder() {
   const unsaved = !!draft && (dirty || draft.version === 0);
   const current = document?.sections.find(({ id }) => sectionId === id) ?? document?.sections[0];
   const preview = readLandingDocument(document);
-  const confirmDiscard = t("Discard unsaved changes and leave the editor?", "تتجاهل التغييرات غير المحفوظة وتغادر المحرر؟");
+  const navigation = useBlocker(({ currentLocation, nextLocation }) =>
+    dirty && currentLocation.pathname !== nextLocation.pathname);
+  const publishIssue = document && !document.sections.some((section) => section.enabled)
+    ? t("Show at least one section before publishing.", "اعرض قسم واحد على الأقل قبل النشر.")
+    : undefined;
 
   const refreshRevisions = useCallback(async () => {
     try {
@@ -140,7 +144,7 @@ export default function AdminHomepageBuilder() {
   async function run(action: "save" | Confirmation["type"], revisionId?: string) {
     if (operation.current) return;
     if (action !== "reload" && (!draft || !document || blocked)) return;
-    if (action === "publish" && unsaved) return;
+    if (action === "publish" && (unsaved || publishIssue)) return;
     const issue = action === "save" ? validateLandingDraft(document, products) : undefined;
     if (issue) {
       const [english, arabic] = draftGuidance[issue];
@@ -212,9 +216,7 @@ export default function AdminHomepageBuilder() {
         subtitle={t("Edit your sections, preview both languages and publish when the draft is ready.",
           "عدّل الأقسام، عاين الصفحة باللغتين وانشر لما المسودة تبقى جاهزة.")}
         actions={<>
-          <Button variant="ghost" asChild><Link to="/admin/landing/all" onClick={(event) => {
-            if (dirty && !window.confirm(confirmDiscard)) event.preventDefault();
-          }}>{t("Landing Pages", "صفحات الهبوط")}</Link></Button>
+          <Button variant="ghost" asChild><Link to="/admin/landing/all">{t("Landing Pages", "صفحات الهبوط")}</Link></Button>
           <Button variant="outline" asChild><Link to="/curemed" target="_blank" rel="noopener noreferrer">{t("View live homepage", "شاهد الصفحة المنشورة")}</Link></Button>
         </>}
       />
@@ -229,11 +231,14 @@ export default function AdminHomepageBuilder() {
           <Button type="button" variant="outline" onClick={() => void run("save")} disabled={pending || blocked || !unsaved}>
             {t("Save draft", "احفظ المسودة")}
           </Button>
-          <Button type="button" onClick={() => setConfirmation({ type: "publish" })} disabled={pending || blocked || !draft?.version || unsaved}>
+          <Button type="button" onClick={() => setConfirmation({ type: "publish" })}
+            aria-describedby={publishIssue ? "landing-publish-issue" : undefined}
+            disabled={pending || blocked || !draft?.version || unsaved || !!publishIssue}>
             {t("Publish homepage", "انشر الصفحة الرئيسية")}
           </Button>
         </div>
       </div>
+      {publishIssue && <p id="landing-publish-issue" className="lb-editor-notice" data-kind="warning" role="status">{publishIssue}</p>}
       {notice && <p className="lb-editor-notice" data-kind={notice.kind} role={notice.kind === "success" ? "status" : "alert"}>{notice.text}</p>}
       {blocked && !notice && <p role="alert" className="lb-editor-notice" data-kind="error">{t("Could not load the homepage draft.", "تعذّر تحميل مسودة الصفحة الرئيسية.")}</p>}
       {catalogError && <p role="alert" className="lb-editor-notice" data-kind="warning">{t("The product catalog could not be loaded.", "تعذّر تحميل كتالوج المنتجات.")}</p>}
@@ -308,14 +313,26 @@ export default function AdminHomepageBuilder() {
             </li>)}</ul>
             : <p>{revisions ? t("No saved revisions yet.", "مفيش نسخ محفوظة لسه.") : t("Loading revisions…", "جارٍ تحميل النسخ…")}</p>}
       </details>
-      <AlertDialog open={!!confirmation} onOpenChange={(open) => { if (!open) setConfirmation(undefined); }}>
+      <AlertDialog open={!!confirmation || navigation.state === "blocked"} onOpenChange={(open) => {
+        if (open) return;
+        if (navigation.state === "blocked") navigation.reset();
+        else setConfirmation(undefined);
+      }}>
         <AlertDialogContent dir={dir}>
-          <AlertDialogHeader><AlertDialogTitle>{confirmationTitle}</AlertDialogTitle>
-            <AlertDialogDescription>{confirmationDescription}</AlertDialogDescription></AlertDialogHeader>
+          <AlertDialogHeader>
+            <AlertDialogTitle>{navigation.state === "blocked"
+              ? t("Leave the homepage editor?", "تغادر محرّر الصفحة الرئيسية؟") : confirmationTitle}</AlertDialogTitle>
+            <AlertDialogDescription>{navigation.state === "blocked"
+              ? t("Your unsaved changes will be discarded.", "التغييرات غير المحفوظة هتتمسح.") : confirmationDescription}</AlertDialogDescription>
+          </AlertDialogHeader>
           <AlertDialogFooter><AlertDialogCancel>{t("Cancel", "إلغاء")}</AlertDialogCancel>
-            <AlertDialogAction onClick={() => {
-              if (confirmation) void run(confirmation.type, confirmation.type === "restore" ? confirmation.id : undefined);
-            }}>{confirmation?.type === "publish" ? t("Confirm publish", "أكّد النشر") : t("Confirm", "تأكيد")}</AlertDialogAction>
+            {navigation.state === "blocked"
+              ? <Button type="button" onClick={() => { setConfirmation(undefined); navigation.proceed(); }}>
+                {t("Discard and leave", "تجاهل التغييرات وغادر")}
+              </Button>
+              : <AlertDialogAction onClick={() => {
+                if (confirmation) void run(confirmation.type, confirmation.type === "restore" ? confirmation.id : undefined);
+              }}>{confirmation?.type === "publish" ? t("Confirm publish", "أكّد النشر") : t("Confirm", "تأكيد")}</AlertDialogAction>}
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>

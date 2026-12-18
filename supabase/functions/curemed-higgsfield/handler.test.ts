@@ -18,16 +18,12 @@ class FakeTable {
   private operation = "select";
   private filters: ((row: Row) => boolean)[] = [];
   private values: Row = {};
-  private ignore = false;
   private returning = false;
 
-  constructor(private rows: Row[]) {}
+  constructor(private rows: Row[], private beforeUpdate: (values: Row) => boolean) {}
   select() { this.returning = true; return this; }
   delete() { this.operation = "delete"; return this; }
   insert(values: Row) { this.operation = "insert"; this.values = values; return this; }
-  upsert(values: Row, options?: { ignoreDuplicates: boolean }) {
-    this.operation = "upsert"; this.values = values; this.ignore = !!options?.ignoreDuplicates; return this;
-  }
   update(values: Row) { this.operation = "update"; this.values = values; return this; }
   eq(key: string, value: unknown) { this.filters.push((row) => row[key] === value); return this; }
   gt(key: string, value: string) { this.filters.push((row) => row[key] != null && String(row[key]) > value); return this; }
@@ -46,25 +42,27 @@ class FakeTable {
     this.filters.push((row) => alternatives.some((test) => test(row)));
     return this;
   }
-  then(resolve: (result: { data: Row[] | null; error: null }) => void) { resolve(this.run()); }
-  maybeSingle() { return Promise.resolve({ data: this.run().data?.[0] ?? null, error: null }); }
+  then(resolve: (result: { data: Row[] | null; error: Error | null }) => void) { resolve(this.run()); }
+  maybeSingle() {
+    const result = this.run();
+    return Promise.resolve({ data: result.data?.[0] ?? null, error: result.error, status: result.error ? 503 : 200 });
+  }
   single() { return this.maybeSingle(); }
 
   private run() {
     const matches = this.rows.filter((row) => this.filters.every((filter) => filter(row)));
-    if (this.operation === "insert" || this.operation === "upsert") {
-      const key = this.values.singleton ? "singleton" : "id";
-      const existing = this.rows.find((row) => row[key] && row[key] === this.values[key]);
-      if (existing && this.ignore) return { data: [], error: null };
+    if (this.operation === "insert") {
       const row = { id: crypto.randomUUID(), created_at: new Date().toISOString(), outputs: [], provider_ids: [], ...this.values };
-      if (existing) Object.assign(existing, row);
-      else this.rows.push(row);
+      this.rows.push(row);
       return { data: this.returning ? [row] : null, error: null };
     }
     if (this.operation === "delete") {
       for (const row of matches) this.rows.splice(this.rows.indexOf(row), 1);
     }
-    if (this.operation === "update") matches.forEach((row) => Object.assign(row, this.values));
+    if (this.operation === "update") {
+      if (!this.beforeUpdate(this.values)) return { data: null, error: new Error("Transient test database failure") };
+      matches.forEach((row) => Object.assign(row, this.values));
+    }
     return { data: this.returning ? matches.map((row) => ({ ...row })) : null, error: null };
   }
 }
@@ -91,13 +89,77 @@ const boundingBoxes = { name: "bounding_boxes", type: "object_array", max: 2, de
 
 function fixture(configuredHosts = ["catalog.example"], mainImage = reference, callbackUrl = callback) {
   const tables = new Map<string, Row[]>([["products", [{ id: product, main_image: mainImage }]]]);
-  const db = { from: (name: string) => {
-    if (!tables.has(name)) tables.set(name, []);
-    return new FakeTable(tables.get(name)!);
-  } } as unknown as Parameters<typeof createHandler>[0];
+  const rows = (name: string) => {
+    if (!tables.has(name)) tables.set(name, name === "curemed_higgsfield_connection" ? [{
+      singleton: true, generation: crypto.randomUUID(), connection_id: null, sealed: null,
+      refresh_lease: null, refresh_until: null,
+    }] : []);
+    return tables.get(name)!;
+  };
+  let receiptFailures = 0;
+  let receiptWrites = 0;
+  const db = {
+    from: (name: string) => new FakeTable(rows(name), (values) => {
+      if (name !== "curemed_higgsfield_jobs" || !values.provider_ids) return true;
+      receiptWrites++;
+      return receiptWrites > receiptFailures;
+    }),
+    rpc: (name: string, args: Row) => {
+      const binding = rows("curemed_higgsfield_connection")[0];
+      const jobs = rows("curemed_higgsfield_jobs");
+      const recoverable = jobs.some((job) =>
+        job.connection_id === binding.connection_id && ["submitting", "running"].includes(String(job.status)));
+      const reply = (data: string | boolean) => Promise.resolve({ data, error: null });
+      if (name === "curemed_higgsfield_has_recoverable_jobs") return reply(recoverable);
+      if (name === "curemed_higgsfield_reserve_job") {
+        if (jobs.some((job) => job.id === args.p_id && job.owner_id === args.p_owner_id)) return reply("existing");
+        if (!binding.connection_id || binding.connection_id !== args.p_connection_id) return reply("connection_changed");
+        if (!rows("curemed_higgsfield_quotes").some((quote) =>
+          quote.id === args.p_id && quote.owner_id === args.p_owner_id && quote.connection_id === binding.connection_id &&
+          Date.parse(String(quote.expires_at)) > Date.now())) return reply("quote_expired");
+        jobs.push({
+          id: args.p_id, owner_id: args.p_owner_id, connection_id: binding.connection_id, status: "submitting",
+          created_at: new Date().toISOString(), outputs: [], provider_ids: [],
+        });
+        return reply("reserved");
+      }
+      if (binding.connection_id !== args.p_connection_id || binding.generation !== args.p_generation) return reply("connection_changed");
+      const states = rows("curemed_higgsfield_states");
+      if (name === "curemed_higgsfield_store_state") {
+        if (recoverable) return reply("jobs_require_connection");
+        states.push({ id: args.p_id, owner_id: args.p_owner_id, sealed: args.p_sealed, expires_at: args.p_expires_at });
+        return reply("ok");
+      }
+      if (name !== "curemed_higgsfield_change_connection") throw new Error("Unexpected RPC " + name);
+      if (args.p_new_connection_id === null || !recoverable) {
+        binding.generation = crypto.randomUUID();
+        states.length = 0;
+      }
+      if (recoverable) return reply("jobs_require_connection");
+      Object.assign(binding, {
+        connection_id: args.p_new_connection_id, sealed: args.p_sealed, refresh_lease: null, refresh_until: null,
+      });
+      return reply("ok");
+    },
+  } as unknown as Parameters<typeof createHandler>[0];
   const requests: { name: string; args: Row }[] = [];
   const oauthCalls: URLSearchParams[] = [];
   let brokenGeneration = false;
+  let brokenSetup: string | undefined;
+  const gates = new Map<string, { enter: () => void; resume: Promise<void> }>();
+  const pause = (stage: string) => {
+    const entered = Promise.withResolvers<void>();
+    const resume = Promise.withResolvers<void>();
+    gates.set(stage, { enter: entered.resolve, resume: resume.promise });
+    return { entered: entered.promise, release: resume.resolve };
+  };
+  const waitAt = async (stage: string) => {
+    const gate = gates.get(stage);
+    if (!gate) return;
+    gates.delete(stage);
+    gate.enter();
+    await gate.resume;
+  };
   let brokenModelLookup = false;
   let descriptor: Row = sampleModel;
   let pollCount = 0;
@@ -112,6 +174,7 @@ function fixture(configuredHosts = ["catalog.example"], mainImage = reference, c
       registration_endpoint: "https://fnf-device-auth.higgsfield.ai/register",
     });
     if (url.endsWith("/register")) {
+      await waitAt("register");
       assertEquals(JSON.parse(String(init?.body)).redirect_uris, [callback]);
       return Response.json({ client_id: "test-client", client_secret: mockClient });
     }
@@ -119,6 +182,7 @@ function fixture(configuredHosts = ["catalog.example"], mainImage = reference, c
       const args = new URLSearchParams(String(init?.body));
       oauthCalls.push(args);
       const refreshing = args.get("grant_type") === "refresh_token";
+      await waitAt(refreshing ? "refresh" : "exchange");
       return Response.json({ access_token: refreshing ? "test-rotated-access" : "test-access", refresh_token: mockRefresh, expires_in: refreshing ? 3600 : 30 });
     }
     if (url === output) return new Response(Uint8Array.of(137, 80, 78, 71), { headers: { "Content-Type": "image/png" } });
@@ -126,6 +190,8 @@ function fixture(configuredHosts = ["catalog.example"], mainImage = reference, c
     const headers = new Headers(init?.headers);
     assertEquals(headers.get("authorization"), "Bearer test-rotated-access");
     const rpc = JSON.parse(String(init?.body));
+    await waitAt(rpc.params?.name ?? rpc.method);
+    if (rpc.method === brokenSetup) return new Response(null, { status: 503 });
     if (rpc.method === "initialize") return Response.json({ id: rpc.id, result: { protocolVersion: "2025-06-18" } }, {
       headers: { "mcp-session-id": "test-session" },
     });
@@ -173,8 +239,12 @@ function fixture(configuredHosts = ["catalog.example"], mainImage = reference, c
     method: "POST", headers: { ...(owner && { "x-test-user": owner }), ...(origin && { origin }) }, body: JSON.stringify({ action, ...params }),
   }));
   const json = async (action: string, params: Row = {}, owner?: string) => (await send(action, params, owner)).json();
-  const start = async () => {
-    const started = await json("connect");
+  const snapshot = async () => {
+    const binding = await json("connection");
+    return { expectedConnectionId: binding.connectionId ?? null, expectedGeneration: binding.generation };
+  };
+  const start = async (owner?: string) => {
+    const started = await json("connect", await snapshot(), owner);
     const authorization = new URL(started.url);
     assertEquals(authorization.searchParams.get("code_challenge_method"), "S256");
     assert(authorization.searchParams.get("code_challenge"));
@@ -192,7 +262,10 @@ function fixture(configuredHosts = ["catalog.example"], mainImage = reference, c
     productId: product, reference, role: "image", ...override,
   });
   return {
-    handle, send, json, start, connect, quote, requests, oauthCalls, tables, authChecks: () => authChecks,
+    handle, send, json, start, connect, quote, snapshot, requests, oauthCalls, tables, pause, authChecks: () => authChecks,
+    failReceipts: (count: number) => { receiptFailures = count; },
+    receiptWrites: () => receiptWrites,
+    failSetup: (stage?: string) => { brokenSetup = stage; },
     loseResponse: () => { brokenGeneration = true; },
     modelUnavailable: () => { brokenModelLookup = true; },
     setModel: (model: Row) => { descriptor = model; },
@@ -297,6 +370,142 @@ Deno.test("an ambiguous provider submission never resubmits the quote", async ()
   assertEquals((await t.json("generate", quote)).status, "unknown");
   assertEquals((await t.json("generate", quote)).status, "unknown");
   assertEquals(t.requests.filter((req) => req.name === "generate_image").length, 1);
+});
+
+for (const stage of ["initialize", "notifications/initialized"]) {
+  Deno.test(`failed MCP ${stage} allows the same confirmation to be retried once`, async () => {
+    const t = fixture();
+    await t.connect();
+    const quote = await t.quote();
+    t.failSetup(stage);
+    assertEquals((await t.json("generate", quote)).error, "generation_setup_failed");
+    assertEquals((await t.json("job", { id: quote.id })).error, "job_not_found");
+    assertEquals(t.requests.filter(({ name }) => name === "generate_image").length, 0);
+    t.failSetup();
+    await Promise.all([t.json("generate", quote), t.json("generate", quote)]);
+    assertEquals((await t.json("generate", quote)).status, "running");
+    assertEquals(t.requests.filter(({ name }) => name === "generate_image").length, 1);
+  });
+}
+
+Deno.test("a transient ID receipt write retries the receipt without calling generate again", async () => {
+  const t = fixture();
+  await t.connect();
+  const quote = await t.quote();
+  t.failReceipts(2);
+  assertEquals((await t.json("generate", quote)).status, "running");
+  assertEquals(t.receiptWrites(), 3);
+  assertEquals((await t.json("job", { id: quote.id })).status, "running");
+  assertEquals((await t.json("job", { id: quote.id })).outputs, [output]);
+  assertEquals(t.requests.filter(({ name }) => name === "generate_image").length, 1);
+});
+
+Deno.test("receipt exhaustion leaves the paid reservation bound and prevents resubmission", async () => {
+  const t = fixture();
+  await t.connect();
+  const quote = await t.quote();
+  t.failReceipts(3);
+  assertEquals((await t.json("generate", quote)).error, "provider_unavailable");
+  assertEquals((await t.json("generate", quote)).status, "submitting");
+  assertEquals((await t.json("disconnect", await t.snapshot())).error, "jobs_require_connection");
+  assertEquals(t.receiptWrites(), 3);
+  assertEquals(t.requests.filter(({ name }) => name === "generate_image").length, 1);
+});
+
+Deno.test("a generation reserved during OAuth keeps its binding through refresh and poll", async () => {
+  const t = fixture();
+  await t.connect();
+  const quote = await t.quote();
+  const original = await t.snapshot();
+  const staleCallback = await t.start("admin-two");
+  const callbackExchange = t.pause("exchange");
+  const finishing = t.json("finish", staleCallback, "admin-two");
+  await callbackExchange.entered;
+  const call = t.pause("generate_image");
+  const generating = t.json("generate", quote);
+  await call.entered;
+  callbackExchange.release();
+  assertEquals((await finishing).error, "jobs_require_connection");
+  assertEquals((await t.json("disconnect", original, "admin-two")).error, "jobs_require_connection");
+  call.release();
+  assertEquals((await generating).status, "running");
+  const binding = t.tables.get("curemed_higgsfield_connection")![0];
+  const crypt = await vault(btoa("x".repeat(32)));
+  const credential = await crypt.open<{ tokens: { expires: number } }>(String(binding.sealed), String(binding.connection_id));
+  credential.tokens.expires = 0;
+  binding.sealed = await crypt.seal(credential, String(binding.connection_id));
+  const refresh = t.pause("refresh");
+  const polling = t.json("job", { id: quote.id });
+  await refresh.entered;
+  assertEquals((await t.json("connect", await t.snapshot(), "admin-two")).error, "jobs_require_connection");
+  assertEquals((await t.json("disconnect", await t.snapshot(), "admin-two")).error, "jobs_require_connection");
+  refresh.release();
+  assertEquals((await polling).status, "running");
+  assertEquals((await t.json("job", { id: quote.id })).outputs, [output]);
+  assertEquals((await t.snapshot()).expectedConnectionId, original.expectedConnectionId);
+  await t.connect();
+  assertEquals((await t.json("job", { id: quote.id })).outputs, [output]);
+  assertEquals(t.requests.filter(({ name }) => name === "generate_image").length, 1);
+});
+
+Deno.test("disconnect cancels other admins' OAuth before insert, after insert and during token exchange", async () => {
+  const t = fixture();
+  const initial = await t.snapshot();
+  const waiting = await t.start("admin-two");
+  const exchange = t.pause("exchange");
+  const inCallback = t.json("finish", await t.start("admin-three"), "admin-three");
+  await exchange.entered;
+  const register = t.pause("register");
+  const beforeInsert = t.json("connect", initial, "admin-four");
+  await register.entered;
+  assertEquals(await t.json("disconnect", initial), { connected: false });
+  exchange.release();
+  register.release();
+  assertEquals((await beforeInsert).error, "connection_changed");
+  assertEquals((await inCallback).error, "connection_changed");
+  assertEquals((await t.json("finish", waiting, "admin-two")).error, "oauth_failed");
+  assertEquals((await t.json("connection")).connected, false);
+  assertEquals(t.tables.get("curemed_higgsfield_states"), []);
+});
+
+Deno.test("an older callback and stale admin controls cannot overwrite a newer binding", async () => {
+  const t = fixture();
+  const initial = await t.snapshot();
+  const callback = await t.start("admin-two");
+  const exchange = t.pause("exchange");
+  const inCallback = t.json("finish", callback, "admin-two");
+  await exchange.entered;
+  await t.connect();
+  const current = await t.snapshot();
+  exchange.release();
+  assertEquals((await inCallback).error, "connection_changed");
+  assertEquals((await t.json("disconnect", initial, "admin-two")).error, "connection_changed");
+  assertEquals((await t.json("connect", initial, "admin-two")).error, "connection_changed");
+  assertEquals(await t.snapshot(), current);
+});
+
+Deno.test("replacement during MCP setup or refresh prevents a paid reservation on the old binding", async () => {
+  for (const stage of ["initialize", "refresh"]) {
+    const t = fixture();
+    await t.connect();
+    const quote = await t.quote();
+    if (stage === "refresh") {
+      const binding = t.tables.get("curemed_higgsfield_connection")![0];
+      const crypt = await vault(btoa("x".repeat(32)));
+      const credential = await crypt.open<{ tokens: { expires: number } }>(String(binding.sealed), String(binding.connection_id));
+      credential.tokens.expires = 0;
+      binding.sealed = await crypt.seal(credential, String(binding.connection_id));
+    }
+    const setup = t.pause(stage);
+    const generating = t.json("generate", quote);
+    await setup.entered;
+    await t.connect();
+    const current = await t.snapshot();
+    setup.release();
+    assertEquals((await generating).error, "connection_changed");
+    assertEquals(await t.snapshot(), current);
+    assertEquals(t.requests.filter(({ name }) => name === "generate_image").length, 0);
+  }
 });
 
 Deno.test("field schema rejects invalid bounds, options, object values and unknown settings", () => {

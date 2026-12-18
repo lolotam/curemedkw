@@ -1307,16 +1307,21 @@ export function useProductReviews(productId: string | undefined) {
   });
 }
 
-export function useApprovedReviews() {
+export function useApprovedReviews(productIds?: readonly string[], limit = 50) {
+  const ids = productIds && [...new Set(productIds)].sort();
   return useQuery({
-    queryKey: qk.approvedReviews,
+    queryKey: ids === undefined && limit === 50 ? qk.approvedReviews : [...qk.approvedReviews, { productIds: ids, limit }],
+    enabled: ids === undefined || ids.length > 0,
     queryFn: async () => {
-      const { data, error } = await supabase
+      if (ids?.length === 0) return [];
+      const query = supabase
         .from("product_reviews")
         .select("id,product_id,reviewer_name,rating,comment,is_approved,created_at")
-        .eq("is_approved", true)
+        .eq("is_approved", true);
+      if (ids) query.in("product_id", ids);
+      const { data, error } = await query
         .order("created_at", { ascending: false })
-        .limit(50);
+        .limit(limit);
       if (error) throw error;
       return (data as Omit<ReviewRow, "reviewer_email">[]).map((r) => rowToReview({ ...r, reviewer_email: null }));
     },

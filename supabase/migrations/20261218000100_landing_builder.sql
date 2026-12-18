@@ -221,8 +221,12 @@ BEGIN
   PERFORM private.landing_validate_node(p_document, '', 0);
   FOR section IN SELECT value FROM jsonb_array_elements(p_document->'sections') LOOP
     IF jsonb_typeof(section) IS DISTINCT FROM 'object'
-      OR jsonb_typeof(section->'id') IS DISTINCT FROM 'string' OR btrim(section->>'id') = ''
-      OR jsonb_typeof(section->'type') IS DISTINCT FROM 'string' OR btrim(section->>'type') = ''
+      OR jsonb_typeof(section->'id') IS DISTINCT FROM 'string'
+      OR (section->>'id') COLLATE "C" !~ '^[A-Za-z0-9_-]{1,128}$'
+      OR jsonb_typeof(section->'type') IS DISTINCT FROM 'string'
+      OR section->>'type' NOT IN ('hero', 'categories', 'picks', 'banners', 'needs', 'arrivals',
+        'brands', 'spotlight', 'deals', 'routine', 'finder', 'films', 'reels', 'sets', 'reviews',
+        'recent', 'journal', 'faq', 'benefits', 'cta')
       OR jsonb_typeof(section->'enabled') IS DISTINCT FROM 'boolean'
       OR jsonb_typeof(section->'settings') IS DISTINCT FROM 'object'
       OR jsonb_typeof(section->'items') IS DISTINCT FROM 'array'
@@ -231,7 +235,8 @@ BEGIN
     END IF;
     FOR item IN SELECT value FROM jsonb_array_elements(section->'items') LOOP
       IF jsonb_typeof(item) IS DISTINCT FROM 'object'
-        OR jsonb_typeof(item->'id') IS DISTINCT FROM 'string' OR btrim(item->>'id') = ''
+        OR jsonb_typeof(item->'id') IS DISTINCT FROM 'string'
+        OR (item->>'id') COLLATE "C" !~ '^[A-Za-z0-9_-]{1,128}$'
         OR (item ? 'productId' AND jsonb_typeof(item->'productId') NOT IN ('string', 'null'))
         OR (item ? 'image' AND jsonb_typeof(item->'image') NOT IN ('string', 'null'))
         OR (item ? 'video' AND jsonb_typeof(item->'video') NOT IN ('string', 'null'))
@@ -251,6 +256,12 @@ BEGIN
     GROUP BY entry->>'id' HAVING count(*) > 1)
   THEN
     RAISE EXCEPTION USING ERRCODE = '22023', MESSAGE = 'Duplicate landing section ID';
+  END IF;
+
+  IF EXISTS (SELECT FROM jsonb_array_elements(p_document->'sections') AS sections(entry)
+    GROUP BY entry->>'type' HAVING count(*) > 1)
+  THEN
+    RAISE EXCEPTION USING ERRCODE = '22023', MESSAGE = 'Duplicate landing section type';
   END IF;
 
   IF EXISTS (
@@ -315,11 +326,16 @@ BEGIN
     END IF;
   END IF;
 
-  -- The recursive visibility pass already removed disabled entries.
-  RETURN jsonb_set(p_section, '{items}', (
+  -- Visibility is filtered first. The renderer applies the limit before checking reel links.
+  RETURN jsonb_set('{"settings":{}}'::jsonb || p_section, '{items}', (
     SELECT coalesce(jsonb_agg(item ORDER BY position), '[]'::jsonb)
     FROM jsonb_array_elements(p_section->'items') WITH ORDINALITY AS items(item, position)
     WHERE position <= item_limit
+      AND (section_type <> 'reels' OR (
+        lower(split_part(item->>'href', '/', 3) COLLATE "C") ~ '^(www\.)?instagram\.com(:0{0,2}443)?$'
+        AND (item->>'href') COLLATE "C" ~* '^https://'
+        AND substring(item->>'href' FROM '^[^/]+//[^/?#]+(/[^?#]*)') COLLATE "C" ~ '^/reel/[A-Za-z0-9_-]+/?$'
+      ))
   ));
 END;
 $$;
@@ -398,8 +414,12 @@ BEGIN
   IF draft.document IS NULL THEN
     RAISE EXCEPTION USING ERRCODE = '22023', MESSAGE = 'Save a landing draft before publishing';
   END IF;
+  PERFORM private.landing_validate_document(draft.document);
 
   snapshot := private.landing_public_node(draft.document);
+  IF jsonb_array_length(snapshot->'sections') = 0 THEN
+    RAISE EXCEPTION USING ERRCODE = '22023', MESSAGE = 'At least one visible landing section is required';
+  END IF;
   snapshot := jsonb_set(snapshot, '{sections}', (
     SELECT coalesce(jsonb_agg(private.landing_public_section(section) ORDER BY position), '[]'::jsonb)
     FROM jsonb_array_elements(snapshot->'sections') WITH ORDINALITY AS sections(section, position)

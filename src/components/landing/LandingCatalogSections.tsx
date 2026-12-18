@@ -88,11 +88,13 @@ export function Finder({ products, limit }: { products: Product[]; limit: number
 
 export function Reviews({ products, items, limit }: { products: Product[]; items: LandingItem[]; limit: number }) {
   const { lang } = useI18n();
-  const { data: reviews = [] } = useApprovedReviews();
   const byProduct = new Map(products.map((product) => [product.id, product]));
-  const selected = items.map((item) => resolveLandingItemProduct(item, products)?.id).filter(Boolean);
-  const approved = reviews.filter((review) => review.isApproved && byProduct.has(review.productId) &&
-    (!items.length || selected.includes(review.productId))).slice(0, limit);
+  const selected = items.length ? items.flatMap((item) => {
+    const product = resolveLandingItemProduct(item, products);
+    return product ? [product.id] : [];
+  }) : undefined;
+  const { data: reviews = [] } = useApprovedReviews(selected, selected ? limit : undefined);
+  const approved = reviews.filter((review) => review.isApproved && byProduct.has(review.productId)).slice(0, limit);
   const ar = lang === "ar";
   return approved.length ? <div className="lb-review-grid">{approved.map((review) => {
     const product = byProduct.get(review.productId)!;

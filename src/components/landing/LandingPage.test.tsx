@@ -20,10 +20,10 @@ const catalog = vi.hoisted(() => ({
 vi.mock("@/lib/db", () => ({
   useProducts: () => ({ data: [catalog.product] }),
   useCategories: () => ({ data: [{ id: "skin", slug: "skin", nameEn: "Skin care", isActive: true, showInCarousel: true, visiblePages: [] }] }),
-  useApprovedReviews: () => ({ data: [
+  useApprovedReviews: (ids?: readonly string[]) => ({ data: [
     { id: "approved", productId: "heel-balm", isApproved: true, rating: 4, comment: "Approved comment", reviewerName: "Visitor" },
     { id: "pending", productId: "heel-balm", isApproved: false, rating: 3, comment: "Pending comment", reviewerName: "Visitor" },
-  ] }),
+  ].filter(({ productId }) => !ids || ids.includes(productId)) }),
   usePriceVisibility: () => ({ data: { global: catalog.hiddenPrices, brands: {} } }),
   useEcommerceGates: () => ({ canAddToCart: !catalog.held }),
   useBrandingLogo: () => ({}),

@@ -5,6 +5,7 @@ import { downloadHiggsfieldImage, higgsfield, type Job, type Quote } from "@/lib
 
 const refusedBeforeSubmission = new Set([
   "quote_expired", "quote_changed", "connection_changed", "not_connected", "reconnect_required", "refresh_in_progress",
+  "generation_setup_failed",
 ]);
 
 export function higgsfieldJobStorageKey(userId: string, productId?: string) {
@@ -58,8 +59,10 @@ export function useHiggsfieldJob(userId: string, productId: string | undefined, 
     remember(quote.id);
     try {
       await generation.mutateAsync(quote);
+      return false;
     } catch (error) {
       if (error instanceof Error && refusedBeforeSubmission.has(error.message)) remember("");
+      return error instanceof Error && error.message === "generation_setup_failed";
     } finally {
       submitting.current = false;
     }

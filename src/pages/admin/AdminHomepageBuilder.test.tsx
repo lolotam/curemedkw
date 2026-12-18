@@ -1,6 +1,7 @@
 ﻿import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
-import { MemoryRouter } from "react-router-dom";
+import { transferableAbortController } from "node:util";
+import { createMemoryRouter, Link, Outlet, RouterProvider } from "react-router-dom";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { I18nPreview } from "@/lib/i18n";
 import { copy, createLandingDocument, readLandingDocument } from "@/lib/landingBuilder";
@@ -23,23 +24,39 @@ const store = {
   publish: vi.mocked(publish), restore: vi.mocked(restoreToDraft),
 };
 
+const editorPath = "/admin/landing/homepage";
+const listPath = "/admin/landing/all";
+
 function renderEditor(lang: "en" | "ar" = "en") {
   const queryClient = new QueryClient();
-  return render(<MemoryRouter future={{ v7_startTransition: true, v7_relativeSplatPath: true }}>
-    <QueryClientProvider client={queryClient}>
-      <I18nPreview lang={lang} setLang={vi.fn()}><AdminHomepageBuilder /></I18nPreview>
-    </QueryClientProvider>
-  </MemoryRouter>);
+  const router = createMemoryRouter([{
+    element: <><aside><Link to="/admin/products">Products</Link></aside><Outlet /></>,
+    children: [
+      { path: editorPath, element: <AdminHomepageBuilder /> },
+      { path: listPath, element: <h1>Landing pages list</h1> },
+      { path: "/admin/products", element: <h1>Products list</h1> },
+    ],
+  }], { initialEntries: [listPath, editorPath, "/admin/products"], initialIndex: 1,
+    future: { v7_relativeSplatPath: true } });
+  render(<QueryClientProvider client={queryClient}>
+    <I18nPreview lang={lang} setLang={vi.fn()}><RouterProvider router={router} future={{ v7_startTransition: true }} /></I18nPreview>
+  </QueryClientProvider>);
+  return router;
 }
 
 beforeEach(() => {
+  // Match Node's Request with a native AbortSignal for data-router navigation in JSDOM.
+  vi.stubGlobal("AbortController", transferableAbortController().constructor);
   vi.clearAllMocks();
   store.draft.mockResolvedValue({ version: 0, document: null });
   store.revisions.mockResolvedValue([]);
   store.save.mockResolvedValue(1);
   store.publish.mockResolvedValue(1);
 });
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  vi.unstubAllGlobals();
+});
 
 const button = (text: string) => screen.getByText(text, { selector: "button" });
 
@@ -84,6 +101,70 @@ it("starts with a draft only, saves explicit edits and confirms publication", as
   fireEvent.click(button("Confirm publish"));
   await screen.findByText("Homepage published.");
   expect(store.publish).toHaveBeenCalledExactlyOnceWith(1);
+});
+
+it.each([
+  { lang: "en", empty: false, notice: "Show at least one section before publishing.", save: "Save draft", publish: "Publish homepage", saved: "Draft saved." },
+  { lang: "ar", empty: true, notice: "اعرض قسم واحد على الأقل قبل النشر.", save: "احفظ المسودة", publish: "انشر الصفحة الرئيسية", saved: "اتحفظت المسودة." },
+] as const)("allows saving an unpublished $lang draft without visible sections", async ({ lang, empty, notice, save, publish, saved }) => {
+  const document = createLandingDocument();
+  document.sections = empty ? [] : [{ ...document.sections[0], enabled: true }];
+  store.draft.mockResolvedValue({ version: 3, document });
+  renderEditor(lang);
+  await screen.findByRole("tab", { name: lang === "ar" ? "الترويسة" : "Header" });
+  if (empty) {
+    fireEvent.mouseDown(screen.getByRole("tab", { name: "الترويسة" }), { button: 0 });
+    fireEvent.click(await screen.findByRole("checkbox", { name: "اعرض الشعار" }));
+  } else {
+    fireEvent.click(screen.getByRole("button", { name: /^Hide ·/ }));
+  }
+  expect(screen.getByText(notice)).toHaveAttribute("role", "status");
+  expect(button(publish)).toBeDisabled();
+  fireEvent.click(button(save));
+  await screen.findByText(saved);
+  expect(button(publish)).toBeDisabled();
+  expect(store.publish).not.toHaveBeenCalled();
+  expect(store.save.mock.calls[0][1]).toHaveProperty("sections",
+    empty ? [] : [expect.objectContaining({ enabled: false })]);
+});
+
+it.each(["sidebar", "editor link", "back", "forward"])("guards dirty navigation via %s", async (source) => {
+  store.draft.mockResolvedValue({ version: 3, document: createLandingDocument() });
+  const router = renderEditor();
+  const title = await screen.findByLabelText("Section title · English");
+  fireEvent.change(title, { target: { value: "Local draft" } });
+
+  const leave = () => {
+    if (source === "back" || source === "forward") {
+      act(() => { void router.navigate(source === "back" ? -1 : 1); });
+    } else {
+      fireEvent.click(screen.getByRole("link", { name: source === "sidebar" ? "Products" : "Landing Pages" }));
+    }
+  };
+  leave();
+  expect(screen.getAllByRole("alertdialog")).toHaveLength(1);
+  fireEvent.click(button("Cancel"));
+  expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
+  expect(router.state.location.pathname).toBe(editorPath);
+  expect(title).toHaveValue("Local draft");
+  expect(store.draft).toHaveBeenCalledOnce();
+
+  leave();
+  fireEvent.click(button("Discard and leave"));
+  await screen.findByRole("heading", { name: source === "back" || source === "editor link" ? "Landing pages list" : "Products list" });
+  expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
+  expect(store.save).not.toHaveBeenCalled();
+});
+
+it("lets the editor navigate after saving the latest changes", async () => {
+  renderEditor();
+  const title = await screen.findByLabelText("Section title · English");
+  fireEvent.change(title, { target: { value: "Local draft" } });
+  fireEvent.click(button("Save draft"));
+  await screen.findByText("Draft saved.");
+  fireEvent.click(screen.getByRole("link", { name: "Products" }));
+  expect(await screen.findByRole("heading", { name: "Products list" })).toBeVisible();
+  expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
 });
 
 it("keeps local edits on conflict and blocks a stale publish", async () => {

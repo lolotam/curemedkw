@@ -39,8 +39,11 @@ export default function CuremedHome() {
   return <>
     <CureMedHomeSeo />
     {isPending
-      ? <p role="status" className="container py-10">{lang === "ar" ? "جارٍ تحميل الصفحة الرئيسية…" : "Loading the homepage…"}</p>
-      : !isError && document?.sections.length ? <LandingPage document={document} /> : <LegacyHome />}
+      ? <SiteLayout brand="curemed" contentReady={false}>
+        <p role="status" className="container py-10">{lang === "ar" ? "جارٍ تحميل الصفحة الرئيسية…" : "Loading the homepage…"}</p>
+      </SiteLayout>
+      : !isError && document?.sections.some((section) => section.enabled)
+        ? <LandingPage document={document} /> : <LegacyHome />}
   </>;
 }
 

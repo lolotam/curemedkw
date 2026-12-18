@@ -339,10 +339,19 @@ function CurrentSearch() {
 }
 
 it("finishes a connection callback once, strips callback parameters, and disconnects", async () => {
+  let binding: { connected: boolean; connectionId?: string; generation: string } = {
+    connected: false, generation: "initial-generation",
+  };
   mockActions({
-    connection: () => ok({ connected: false }),
-    finish: () => ok({ connected: true, connectionId: "new-connection" }),
-    disconnect: () => ok({ connected: false }),
+    connection: () => ok(binding),
+    finish: () => {
+      binding = { connected: true, connectionId: "new-connection", generation: "connected-generation" };
+      return ok(binding);
+    },
+    disconnect: () => {
+      binding = { connected: false, generation: "disconnected-generation" };
+      return ok(binding);
+    },
   });
   renderAdmin(<><HiggsfieldConnection /><CurrentSearch /></>, "/admin/models?tab=image&code=test-code&state=test-state");
   await screen.findByText("CureMed account connected.");
@@ -350,7 +359,48 @@ it("finishes a connection callback once, strips callback parameters, and disconn
   expect(calls("finish")).toEqual([{ action: "finish", code: "test-code", state: "test-state" }]);
   fireEvent.click(screen.getByRole("button", { name: "Disconnect" }));
   await screen.findByText("Connect an account to generate landing page images.");
-  expect(calls("disconnect")).toEqual([{ action: "disconnect" }]);
+  expect(calls("disconnect")).toEqual([{
+    action: "disconnect", expectedConnectionId: "new-connection", expectedGeneration: "connected-generation",
+  }]);
+  fireEvent.click(screen.getByRole("button", { name: "Cancel pending connections" }));
+  await waitFor(() => expect(calls("disconnect")).toHaveLength(2));
+  expect(calls("disconnect")[1]).toEqual({
+    action: "disconnect", expectedConnectionId: null, expectedGeneration: "disconnected-generation",
+  });
+});
+
+it("sends the displayed binding on reconnect and explains how to recover pending jobs", async () => {
+  mockActions({
+    connection: () => ok({ connected: true, connectionId: "seen-binding", generation: "seen-generation" }),
+    connect: () => refused("jobs_require_connection"),
+  });
+  renderAdmin(<HiggsfieldConnection />);
+  await screen.findByText("CureMed account connected.");
+  fireEvent.click(screen.getByRole("button", { name: "Reconnect" }));
+  expect(await screen.findByRole("alert")).toHaveTextContent("Check its status in the draft where it was started");
+  expect(calls("connect")).toEqual([{
+    action: "connect", expectedConnectionId: "seen-binding", expectedGeneration: "seen-generation",
+  }]);
+});
+
+it("retries the same confirmed estimate after MCP setup fails", async () => {
+  let attempt = 0;
+  mockActions({
+    generate: () => ++attempt === 1 ? refused("generation_setup_failed") : job("running"),
+  });
+  renderAdmin(<HiggsfieldBanner productId="product" referenceUrl={reference} onSelect={vi.fn()} />);
+  await enterPrompt();
+  estimate();
+  await confirm();
+  expect(await screen.findByRole("alert")).toHaveTextContent("Retry the same confirmation");
+  expect(screen.getByText("Estimated cost: 3 credits.")).toBeVisible();
+  fireEvent.click(screen.getByRole("button", { name: "Retry confirmation" }));
+  await screen.findByRole("button", { name: "Use in draft" });
+  expect(calls("quote")).toHaveLength(1);
+  expect(calls("generate")).toEqual([
+    { action: "generate", id: "quote-1", credits: 3 },
+    { action: "generate", id: "quote-1", credits: 3 },
+  ]);
 });
 
 it("removes an incomplete callback without exchanging it", async () => {

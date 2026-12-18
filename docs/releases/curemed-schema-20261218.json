@@ -316,9 +316,9 @@
       "ordinal": 31,
       "filename": "20261218000100_landing_builder.sql",
       "path": "supabase/migrations/20261218000100_landing_builder.sql",
-      "gitBlob": "4003ad4d7de7988331ae8a3914b1d5e4d80e3659",
-      "sha256GitBytes": "15af0167d4fb33733d2fdded77e94c77786d8b18120de9a460f7e87147cf20ba",
-      "bytes": 18775,
+      "gitBlob": "fed68bdc0c9072c1f018db285d599ece58faee37",
+      "sha256GitBytes": "715611b8050cdca36642c9a6eb36a1104dbf27a795200aca9ecb8fdaacc80dcc",
+      "bytes": 19915,
       "header": "BEGIN;",
       "activationFunctions": []
     },
@@ -326,9 +326,9 @@
       "ordinal": 32,
       "filename": "20261218000200_curemed_higgsfield.sql",
       "path": "supabase/migrations/20261218000200_curemed_higgsfield.sql",
-      "gitBlob": "6aa520f3ee35b8eece72a89a52d68800d09fe588",
-      "sha256GitBytes": "19f6cb3d370d7553e1ededdf3545a40cf029fbf7e40063fdaad634cdd5086590",
-      "bytes": 2186,
+      "gitBlob": "f84875179e0b3f44501bf8141740cf2d68ed85a9",
+      "sha256GitBytes": "8cb5f9d6ea9a91369d9df4689ad09ddd0884a5503b7fd42b868a390d615b6e97",
+      "bytes": 6812,
       "header": "create table public.curemed_higgsfield_states (",
       "activationFunctions": []
     }

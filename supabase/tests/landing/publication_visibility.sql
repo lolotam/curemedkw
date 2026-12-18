@@ -11,7 +11,10 @@ $$;
 INSERT INTO storage.objects VALUES
   ('landing-media', '00000000-0000-0000-0000-000000000001'),
   ('landing-media', '00000000-0000-0000-0000-000000000002'),
-  ('landing-media', '00000000-0000-0000-0000-000000000003');
+  ('landing-media', '00000000-0000-0000-0000-000000000003'),
+  ('landing-media', '00000000-0000-0000-0000-000000000004'),
+  ('landing-media', '00000000-0000-0000-0000-000000000005'),
+  ('landing-media', '00000000-0000-0000-0000-000000000006');
 
 CREATE FUNCTION pg_temp.draft()
 RETURNS jsonb LANGUAGE sql AS $$
@@ -27,14 +30,29 @@ RETURNS jsonb LANGUAGE sql AS $$
             THEN 'asset:00000000-0000-0000-0000-000000000003'
         END
       )) ORDER BY position) FROM generate_series(1, 27) AS positions(position))
-    ) ORDER BY id))
+    ) ORDER BY id) || '[{
+      "id":"reels","type":"reels","enabled":true,"settings":{"limit":7},"items":[
+        {"id":"hidden","href":"https://instagram.com/reel/hidden","visible":false},
+        {"id":"missing-link","image":"asset:00000000-0000-0000-0000-000000000003",
+          "video":"asset:00000000-0000-0000-0000-000000000004"},
+        {"id":"wrong-host","href":"https://instagram.com.example.invalid/reel/abc"},
+        {"id":"wrong-path","href":"https://instagram.com/Reel/abc"},
+        {"id":"wrong-port","href":"https://instagram.com:444/reel/abc"},
+        {"id":"encoded-slug","href":"https://instagram.com/reel/a%62c"},
+        {"id":"valid-default-port","href":"HTTPS://WWW.INSTAGRAM.COM:00443/reel/abc_1/?igsh=fixture#preview"},
+        {"id":"valid-link","href":"https://instagram.com/reel/def-2",
+          "image":"asset:00000000-0000-0000-0000-000000000006"},
+        {"id":"overflow","href":"https://instagram.com/reel/overflow",
+          "image":"asset:00000000-0000-0000-0000-000000000005"}
+      ]
+    }]'::jsonb)
   FROM (VALUES ('limited', 'hero', '{"limit":2}'::jsonb),
                ('upper', 'banners', '{"limit":24}'),
-               ('invalid', 'picks', '{"limit":2.5}'),
-               ('string', 'picks', '{"limit":"2"}'),
-               ('default', 'brands', '{}'),
-               ('out-of-range', 'brands', '{"limit":25}'),
-               ('minimum', 'hero', '{"limit":1}'),
+               ('invalid', 'spotlight', '{"limit":2.5}'),
+               ('string', 'routine', '{"limit":"2"}'),
+               ('default', 'sets', '{}'),
+               ('out-of-range', 'journal', '{"limit":25}'),
+               ('minimum', 'films', '{"limit":1}'),
                ('categories', 'categories', '{"automatic":true}'),
                ('needs', 'needs', '{"automatic":true}'),
                ('brands', 'brands', '{"automatic":true}'),
@@ -53,14 +71,19 @@ SELECT public.landing_list_revisions()->0->>'id' AS revision \gset
 SELECT pg_temp.assert(public.landing_publish(1) = 1, 'publish current draft');
 SELECT pg_temp.assert(
   jsonb_object_agg(section->>'id', jsonb_array_length(section->'items')) =
-    '{"limited":2,"upper":24,"invalid":8,"string":8,"default":12,"out-of-range":12,"minimum":1,
-      "categories":0,"needs":0,"brands":0,"finder":0,"picks":0,"arrivals":0,"deals":0,"reviews":8,"recent":8}',
+    '{"limited":2,"upper":24,"invalid":8,"string":8,"default":8,"out-of-range":8,"minimum":1,
+      "categories":0,"needs":0,"brands":0,"finder":0,"picks":0,"arrivals":0,"deals":0,
+      "reviews":8,"recent":8,"reels":2}',
   'snapshot drops disabled, overflow and ignored automatic items')
 FROM jsonb_array_elements(public.landing_get_published()->'sections') AS published(section);
 SELECT pg_temp.assert(section->'items'->0->>'id' = '2' AND section->'items'->1->>'id' = '3',
   'snapshot preserves visible item order')
 FROM jsonb_array_elements(public.landing_get_published()->'sections') AS published(section)
 WHERE section->>'id' = 'limited';
+SELECT pg_temp.assert(jsonb_path_query_array(section, '$.items[*].id') = '["valid-default-port","valid-link"]',
+  'reel links are checked after visibility filtering and the item limit')
+FROM jsonb_array_elements(public.landing_get_published()->'sections') AS published(section)
+WHERE section->>'type' = 'reels';
 SELECT pg_temp.assert(public.landing_get_draft()->'document' = pg_temp.draft(), 'full draft retained');
 SELECT pg_temp.assert(public.landing_restore_to_draft(:'revision', 1) = 2, 'restore full revision');
 SELECT pg_temp.assert(public.landing_get_draft()->'document' = pg_temp.draft(), 'full revision retained');
@@ -68,9 +91,17 @@ SELECT pg_temp.assert(public.landing_get_draft()->'document' = pg_temp.draft(), 
 SET LOCAL ROLE anon;
 SET LOCAL request.jwt.claim.sub = '';
 SELECT pg_temp.assert(
-  (SELECT array_agg(name) FROM storage.objects) = ARRAY['00000000-0000-0000-0000-000000000001'],
-  'only the visible asset can be read');
+  (SELECT array_agg(name ORDER BY name) FROM storage.objects) =
+    ARRAY['00000000-0000-0000-0000-000000000001', '00000000-0000-0000-0000-000000000006'],
+  'visible hero and reel assets readable, invalid or overflow reel media private');
 RESET ROLE;
+
+SELECT pg_temp.assert(
+  array_agg(jsonb_array_length(private.landing_public_section(
+    jsonb_set(private.landing_public_node(section), '{type}', '"brands"'))->'items')) = ARRAY[12, 12],
+  'manual brands use the 12-item limit with missing and out-of-range settings')
+FROM jsonb_array_elements(pg_temp.draft()->'sections') AS sections(section)
+WHERE section->>'id' IN ('default', 'out-of-range');
 
 DO $$
 DECLARE

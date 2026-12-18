@@ -23,7 +23,8 @@ type Job = {
   id: string; owner_id: string; connection_id: string; created_at: string;
   status: string; provider_ids: string[]; outputs: string[];
 };
-type ConnectionRow = { connection_id: string; sealed: string };
+type ConnectionRow = { connection_id: string | null; sealed: string | null; generation: string };
+type ExpectedBinding = { p_generation: string; p_connection_id: string | null };
 class Refusal extends Error {}
 
 const since = (ms = 0) => new Date(Date.now() + ms).toISOString();
@@ -35,6 +36,12 @@ const requireId = (value: unknown) => {
   if (typeof value !== "string" || !uuid.test(value)) throw new Refusal("invalid_request");
   return value;
 };
+function expectedBinding(body: Record<string, unknown>): ExpectedBinding {
+  return {
+    p_generation: requireId(body.expectedGeneration),
+    p_connection_id: body.expectedConnectionId === null ? null : requireId(body.expectedConnectionId),
+  };
+}
 function read<T>(result: { data: T; error: unknown }): T {
   if (result.error) throw new Error("Database request failed");
   return result.data;
@@ -45,6 +52,8 @@ function publicJob(job: Job) {
 }
 
 const imageTypes = new Set(["image/jpeg", "image/png", "image/webp", "image/avif", "image/gif", "image/svg+xml"]);
+const retryableDatabaseStatus = new Set([0, 408, 429, 502, 503, 504]);
+const retryableDatabaseCode = new Set(["40001", "40P01", "55P03", "57014"]);
 
 async function downloadImage(fetcher: typeof fetch, url: URL, headers: Record<string, string>) {
   const result = await fetcher(url, { redirect: "error", signal: AbortSignal.timeout(25_000) });
@@ -70,12 +79,22 @@ async function downloadImage(fetcher: typeof fetch, url: URL, headers: Record<st
 
 export function createHandler(db: SupabaseClient, configuration: () => Config, fetcher = fetch, identify = adminCallerId) {
   const connection = () => db.from(tables.connection);
-  const loadConnection = async (): Promise<ConnectionRow | null> =>
-    read(await connection().select("connection_id,sealed").eq("singleton", true).maybeSingle());
+  const loadConnection = async (): Promise<ConnectionRow> => {
+    const row = read(await connection().select("connection_id,sealed,generation").eq("singleton", true).single());
+    if (!row) throw new Error("Connection state missing");
+    return row;
+  };
+
+  async function changeConnection(expected: ExpectedBinding, id: string | null, sealed: string | null) {
+    const result = read(await db.rpc("curemed_higgsfield_change_connection", {
+      ...expected, p_new_connection_id: id, p_sealed: sealed,
+    }));
+    if (result !== "ok") throw new Refusal(result);
+  }
 
   async function client(config: Config, expectedConnection?: string) {
     const stored = await loadConnection();
-    if (!stored) throw new Refusal("not_connected");
+    if (!stored.connection_id || !stored.sealed) throw new Refusal("not_connected");
     if (expectedConnection && stored.connection_id !== expectedConnection) throw new Refusal("connection_changed");
     const crypt = await vault(config.key);
     let credential = await crypt.open<Connection>(stored.sealed, stored.connection_id);
@@ -98,7 +117,7 @@ export function createHandler(db: SupabaseClient, configuration: () => Config, f
         await connection().update({ refresh_lease: null, refresh_until: null }).eq("refresh_lease", lease);
       }
     }
-    return { call: mcp(fetcher, credential.tokens.access), id: stored.connection_id };
+    return { ...mcp(fetcher, credential.tokens.access), id: stored.connection_id };
   }
 
   async function reference(config: Config, productId: unknown, input: unknown) {
@@ -113,6 +132,25 @@ export function createHandler(db: SupabaseClient, configuration: () => Config, f
 
   async function getJob(id: string, owner: string): Promise<Job | null> {
     return read(await db.from(tables.jobs).select("*").eq("id", id).eq("owner_id", owner).maybeSingle()) as Job | null;
+  }
+
+  async function saveSubmission(id: string, owner: string, update: Partial<Job>) {
+    const attempts = update.provider_ids?.length ? 3 : 1;
+    for (let attempt = 0; attempt < attempts; attempt++) {
+      try {
+        const { data, error, status } = await db.from(tables.jobs).update(update).eq("id", id)
+          .eq("owner_id", owner).eq("status", "submitting").select("*").maybeSingle();
+        if (error) {
+          if (retryableDatabaseStatus.has(status) || retryableDatabaseCode.has(error.code) || error.code.startsWith("08")) continue;
+          break;
+        }
+        const saved = (data as Job | null) ?? await getJob(id, owner);
+        if (saved) return publicJob(saved);
+      } catch {
+        // Retry recording the same receipt if the write or its response was lost.
+      }
+    }
+    throw new Error("Generation receipt storage failed");
   }
 
   async function modelRequest(config: Config, body: Record<string, unknown>, owner: string) {
@@ -170,20 +208,28 @@ export function createHandler(db: SupabaseClient, configuration: () => Config, f
     switch (body.action) {
       case "connection": {
         const stored = await loadConnection();
-        return { connected: !!stored, connectionId: stored?.connection_id };
+        return { connected: !!stored.connection_id, connectionId: stored.connection_id ?? undefined, generation: stored.generation };
       }
       case "connect": {
         const callback = callbackUrl(config.callback);
         if (!callback) throw new Refusal("not_configured");
+        const expected = expectedBinding(body);
+        const binding = await loadConnection();
+        if (binding.generation !== expected.p_generation || binding.connection_id !== expected.p_connection_id) {
+          throw new Refusal("connection_changed");
+        }
+        if (read(await db.rpc("curemed_higgsfield_has_recoverable_jobs", { p_connection_id: binding.connection_id }))) {
+          throw new Refusal("jobs_require_connection");
+        }
         const crypt = await vault(config.key);
         const state = randomString();
         const verifier = randomString();
         const pending = await startOAuth(fetcher, callback.href, state, verifier);
-        read(await db.from(tables.states).delete().lt("expires_at", since()));
-        read(await db.from(tables.states).insert({
-          id: state, owner_id: owner, expires_at: since(600_000),
-          sealed: await crypt.seal({ verifier, client: pending.client, callback: callback.href }, state + owner),
+        const saved = read(await db.rpc("curemed_higgsfield_store_state", {
+          ...expected, p_id: state, p_owner_id: owner, p_expires_at: since(600_000),
+          p_sealed: await crypt.seal({ verifier, client: pending.client, callback: callback.href, expected }, state + owner),
         }));
+        if (saved !== "ok") throw new Refusal(saved);
         return { url: pending.url };
       }
       case "finish": {
@@ -193,19 +239,19 @@ export function createHandler(db: SupabaseClient, configuration: () => Config, f
           .gt("expires_at", since()).select("sealed").maybeSingle());
         if (!state) throw new Refusal("oauth_failed");
         const crypt = await vault(config.key);
-        const pending = await crypt.open<{ verifier: string; client: OAuthClient; callback: string }>(state.sealed, body.state + owner);
+        const pending = await crypt.open<{ verifier: string; client: OAuthClient; callback: string; expected: ExpectedBinding }>(
+          state.sealed, body.state + owner,
+        );
         if (callbackUrl(config.callback)?.href !== pending.callback) throw new Refusal("oauth_failed");
         const tokens = await exchange(fetcher, pending.client, {
           grant_type: "authorization_code", code: body.code, code_verifier: pending.verifier, redirect_uri: pending.callback,
         });
         const id = crypto.randomUUID();
-        read(await connection().upsert({ singleton: true, connection_id: id,
-          sealed: await crypt.seal({ client: pending.client, tokens }, id), refresh_lease: null, refresh_until: null }));
+        await changeConnection(pending.expected, id, await crypt.seal({ client: pending.client, tokens }, id));
         return { connected: true, connectionId: id };
       }
       case "disconnect":
-        read(await db.from(tables.states).delete().eq("owner_id", owner));
-        read(await connection().delete().eq("singleton", true));
+        await changeConnection(expectedBinding(body), null, null);
         return { connected: false };
       case "models": {
         const after = body.after;
@@ -225,14 +271,22 @@ export function createHandler(db: SupabaseClient, configuration: () => Config, f
         if (!quote) throw new Refusal("quote_expired");
         if (body.credits !== quote.credits) throw new Refusal("quote_changed");
         const provider = await client(config, quote.connection_id);
-        const reserved = read(await db.from(tables.jobs).upsert({
-          id, owner_id: owner, connection_id: provider.id, status: "submitting",
-        }, { onConflict: "id", ignoreDuplicates: true }).select("*").maybeSingle()) as Job | null;
-        if (!reserved) {
+        try {
+          await provider.initialize();
+        } catch {
+          const existing = await getJob(id, owner);
+          if (existing) return publicJob(existing);
+          throw new Refusal("generation_setup_failed");
+        }
+        const reserved = read(await db.rpc("curemed_higgsfield_reserve_job", {
+          p_id: id, p_owner_id: owner, p_connection_id: provider.id,
+        }));
+        if (reserved === "existing") {
           const existing = await getJob(id, owner);
           if (!existing) throw new Error("Generation reservation failed");
           return publicJob(existing);
         }
+        if (reserved !== "reserved") throw new Refusal(reserved);
 
         let update: Partial<Job> = { status: "unknown" };
         try {
@@ -243,8 +297,7 @@ export function createHandler(db: SupabaseClient, configuration: () => Config, f
         } catch {
           // A paid tool call can fail after the provider has accepted it.
         }
-        const saved = read(await db.from(tables.jobs).update(update).eq("id", id).select("*").single()) as Job;
-        return publicJob(saved);
+        return await saveSubmission(id, owner, update);
       }
       case "download": {
         const job = await getJob(requireId(body.id), owner);

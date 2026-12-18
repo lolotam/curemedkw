@@ -12,7 +12,8 @@ export type QuoteInput = {
   reference?: string; productId?: string; role?: ReferenceRole["role"];
 };
 export type Action =
-  | { action: "connection" | "connect" | "disconnect" }
+  | { action: "connection" }
+  | { action: "connect" | "disconnect"; expectedConnectionId: string | null; expectedGeneration: string }
   | { action: "finish"; code: string; state: string }
   | { action: "models"; after?: string }
   | { action: "model"; model: string }
@@ -77,6 +78,6 @@ export async function downloadHiggsfieldImage(id: string, index: number) {
   return new File([data], `higgsfield-${id}-${index + 1}.${extensions[type]}`, { type });
 }
 
-export type HiggsfieldConnectionState = { connected: boolean; connectionId?: string };
+export type HiggsfieldConnectionState = { connected: boolean; connectionId?: string; generation: string };
 export const connectionKey = ["curemed-higgsfield", "connection"] as const;
 export const getHiggsfieldConnection = () => higgsfield<HiggsfieldConnectionState>({ action: "connection" });

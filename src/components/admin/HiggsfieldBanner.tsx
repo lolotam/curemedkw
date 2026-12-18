@@ -75,6 +75,8 @@ function BannerForm({ userId, productId, referenceUrl, onSelect }: Props & { use
       case "unsupported_reference": return text("This model requires media the editor cannot provide. Choose a different model.", "يتطلب هذا النموذج وسائط لا يدعمها المحرّر. اختر نموذجًا آخر.");
       case "svg_output_with_reference": return text("SVG output does not support reference images. Choose another output format or omit the reference image.", "لا يدعم إخراج SVG الصور المرجعية. اختر صيغة إخراج أخرى أو تابع بدون صورة مرجعية.");
       case "refresh_in_progress": return text("The connection is refreshing. Check generation status again shortly.", "جارٍ تجديد الاتصال. تحقّق من حالة التوليد بعد قليل.");
+      case "generation_setup_failed": return text("Higgsfield could not prepare this request. Retry the same confirmation while the estimate is valid.",
+        "تعذّر على Higgsfield تجهيز الطلب. أعد محاولة التأكيد نفسه ما دام التقدير صالحًا.");
       case "invalid_settings": return text("Check the required model settings and allowed values.", "راجع إعدادات النموذج المطلوبة والقيم المسموح بها.");
       case "quote_expired": return text("This quote expired. Request a new estimate.", "انتهت صلاحية التسعيرة. اطلب تقديرًا جديدًا.");
       case "connection_changed": return text("The original Higgsfield connection changed.", "تغيّر اتصال Higgsfield الأصلي.");
@@ -113,8 +115,8 @@ function BannerForm({ userId, productId, referenceUrl, onSelect }: Props & { use
       setInputError(true);
       return;
     }
-    setQuote(undefined);
-    await submit(quote);
+    const retrySetup = await submit(quote);
+    if (!retrySetup) setQuote(undefined);
   }
 
   const quoteError = svgOutputWithReference ? "svg_output_with_reference" : estimate.error?.message;
@@ -219,7 +221,9 @@ function BannerForm({ userId, productId, referenceUrl, onSelect }: Props & { use
             {estimate.isPending ? text("Estimating…", "جارٍ حساب التكلفة…") : text("Estimate cost", "احسب التكلفة")}
           </Button>
           {quote && <Button type="button" disabled={busy || !!jobId} onClick={() => void generate()}>
-            {text("Confirm and generate", "أكّد وولّد الصورة")}
+            {generation.error?.message === "generation_setup_failed" && generation.variables?.id === quote.id
+              ? text("Retry confirmation", "أعد محاولة التأكيد")
+              : text("Confirm and generate", "أكّد وولّد الصورة")}
           </Button>}
         </div>
         {quote && <p role="status">
@@ -248,6 +252,9 @@ function BannerForm({ userId, productId, referenceUrl, onSelect }: Props & { use
               ? text("Submission unconfirmed. Check this job before ordering another image.", "لم يتأكد إرسال الطلب. تحقّق منه قبل طلب صورة أخرى.")
               : text("Generation in progress…", "جارٍ توليد الصورة…")}
         </p>
+        {jobState === "unknown" && <p className="text-sm">
+          {text("If the result stays unavailable, give support this request ID:", "إذا ظلت النتيجة غير متاحة، أرسل معرّف الطلب إلى الدعم:")} <code>{jobId}</code>
+        </p>}
         {job.error && <p role="alert">{unavailable(job.error.message)}</p>}
         <div className="flex flex-wrap gap-2">
           {(job.isError || submissionUnconfirmed) && <Button type="button" variant="outline" disabled={job.isFetching} onClick={() => void job.refetch()}>

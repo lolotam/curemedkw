@@ -1,6 +1,6 @@
 ﻿import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
-import { MemoryRouter } from "react-router-dom";
+import { Link, MemoryRouter } from "react-router-dom";
 import { afterEach, expect, it, vi } from "vitest";
 import { getPublished } from "@/lib/landingStore";
 import { createLandingDocument } from "@/lib/landingBuilder";
@@ -25,9 +25,9 @@ vi.mock("@/components/landing/LandingPage", () => ({
   },
 }));
 vi.mock("@/components/site/SiteLayout", () => ({
-  SiteLayout: ({ children }: { children: React.ReactNode }) => {
-    useRevealStorefront(true);
-    return <main>{children}</main>;
+  SiteLayout: ({ children, contentReady = true }: { children: React.ReactNode; contentReady?: boolean }) => {
+    useRevealStorefront(contentReady);
+    return <><header><nav><Link to="/about">About</Link></nav></header><main>{children}</main></>;
   },
 }));
 vi.mock("@/components/site/Seo", () => ({
@@ -56,7 +56,9 @@ function renderHome(container?: HTMLElement) {
   return cache;
 }
 
-it.each([null, { schemaVersion: 2 }, { ...createLandingDocument(), sections: [] }, new Error("RPC unavailable")])(
+const hidden = createLandingDocument();
+hidden.sections.forEach((section) => { section.enabled = false; });
+it.each([null, { schemaVersion: 2 }, { ...createLandingDocument(), sections: [] }, hidden, new Error("RPC unavailable")])(
   "renders the legacy home when the published snapshot cannot be used",
   async (response) => {
     if (response instanceof Error) published.mockRejectedValue(response);
@@ -67,6 +69,19 @@ it.each([null, { schemaVersion: 2 }, { ...createLandingDocument(), sections: [] 
     expect(screen.queryByText("Published builder homepage")).not.toBeInTheDocument();
   },
 );
+
+it("keeps storefront navigation visible while the homepage query is pending without a server preview", async () => {
+  let finish: (value: null) => void;
+  published.mockImplementation(() => new Promise((resolve) => { finish = resolve; }));
+  renderHome();
+  expect(screen.getByRole("navigation")).toBeVisible();
+  expect(screen.getByRole("link", { name: "About" })).toHaveAttribute("href", "/about");
+  expect(screen.getByRole("status")).toHaveTextContent("Loading the homepage…");
+  expect(screen.queryByText("Legacy hero")).not.toBeInTheDocument();
+  await act(async () => finish(null));
+  expect(await screen.findByText("Legacy hero")).toBeVisible();
+  expect(screen.getByRole("navigation")).toBeVisible();
+});
 
 it.each(["published", "empty", "error"])("retains server preview and SEO until the query finishes %s", async (outcome) => {
   let settle: () => void;

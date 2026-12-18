@@ -166,13 +166,17 @@ export function mcp(fetcher: typeof fetch, token: string) {
     throw new Error("Invalid Higgsfield response");
   }
 
-  return async <Name extends keyof Tools>(name: Name, args: Tools[Name]) => {
+  async function initialize() {
     if (!initialized) {
       const result = await post("initialize", { protocolVersion: protocol, capabilities: {}, clientInfo: { name: "CureMed", version: "1.0.0" } }, ++counter);
       if (typeof result.protocolVersion === "string") protocol = result.protocolVersion;
       await post("notifications/initialized");
       initialized = true;
     }
+  }
+
+  async function call<Name extends keyof Tools>(name: Name, args: Tools[Name]) {
+    await initialize();
     const result = await post("tools/call", { name, arguments: args }, ++counter);
     if (result.isError) throw new Error("Higgsfield tool failed");
     let payload = record(result.structuredContent);
@@ -186,5 +190,7 @@ export function mcp(fetcher: typeof fetch, token: string) {
     if (Object.keys(payload).length === 1 && payload.result && typeof payload.result === "object") payload = record(payload.result);
     if (!Object.keys(payload).length || (payload.error && payload.submitted !== false)) throw new Error("Higgsfield tool returned no usable result");
     return payload;
-  };
+  }
+
+  return { initialize, call };
 }
