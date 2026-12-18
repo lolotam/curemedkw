@@ -66,6 +66,16 @@ python -B -m unittest discover -s scripts/tests -p 'test_curemed_app_deployment.
 - In two admin sessions, verify a stale disconnect cannot remove a newer connection and an earlier OAuth attempt cannot restore a disconnected account. Finish recoverable work before replacing a connection.
 - A setup failure before submission permits retry of the same confirmation. After possible provider acceptance, never resubmit to obtain a receipt. If provider IDs never arrive or all receipt writes fail, retain the quote ID and timestamp for provider support and reconcile billing before considering a new request.
 
+### Diagnosing a failed Higgsfield callback
+
+Heavy authentication follow-up to #60. Waleed selected Astra 6.3 planning, Sol 6.2 implementation and Carbon High review. Scope is failure diagnostics for the existing OAuth finish action. No database change, generation, credential rotation or storefront deployment is needed.
+
+After review and owner approval, deploy only the compatible curemed-higgsfield function. Confirm the deployed provider still supports Clerk. Start a **fresh** Connect attempt from Image Models. Let the account owner complete consent. Never copy a callback URL into a ticket, replay an authorization code or collect request and response bodies.
+
+For a failed finish, inspect only the diagnostic stage and HTTP status. An absent status means no relevant HTTP response was recorded. A successful HTTP status can still accompany an invalid provider payload. Check the reported stage before changing credentials or retrying. A successful finish should emit no failure diagnostic. Verify the saved connection and load the image model catalog without starting a generation.
+
+If reverting this diagnostic change, retain the Clerk-compatible implementation from #60 or later and preserve all encrypted bindings and job receipts.
+
 ## Rollback rehearsal
 
 Pause staging publication and generation first. For content recovery, restore a known-good revision into the draft, verify it in preview, then explicitly confirm publication. To rehearse return to the legacy homepage after a first publish, roll back the app to the recorded compatible build and verify the legacy renderer and shopper journeys. Keep compatible additive schema and media during an app rollback.
