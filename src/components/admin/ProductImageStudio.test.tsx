@@ -1079,9 +1079,9 @@ describe("Product image studio", () => {
     click("Generate · 6 credits");
     expect(await row("Prompt 1 result").findByRole("img", { name: "Generated image 1" })).toBeVisible();
     expect(row("Prompt 2 result").getByText(/Submission could not be verified/)).toBeVisible();
-    expect(screen.getByText("1 of 2 complete")).toBeVisible();
+    expect(await screen.findByText("1 of 2 complete")).toBeVisible();
     // While a row is unresolved only the warned dismissal is offered.
-    expect(screen.getByRole("button", { name: "Dismiss results and start over" })).toBeEnabled();
+    expect(await screen.findByRole("button", { name: "Dismiss results and start over" })).toBeEnabled();
     expect(screen.queryByRole("button", { name: "New draft with failed prompts" })).toBeNull();
     click("Dismiss results and start over");
     const dialog = await screen.findByRole("dialog", { name: "Dismiss unresolved requests?" });
