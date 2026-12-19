@@ -1,4 +1,6 @@
 import { useAdminText } from "@/lib/adminText";
+import { productLandingAssets } from "@/lib/productLandingAssets";
+import { useI18n } from "@/lib/i18n";
 import { useRef, useState } from "react";
 import { ArrowLeft, ArrowRight, Layout, Plus, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -7,10 +9,13 @@ import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { uploadProductImage, type BrandKey } from "@/lib/db";
 import {
-  LANDING_THEMES,
+  DEFAULT_LANDING_THEME_OPTION,
   NO_LANDING_THEME,
   findLandingTheme,
-  resolveLandingAssets,
+  findProductLandingTheme,
+  landingThemeDescription,
+  landingThemeLabel,
+  landingThemeOptionsForBrand,
   type LandingAssets,
   type LandingSection,
 } from "@/lib/landingThemes";
@@ -22,6 +27,7 @@ interface Props {
   assets: LandingAssets;
   brand: BrandKey;
   productSlug: string;
+  savedSlug?: string;
   onThemeChange: (theme: string) => void;
   onAssetsChange: (assets: LandingAssets) => void;
 }
@@ -31,29 +37,31 @@ const ASPECT_CLASS: Record<LandingSection["aspect"], string> = {
   "1/1": "aspect-square",
 };
 
-// Radix rejects an empty-string SelectItem value, so "no theme" needs a
-// sentinel in the dropdown that maps back to the stored empty string.
-const DEFAULT_OPTION = "__default__";
-
 export function LandingThemeCard({
   theme,
   assets,
   brand,
   productSlug,
+  savedSlug,
   onThemeChange,
   onAssetsChange,
 }: Props) {
   const tr = useAdminText();
-  const selected = findLandingTheme(theme);
+  const { lang } = useI18n();
+  const options = landingThemeOptionsForBrand(brand);
+  const selected = findProductLandingTheme(theme, brand);
+  const displayedAssets = productLandingAssets(selected, brand, savedSlug ?? "", assets);
+  // A style the brand cannot use (saved before the brand was restricted)
+  // renders as the default page; say so instead of showing an empty dropdown.
+  const unavailable = !selected && theme ? findLandingTheme(theme) : null;
 
   const setSection = (sectionId: string, urls: string[]) =>
     onAssetsChange({ ...assets, [sectionId]: urls });
 
   const selectTheme = (next: string) => {
-    onThemeChange(next);
-    // Switching themes would otherwise leave URLs for sections that no longer
-    // exist, which the storefront ignores but which quietly grow the row.
-    onAssetsChange(resolveLandingAssets(findLandingTheme(next), assets));
+    // Uploads are kept on every switch, including back to the default page:
+    // all styles share the same section keys, so nothing becomes orphaned.
+    onThemeChange(next === DEFAULT_LANDING_THEME_OPTION ? NO_LANDING_THEME : next);
   };
 
   return (
@@ -66,26 +74,31 @@ export function LandingThemeCard({
       <div className="space-y-1.5">
         <Label className="text-xs">{tr("Page layout")}</Label>
         <Select
-          value={selected ? selected.id : DEFAULT_OPTION}
-          onValueChange={(v) => selectTheme(v === DEFAULT_OPTION ? NO_LANDING_THEME : v)}
+          value={selected ? selected.id : DEFAULT_LANDING_THEME_OPTION}
+          onValueChange={selectTheme}
         >
-          <SelectTrigger>
+          <SelectTrigger aria-label={tr("Page layout")}>
             <SelectValue />
           </SelectTrigger>
           <SelectContent>
-            <SelectItem value={DEFAULT_OPTION}>{tr("Default product page")}</SelectItem>
-            {LANDING_THEMES.map((themeOption) => (
+            <SelectItem value={DEFAULT_LANDING_THEME_OPTION}>{tr("Default product page")}</SelectItem>
+            {options.map((themeOption) => (
               <SelectItem key={themeOption.id} value={themeOption.id}>
-                {themeOption.label}
+                {landingThemeLabel(themeOption, lang)}
               </SelectItem>
             ))}
           </SelectContent>
         </Select>
         <p className="text-[11px] text-muted-foreground">
           {selected
-            ? selected.description
+            ? landingThemeDescription(selected, lang)
             : tr("The standard two-column product page with gallery, price and details.")}
         </p>
+        {unavailable && (
+          <p className="text-[11px] text-destructive">
+            {landingThemeLabel(unavailable, lang)} — {tr("this saved style isn't available for this brand, so the product shows the default page. Saving resets it to Default.")}
+          </p>
+        )}
       </div>
 
       {selected && (
@@ -97,7 +110,7 @@ export function LandingThemeCard({
             <SectionUploader
               key={section.id}
               section={section}
-              urls={assets[section.id] ?? []}
+              urls={displayedAssets[section.id] ?? []}
               brand={brand}
               productSlug={productSlug}
               onChange={(urls) => setSection(section.id, urls)}
@@ -213,7 +226,7 @@ function SectionUploader({
               <span className="absolute top-1 left-1 rounded bg-black/60 px-1.5 py-0.5 text-[10px] font-bold text-white">
                 {i + 1}
               </span>
-              <div className="absolute inset-0 flex items-center justify-center gap-1 bg-black/55 opacity-0 transition-opacity group-hover:opacity-100">
+              <div className="absolute inset-x-0 bottom-0 flex flex-wrap items-center justify-center gap-1 bg-black/55 py-1 transition-opacity [@media(hover:hover)]:opacity-0 group-hover:opacity-100 group-focus-within:opacity-100">
                 {section.max > 1 && (
                   <>
                     <Button
@@ -221,7 +234,7 @@ function SectionUploader({
                       size="icon"
                       variant="secondary"
                       className="h-7 w-7"
-                      disabled={i === 0}
+                      disabled={busy || i === 0}
                       onClick={() => move(i, i - 1)}
                       title={tr("Move earlier")}
                     >
@@ -232,7 +245,7 @@ function SectionUploader({
                       size="icon"
                       variant="secondary"
                       className="h-7 w-7"
-                      disabled={i === urls.length - 1}
+                      disabled={busy || i === urls.length - 1}
                       onClick={() => move(i, i + 1)}
                       title={tr("Move later")}
                     >
@@ -245,6 +258,7 @@ function SectionUploader({
                   size="icon"
                   variant="destructive"
                   className="h-7 w-7"
+                  disabled={busy}
                   onClick={() => onChange(urls.filter((_, idx) => idx !== i))}
                   title={tr("Remove")}
                 >

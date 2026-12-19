@@ -27,7 +27,7 @@ const data = vi.hoisted(() => {
   return {
     products, users,
     categories: [{ id: "fixture-category", nameEn: "Fixture category", nameAr: "فئة", sortOrder: 0 }],
-    remove: vi.fn(), bulkRemove: vi.fn(), update: vi.fn().mockResolvedValue(undefined),
+    remove: vi.fn(), bulkRemove: vi.fn(), bulkStyle: vi.fn(), update: vi.fn().mockResolvedValue(undefined),
     role: vi.fn().mockResolvedValue(undefined), block: vi.fn().mockResolvedValue(undefined),
     notify: vi.fn().mockResolvedValue(undefined),
   };
@@ -38,6 +38,7 @@ vi.mock("@/lib/db", () => ({
   useCategories: () => ({ data: data.categories }),
   useDeleteProduct: () => ({ mutate: data.remove }),
   useBulkDeleteProducts: () => ({ mutate: data.bulkRemove }),
+  useBulkUpdateLandingTheme: () => ({ mutate: data.bulkStyle, isPending: false }),
   useUpdateProduct: () => ({ mutateAsync: data.update }),
   useAdminUsers: () => ({ data: data.users }),
   useToggleAdminRole: () => ({ mutateAsync: data.role }),

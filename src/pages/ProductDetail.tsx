@@ -18,7 +18,15 @@ import { AddToCartButton } from "@/components/site/AddToCartButton";
 import { useAdminSession } from "@/lib/admin";
 import { ImageZoom } from "@/components/site/ImageZoom";
 import { ProductLanding } from "@/components/site/ProductLanding";
-import { findLandingTheme, resolveLandingAssets } from "@/lib/landingThemes";
+import { FlexitolProductLanding } from "@/components/site/FlexitolProductLanding";
+import {
+  descriptionSnippet,
+  galleryImages,
+  isFlexitolThemeId,
+  resolveFlexitolVariant,
+} from "@/components/site/FlexitolLandingContent";
+import { findProductLandingTheme, resolveLandingAssets } from "@/lib/landingThemes";
+import { productLandingAssets } from "@/lib/productLandingAssets";
 
 export default function ProductDetail() {
   const { brand: brandSlug, slug } = useParams<{ brand: string; slug: string }>();
@@ -86,7 +94,7 @@ export default function ProductDetail() {
       includeOffer: priceKnownPublic && salesOpen,
     });
   const related = brandList.filter((p) => p.id !== product.id).slice(0, 4);
-  const images = [product.mainImage, ...product.gallery.filter((g) => g !== product.mainImage)];
+  const images = galleryImages(product.mainImage, product.gallery);
   const isAr = lang === "ar";
   const name = isAr && product.nameAr ? product.nameAr : product.name;
   const shortDesc =
@@ -94,19 +102,52 @@ export default function ProductDetail() {
   const longDesc =
     isAr && product.longDescriptionAr ? product.longDescriptionAr : product.longDescription;
 
+  const landingTheme = findProductLandingTheme(product.landingTheme, product.brand);
+  const flexitolVariant = resolveFlexitolVariant(landingTheme?.id, product.brand);
+  const copy = (shortDesc || longDesc || "").toString();
+  const description = flexitolVariant ? descriptionSnippet(copy) : copy;
+  const seo = (
+    <Seo
+      title={productTitle(name, meta.name, product.size)}
+      description={(description || `${name} by ${meta.name}, available at Curemed Kuwait.`).replace(/\s+/g, " ").slice(0, 160)}
+      path={canonicalPath}
+      image={product.mainImage}
+      ogType="product"
+      jsonLd={productJsonLd(name, images, description.slice(0, 500))}
+    />
+  );
+
   // Long-form landing layout, chosen per product in the admin product editor.
-  const landingTheme = findLandingTheme(product.landingTheme);
-  if (landingTheme) {
+  // The resolver is brand-aware, so a style stored for another brand never
+  // renders. A Flexitol style additionally has to pass the local brand check
+  // and is never handed to the legacy layout.
+  if (landingTheme && flexitolVariant) {
+    const assets = productLandingAssets(landingTheme, product.brand, product.slug, product.landingAssets);
+    const gallery = galleryImages(product.mainImage, [
+      ...images, ...assets.howToUse, ...assets.benefits, ...assets.highlights, ...assets.ingredients, ...assets.reviews,
+    ]);
     return (
       <SiteLayout brand={meta.themeAttr}>
-        <Seo
-          title={productTitle(name, meta.name, product.size)}
-          description={(shortDesc || longDesc || `${name} by ${meta.name}, available at Curemed Kuwait.`).toString().replace(/\s+/g, " ").slice(0, 160)}
-          path={canonicalPath}
-          image={product.mainImage}
-          ogType="product"
-          jsonLd={productJsonLd(name, images, (shortDesc || longDesc || "").toString().slice(0, 500))}
-        />
+        {seo}
+        <div className="pb-28 lg:pb-0">
+          <FlexitolProductLanding
+            key={product.id}
+            variant={flexitolVariant}
+            product={product}
+            meta={meta}
+            images={gallery}
+            priceHidden={priceHidden}
+            related={related}
+            assets={assets}
+          />
+        </div>
+      </SiteLayout>
+    );
+  }
+  if (landingTheme && !isFlexitolThemeId(landingTheme.id)) {
+    return (
+      <SiteLayout brand={meta.themeAttr}>
+        {seo}
         <div className="pb-28 lg:pb-0">
           <ProductLanding
             product={product}
@@ -139,14 +180,7 @@ export default function ProductDetail() {
 
   return (
     <SiteLayout brand={meta.themeAttr}>
-      <Seo
-        title={productTitle(name, meta.name, product.size)}
-        description={(shortDesc || longDesc || `${name} by ${meta.name}, available at Curemed Kuwait.`).toString().replace(/\s+/g, " ").slice(0, 160)}
-        path={canonicalPath}
-        image={product.mainImage}
-        ogType="product"
-        jsonLd={productJsonLd(name, images, (shortDesc || longDesc || "").toString().slice(0, 500))}
-      />
+      {seo}
       <div className="bg-brand-soft border-b border-border/40">
         <div className="container py-3 text-xs sm:text-sm text-muted-foreground flex items-center gap-2">
           <Link to={`/${meta.slug}`} className="inline-flex items-center gap-1 hover:text-brand shrink-0"><ArrowLeft className="h-4 w-4 rtl:rotate-180" /> <span className="hidden sm:inline">{meta.name}</span></Link>

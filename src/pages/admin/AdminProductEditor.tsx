@@ -31,6 +31,7 @@ import { logOperation } from "@/lib/logs";
 import { convertAndUploadImage } from "@/lib/imageConvert";
 import { ProductImageStudio } from "@/components/admin/ProductImageStudio";
 import { LandingThemeCard } from "@/components/admin/LandingThemeCard";
+import { normalizeLandingThemeForBrand } from "@/lib/landingThemes";
 
 const BLANK = (brand: BrandKey = "flexitol"): Omit<Product, "id" | "slug" | "createdAt" | "updatedAt"> => ({
   brand,
@@ -68,23 +69,28 @@ const DRAFT_KEY = (id: string) => `lov:product-draft:${id}`;
 
 type FormState = ReturnType<typeof BLANK>;
 
-function loadDraft(id: string): FormState | null {
+function loadDraft(id: string, saved?: FormState): FormState | null {
   try {
     const raw = localStorage.getItem(DRAFT_KEY(id));
     if (!raw) return null;
     const parsed = JSON.parse(raw);
     // Drafts are serialised before the current field set existed, so merge over
     // a blank form: a stale draft must not leave newer fields undefined.
-    if (parsed && typeof parsed === "object") return { ...BLANK(), ...parsed } as FormState;
+    if (parsed && typeof parsed === "object") {
+      const { styleEdited, ...fields } = parsed;
+      // The table can change the style while an unrelated draft is saved.
+      if (saved && !styleEdited && fields.brand === saved.brand) fields.landingTheme = saved.landingTheme;
+      return { ...BLANK(), ...fields } as FormState;
+    }
   } catch {
     // ignore
   }
   return null;
 }
 
-function saveDraft(id: string, form: FormState) {
+function saveDraft(id: string, form: FormState, styleEdited: boolean) {
   try {
-    localStorage.setItem(DRAFT_KEY(id), JSON.stringify(form));
+    localStorage.setItem(DRAFT_KEY(id), JSON.stringify({ ...form, styleEdited }));
   } catch {
     // quota / SSR
   }
@@ -122,6 +128,7 @@ function ProductEditor({ id }: { id?: string }) {
     return draft ?? BLANK();
   });
   const latestForm = useRef(form);
+  const savedStyle = useRef(existing?.landingTheme);
   useLayoutEffect(() => { latestForm.current = form; }, [form]);
   const [hydrated, setHydrated] = useState(isNew);
   const [translating, setTranslating] = useState(false);
@@ -175,24 +182,42 @@ function ProductEditor({ id }: { id?: string }) {
     }
     if (existing) {
       const { id: _i, createdAt: _c, updatedAt: _u, ...rest } = existing;
-      // If a draft exists for this product, keep the draft (unsaved changes).
-      // Otherwise hydrate with the saved server copy.
-      if (!loadDraft(draftKey)) {
-        setForm(rest);
-      }
+      savedStyle.current = rest.landingTheme;
+      setForm(loadDraft(draftKey, rest) ?? rest);
       setHydrated(true);
     }
   }, [existing, isLoading, isNew, navigate, hydrated, draftKey, tr]);
+
+  // React Query may first hydrate from an inactive detail cache, then
+  // return a newer inline or bulk change. Preserve intentional local edits.
+  useEffect(() => {
+    if (!hydrated || !existing || existing.landingTheme === savedStyle.current) return;
+    const previous = savedStyle.current;
+    savedStyle.current = existing.landingTheme;
+    setForm((f) => f.brand === existing.brand && f.landingTheme === previous
+      ? { ...f, landingTheme: existing.landingTheme }
+      : f);
+  }, [hydrated, existing]);
 
   // Autosave the in-progress form to localStorage so scraped/edited data
   // survives navigation and page reload until the product is saved.
   useEffect(() => {
     if (!isNew && !hydrated) return;
-    saveDraft(draftKey, form);
+    saveDraft(draftKey, form, form.landingTheme !== savedStyle.current);
   }, [form, draftKey, isNew, hydrated]);
 
   const update = <K extends keyof typeof form>(key: K, value: typeof form[K]) =>
     setForm((f) => ({ ...f, [key]: value }));
+
+  // A brand change must not leave a style the new brand cannot use. The
+  // uploads stay: every style shares the same section keys.
+  const changeBrand = (brand: BrandKey) => {
+    const landingTheme = normalizeLandingThemeForBrand(form.landingTheme, brand);
+    setForm((f) => ({ ...f, brand, landingTheme }));
+    if (landingTheme !== form.landingTheme) {
+      toast.info(tr("Style reset to Default — it isn't available for this brand."));
+    }
+  };
 
   const fileMain = useRef<HTMLInputElement>(null);
   const fileGallery = useRef<HTMLInputElement>(null);
@@ -310,6 +335,8 @@ function ProductEditor({ id }: { id?: string }) {
       if (sourceUrl && sourceUrl.trim()) next.sourceUrl = sourceUrl.trim();
       if (fields.name) next.name = fields.name;
       if (fields.brand) next.brand = fields.brand;
+      // An imported brand must not keep a style that brand cannot use.
+      next.landingTheme = normalizeLandingThemeForBrand(next.landingTheme, next.brand);
       if (fields.category) {
         next.category = fields.category;
         // Auto-link to existing category if slug matches
@@ -431,9 +458,12 @@ function ProductEditor({ id }: { id?: string }) {
       toast.error(priceError);
       return;
     }
+    // The saved pair is always valid for the brand, even from a draft that
+    // was restored with a style the brand cannot use.
+    const payload = { ...form, landingTheme: normalizeLandingThemeForBrand(form.landingTheme, form.brand) };
     try {
       if (isNew) {
-        const created = await createMut.mutateAsync(form);
+        const created = await createMut.mutateAsync(payload);
         toast.success(tr("Product created"));
         clearDraft("new");
         clearDraft(created.id);
@@ -441,7 +471,7 @@ function ProductEditor({ id }: { id?: string }) {
         translate(created.id, { silent: true });
         navigate(`/admin/products/${created.slug || created.id}`);
       } else if (existing?.id) {
-        const updated = await updateMut.mutateAsync({ id: existing.id, patch: form });
+        const updated = await updateMut.mutateAsync({ id: existing.id, patch: payload });
         // Keep studio references current while the background refetch is pending.
         if (id && id === updated.slug) qc.setQueryData(qk.product(id), updated);
         toast.success(tr("Product updated"));
@@ -549,7 +579,7 @@ function ProductEditor({ id }: { id?: string }) {
                 <Input value={form.name} onChange={(e) => update("name", e.target.value)} required />
               </Field>
               <Field label={tr("Brand *")}>
-                <Select value={form.brand} onValueChange={(v) => update("brand", v as BrandKey)}>
+                <Select value={form.brand} onValueChange={(v) => changeBrand(v as BrandKey)}>
                   <SelectTrigger><SelectValue /></SelectTrigger>
                   <SelectContent>
                     {BRAND_LIST.map((b) => <SelectItem key={b.key} value={b.key}>{b.name}</SelectItem>)}
@@ -992,6 +1022,7 @@ function ProductEditor({ id }: { id?: string }) {
             assets={form.landingAssets}
             brand={form.brand}
             productSlug={productSlug}
+            savedSlug={existing?.slug}
             onThemeChange={(theme) => update("landingTheme", theme)}
             onAssetsChange={(assets) => update("landingAssets", assets)}
           />

@@ -247,3 +247,74 @@ describe("product editor image studio integration", () => {
     expect(draft(otherProduct.slug)).toMatchObject({ mainImage: manualImage, gallery: [] });
   });
 });
+describe("product editor landing style", () => {
+  const flexitolStyle = { ...product, landingTheme: "flexitol_aqua", landingAssets: { benefits: ["/b.png"] } };
+  const goldStyle = { ...product, brand: "kapiva" as const, landingTheme: "gold_landing" };
+
+  function useProductFixture(...fixtures: Product[]) {
+    mocks.useProduct.mockImplementation((slug) => ({
+      data: fixtures.find((entry) => entry.slug === slug), isLoading: false,
+    }));
+  }
+
+  async function pickBrand(name: string) {
+    const field = screen.getByText("Brand *").parentElement!;
+    fireEvent.keyDown(within(field).getByRole("combobox"), { key: "Enter" });
+    await act(async () => { fireEvent.click(screen.getByRole("option", { name })); });
+  }
+
+  it("keeps draft content without undoing a more recent style change from the table", async () => {
+    const view = renderEditor();
+    edit("Name *", "Draft title");
+    view.unmount();
+    useProductFixture(flexitolStyle);
+    renderEditor();
+    expect(draft()).toMatchObject({ name: "Draft title", landingTheme: "flexitol_aqua" });
+    click("Save");
+    await waitFor(() => expect(mocks.update).toHaveBeenCalled());
+    const { patch } = mocks.update.mock.calls[0][0];
+    expect(patch).toMatchObject({ name: "Draft title", landingTheme: "flexitol_aqua" });
+    expect(patch).not.toHaveProperty("styleEdited");
+  });
+
+  it("keeps a deliberate style change in the draft", () => {
+    localStorage.setItem(`lov:product-draft:${product.slug}`, JSON.stringify({
+      ...product, styleEdited: true, landingTheme: "flexitol_quick",
+    }));
+    useProductFixture(flexitolStyle);
+    renderEditor();
+    expect(draft().landingTheme).toBe("flexitol_quick");
+  });
+
+  it("resets a style the new brand cannot use when the brand changes", async () => {
+    useProductFixture(flexitolStyle);
+    renderEditor();
+    await pickBrand("Kapiva");
+    expect(draft()).toMatchObject({ brand: "kapiva", landingTheme: "", landingAssets: { benefits: ["/b.png"] } });
+    click("Save");
+    await waitFor(() => expect(mocks.update).toHaveBeenCalledWith({
+      id: flexitolStyle.id,
+      patch: expect.objectContaining({ brand: "kapiva", landingTheme: "", landingAssets: { benefits: ["/b.png"] } }),
+    }));
+  });
+
+  it("keeps a style the new brand can still use when the brand changes", async () => {
+    useProductFixture(goldStyle);
+    renderEditor();
+    await pickBrand("NADA");
+    expect(draft()).toMatchObject({ brand: "nada", landingTheme: "gold_landing" });
+  });
+
+  it("saves a restored draft's unavailable style as the default page", async () => {
+    useProductFixture(flexitolStyle);
+    localStorage.setItem(`lov:product-draft:${product.slug}`, JSON.stringify({
+      name: product.name, sku: product.sku, brand: "kapiva", landingTheme: "flexitol_aqua",
+    }));
+    renderEditor();
+    click("Save");
+    await waitFor(() => expect(mocks.update).toHaveBeenCalledWith({
+      id: flexitolStyle.id,
+      patch: expect.objectContaining({ brand: "kapiva", landingTheme: "" }),
+    }));
+  });
+});

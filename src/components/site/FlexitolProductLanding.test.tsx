@@ -1,0 +1,628 @@
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { MemoryRouter, Route, Routes, useLocation } from "react-router-dom";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { FlexitolProductLanding } from "@/components/site/FlexitolProductLanding";
+import {
+  galleryImages,
+  type FlexitolVariant,
+} from "@/components/site/FlexitolLandingContent";
+import { BRANDS } from "@/lib/brands";
+import { I18nPreview, type Lang } from "@/lib/i18n";
+import type { Product } from "@/lib/db";
+import type { LandingAssets } from "@/lib/landingThemes";
+
+// The landing reaches the store through two hooks and a toast. Everything
+// else is the real thing: cart button, zoom lightbox, description renderer.
+const state = vi.hoisted(() => ({
+  canAddToCart: true,
+  add: vi.fn(),
+}));
+
+vi.mock("@/lib/db", () => ({
+  useEcommerceGates: () => ({ canAddToCart: state.canAddToCart }),
+}));
+vi.mock("@/lib/cart", () => ({ useCart: () => ({ add: state.add }) }));
+vi.mock("sonner", () => ({ toast: { success: vi.fn() } }));
+vi.mock("@/components/site/ProductReviews", () => ({
+  ProductReviews: ({ productId }: { productId: string }) => (
+    <div data-testid="reviews">{productId}</div>
+  ),
+}));
+vi.mock("@/components/site/ProductCard", () => ({
+  ProductCard: ({ product }: { product: { id: string } }) => (
+    <span data-testid="related">{product.id}</span>
+  ),
+}));
+
+// Fixture copy is deliberately unlike any real product, so a test that passes
+// can only have got its words from the product record.
+const base: Product = {
+  id: "p1",
+  slug: "sample-balm",
+  brand: "flexitol",
+  name: "Sample Balm",
+  category: "Foot Care",
+  categoryId: null,
+  categoryIds: [],
+  price: 3.2,
+  originalPrice: 4,
+  shortDescription: "Short line for the sample.",
+  longDescription: "## Overview\n- **Softens** rough skin\n- Fragrance free",
+  mainImage: "/pack.webp",
+  gallery: ["/side.webp", "/lifestyle.webp"],
+  ingredients: ["Glycerin", "Aloe Vera"],
+  benefits: ["Intense hydration. Keeps heels soft.", "Non-greasy formula"],
+  usage: "1. Wash and dry feet\n2. Apply a small amount\n3. Massage in",
+  size: "30ml",
+  sku: "FX-1",
+  stockStatus: "in_stock",
+  featured: false,
+  tags: [],
+  sourceUrl: "",
+  createdAt: "",
+  updatedAt: "",
+  nameAr: "بلسم تجريبي",
+  categoryAr: "العناية بالقدم",
+  shortDescriptionAr: "سطر قصير للتجربة.",
+  longDescriptionAr: "## نظرة عامة\n- **ينعّم** البشرة الخشنة\n- خالٍ من العطور",
+  usageAr: "1. اغسل القدمين وجففهما\n2. ضع كمية صغيرة",
+  benefitsAr: ["ترطيب مكثّف. يحافظ على نعومة الكعبين.", "تركيبة غير دهنية"],
+  ingredientsAr: ["جلسرين", "ألوفيرا"],
+  landingTheme: "flexitol_aqua",
+  landingAssets: {},
+};
+
+const assets: LandingAssets = {
+  highlights: ["/banner.webp"],
+  benefits: ["/benefit-1.webp", "/benefit-2.webp"],
+  ingredients: ["/formula.webp"],
+  howToUse: ["/step-1.webp", "/step-2.webp"],
+  reviews: ["/review-1.webp"],
+};
+
+const VARIANTS: FlexitolVariant[] = ["aqua", "routine", "quick"];
+
+interface Opts {
+  variant: FlexitolVariant;
+  product?: Product;
+  assets?: LandingAssets;
+  priceHidden?: boolean;
+  related?: Product[];
+  lang?: Lang;
+  canAddToCart?: boolean;
+}
+
+function Where() {
+  return <span data-testid="where">{useLocation().pathname}</span>;
+}
+
+const noop = () => {};
+
+function page(o: Opts) {
+  const product = o.product ?? base;
+  return (
+    <I18nPreview lang={o.lang ?? "en"} setLang={noop}>
+      <MemoryRouter initialEntries={["/flexitol/product/sample-balm"]}>
+        <Routes>
+          <Route
+            path="/flexitol/product/:slug"
+            element={
+              <FlexitolProductLanding
+                variant={o.variant}
+                product={product}
+                meta={BRANDS.flexitol}
+                images={galleryImages(product.mainImage, product.gallery)}
+                priceHidden={o.priceHidden ?? false}
+                related={o.related ?? []}
+                assets={o.assets ?? {}}
+              />
+            }
+          />
+          <Route path="*" element={<Where />} />
+        </Routes>
+      </MemoryRouter>
+    </I18nPreview>
+  );
+}
+
+function renderLanding(o: Opts) {
+  state.canAddToCart = o.canAddToCart ?? true;
+  return render(page(o));
+}
+
+const textOf = (container: HTMLElement) => container.textContent ?? "";
+
+beforeEach(() => {
+  state.canAddToCart = true;
+  state.add.mockClear();
+});
+
+describe.each(VARIANTS)("Flexitol %s landing", (variant) => {
+  it("shows the product's own copy, facts and long description", () => {
+    const { container } = renderLanding({ variant, assets });
+    const text = textOf(container);
+
+    expect(screen.getByRole("heading", { level: 1, name: "Sample Balm" })).toBeInTheDocument();
+    expect(container.querySelectorAll("h1")).toHaveLength(1);
+    expect(text).toContain("Short line for the sample.");
+
+    // The long description is rendered, not printed as Markdown.
+    expect(screen.getByRole("heading", { name: "Overview" })).toBeInTheDocument();
+    expect(container.querySelector("li strong")).toHaveTextContent("Softens");
+    expect(text).toContain("rough skin");
+    expect(text).toContain("Fragrance free");
+    expect(text).not.toContain("##");
+    expect(text).not.toContain("**");
+
+    expect(screen.getByRole("heading", { name: "Intense hydration" })).toBeInTheDocument();
+    expect(text).toContain("Keeps heels soft.");
+    expect(screen.getByRole("heading", { name: "Non-greasy formula" })).toBeInTheDocument();
+
+    expect(text).toContain("Glycerin");
+    expect(text).toContain("Aloe Vera");
+
+    // Instructions lose their list markers and are not shown twice.
+    expect(text).toContain("Wash and dry feet");
+    expect(text).toContain("Apply a small amount");
+    expect(text).toContain("Massage in");
+    expect(text).not.toContain("1. Wash");
+
+    expect(text).toContain("30ml");
+    expect(text).toContain("FX-1");
+    expect(screen.getByTestId("reviews")).toHaveTextContent("p1");
+    expect(screen.getByRole("heading", { name: "Ready to order?" })).toBeInTheDocument();
+  });
+
+  it("shows the section images uploaded for the product", () => {
+    const { container } = renderLanding({ variant, assets });
+    const sources = [
+      "/banner.webp",
+      "/benefit-1.webp",
+      "/benefit-2.webp",
+      "/formula.webp",
+      "/step-1.webp",
+      "/step-2.webp",
+      "/review-1.webp",
+    ];
+    for (const src of sources) {
+      expect(container.querySelector('img[src="' + src + '"]')).toBeInTheDocument();
+    }
+  });
+
+  it("keeps the price and the buy action when ordering is open", () => {
+    const { container } = renderLanding({ variant, assets });
+    const text = textOf(container);
+
+    expect(text).toContain("KD 3.20");
+    expect(text).toContain("KD 4.00");
+    expect(text).toContain("-20% OFF");
+    expect(text).toContain("In stock");
+
+    fireEvent.click(screen.getAllByRole("button", { name: "Add to cart" })[0]);
+    expect(state.add).toHaveBeenCalledTimes(1);
+    expect(state.add).toHaveBeenCalledWith(base, 1);
+  });
+
+  it("offers an enquiry instead of a price when the price is hidden", () => {
+    const { container } = renderLanding({ variant, assets, priceHidden: true });
+    const text = textOf(container);
+
+    expect(text).not.toContain("KD");
+    expect(text).not.toContain("3.20");
+    expect(screen.queryByRole("button", { name: "Add to cart" })).toBeNull();
+
+    const links = screen.getAllByRole("link", { name: "Contact us for price" });
+    expect(links.length).toBeGreaterThan(0);
+    for (const link of links) expect(link).toHaveAttribute("href", "/contact");
+    expect(text).toContain("In stock");
+  });
+
+  it("offers an inquiry instead of a cart when the product is sold out", () => {
+    const product: Product = { ...base, stockStatus: "out_of_stock" };
+    const { container } = renderLanding({ variant, assets, product });
+
+    expect(screen.queryByRole("button", { name: "Add to cart" })).toBeNull();
+    expect(textOf(container)).toContain("Out of stock");
+    expect(container.querySelector(".fx-mobile-bar")).toBeNull();
+
+    const links = screen.getAllByRole("link", { name: "Inquire about this product" });
+    expect(links.length).toBeGreaterThan(0);
+    for (const link of links) expect(link).toHaveAttribute("href", "/flexitol#contact");
+  });
+
+  it("turns the buy action into an enquiry while ordering is on hold", () => {
+    renderLanding({ variant, assets, canAddToCart: false });
+
+    fireEvent.click(screen.getAllByRole("button", { name: "Contact us" })[0]);
+    expect(screen.getByTestId("where")).toHaveTextContent("/contact");
+    expect(state.add).not.toHaveBeenCalled();
+  });
+
+  it("leaves out sections the product has no data for", () => {
+    const product: Product = {
+      ...base,
+      id: "p2",
+      name: "Plain Gel",
+      price: 1.5,
+      originalPrice: null,
+      mainImage: "/only.webp",
+      gallery: [],
+      benefits: [],
+      benefitsAr: [],
+      ingredients: [],
+      ingredientsAr: [],
+      usage: "",
+      usageAr: "",
+      longDescription: "",
+      longDescriptionAr: "",
+      shortDescription: "",
+      shortDescriptionAr: "",
+      size: "",
+      sku: "",
+    };
+    const { container } = renderLanding({ variant, product });
+    const text = textOf(container);
+
+    expect(screen.getByRole("heading", { level: 1, name: "Plain Gel" })).toBeInTheDocument();
+    expect(container.querySelector(".fx-art img")).toHaveAttribute("src", "/only.webp");
+    expect(container.querySelector("#benefits, #description, #ingredients, #usage")).toBeNull();
+    expect(container.querySelector(".fx-thumbs")).toBeNull();
+    expect(container.querySelector(".fx-facts")).toBeNull();
+    expect(container.querySelector(".fx-band")).toBeNull();
+    expect(container.querySelector(".fx-highlight")).toBeNull();
+    expect(container.querySelector("details")).toBeNull();
+    expect(screen.getByTestId("reviews")).toBeInTheDocument();
+
+    for (const word of ["Benefits", "Ingredients", "How to use", "Description", "Glycerin", "Softens", "Wash and dry"]) {
+      expect(text).not.toContain(word);
+    }
+  });
+
+  it("survives a product with no images at all", () => {
+    const product: Product = { ...base, mainImage: "", gallery: [] };
+    const { container } = renderLanding({ variant, product });
+
+    expect(screen.getByRole("heading", { level: 1, name: "Sample Balm" })).toBeInTheDocument();
+    expect(container.querySelector(".fx-hero-art img")).toBeNull();
+    expect(container.querySelector(".fx-thumbs")).toBeNull();
+  });
+
+  it("renders Arabic copy and labels", () => {
+    const { container } = renderLanding({ variant, assets, lang: "ar" });
+    const text = textOf(container);
+
+    expect(screen.getByRole("heading", { level: 1, name: "بلسم تجريبي" })).toBeInTheDocument();
+    expect(text).toContain("فليكسيتول / العناية بالقدم");
+    expect(text).toContain("Flexitol / Foot Care");
+    expect(text).toContain("سطر قصير للتجربة.");
+
+    expect(screen.getByRole("heading", { name: "نظرة عامة" })).toBeInTheDocument();
+    expect(container.querySelector("li strong")).toHaveTextContent("ينعّم");
+    expect(screen.getByRole("heading", { name: "ترطيب مكثّف" })).toBeInTheDocument();
+    expect(text).toContain("يحافظ على نعومة الكعبين.");
+    expect(text).toContain("جلسرين");
+    expect(text).toContain("ألوفيرا");
+    expect(text).toContain("اغسل القدمين وجففهما");
+    expect(text).not.toContain("1. اغسل");
+
+    expect(text).toContain("الحجم");
+    expect(text).toContain("رمز المنتج");
+    expect(text).toContain("KD 3.20");
+    expect(text).toContain("متوفر");
+    expect(screen.getByRole("group", { name: "صور المنتج" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "صورة 2" })).toBeInTheDocument();
+    expect(screen.getAllByRole("button", { name: "أضف للسلة" }).length).toBeGreaterThan(0);
+  });
+
+  it("falls back to English copy for missing Arabic fields", () => {
+    const product: Product = {
+      ...base,
+      nameAr: "",
+      categoryAr: "",
+      shortDescriptionAr: "",
+      longDescriptionAr: "",
+      usageAr: "",
+      benefitsAr: [],
+      ingredientsAr: [],
+    };
+    const { container } = renderLanding({ variant, assets, lang: "ar", product });
+    const text = textOf(container);
+
+    expect(screen.getByRole("heading", { level: 1, name: "Sample Balm" })).toBeInTheDocument();
+    expect(text).toContain("Flexitol / Foot Care");
+    expect(text).toContain("Short line for the sample.");
+    expect(text).toContain("Glycerin");
+    expect(text).toContain("Wash and dry feet");
+    // The interface itself stays Arabic.
+    expect(screen.getByRole("group", { name: "صور المنتج" })).toBeInTheDocument();
+  });
+
+  it("never adds claims the product record does not make", () => {
+    const product: Product = {
+      ...base,
+      id: "p3",
+      name: "Alpha Gel",
+      category: "Test Category",
+      price: 1.5,
+      originalPrice: null,
+      mainImage: "/alpha.webp",
+      gallery: [],
+      shortDescription: "Short line for the sample.",
+      longDescription: "Plain description.",
+      benefits: ["Calms skin. Fast absorbing."],
+      ingredients: ["Aloe Vera"],
+      usage: "Apply once",
+      size: "15ml",
+      sku: "AG-9",
+    };
+    const { container } = renderLanding({ variant, product });
+    const text = textOf(container);
+
+    const notInTheRecord = [
+      "25%",
+      "Urea",
+      "urea",
+      "يوريا",
+      "Shea",
+      "زبدة الشيا",
+      "Heel Balm",
+      "بلسم",
+      "6.00",
+      "د.ك",
+      "Glycerin",
+      "Softens",
+      "Intense hydration",
+      "Non-greasy",
+      "30ml",
+      "FX-1",
+    ];
+    for (const claim of notInTheRecord) expect(text).not.toContain(claim);
+
+    expect(text).toContain("Alpha Gel");
+    expect(text).toContain("Calms skin");
+    expect(text).toContain("Fast absorbing.");
+    expect(text).toContain("Aloe Vera");
+    expect(text).toContain("Apply once");
+    expect(text).toContain("15ml");
+    expect(text).toContain("AG-9");
+    expect(text).toContain("KD 1.50");
+  });
+
+  it("lists related products only when there are any", () => {
+    const first = renderLanding({ variant });
+    expect(screen.queryByTestId("related")).toBeNull();
+    first.unmount();
+
+    const related: Product = { ...base, id: "r1", name: "Related One" };
+    renderLanding({ variant, related: [related, { ...related, id: "r2" }] });
+    expect(screen.getAllByTestId("related").map((node) => node.textContent)).toEqual(["r1", "r2"]);
+  });
+});
+
+describe("Flexitol gallery", () => {
+  const thumbs = () => screen.getAllByRole("button", { name: /^Image \d$/ });
+  const pressed = () => thumbs().map((button) => button.getAttribute("aria-pressed"));
+  const activeImage = (container: HTMLElement) =>
+    container.querySelector<HTMLImageElement>('.fx-art img:not([alt=""])');
+
+  const OPENING: { variant: FlexitolVariant; src: string }[] = [
+    { variant: "aqua", src: "/pack.webp" },
+    { variant: "routine", src: "/side.webp" },
+    { variant: "quick", src: "/pack.webp" },
+  ];
+
+  it.each(OPENING)("opens $variant on $src and follows thumbnail clicks", ({ variant, src }) => {
+    const { container } = renderLanding({ variant, assets });
+
+    expect(thumbs()).toHaveLength(3);
+    expect(activeImage(container)).toHaveAttribute("src", src);
+    expect(pressed()).toEqual(
+      variant === "routine" ? ["false", "true", "false"] : ["true", "false", "false"],
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "Image 3" }));
+    expect(activeImage(container)).toHaveAttribute("src", "/lifestyle.webp");
+    expect(pressed()).toEqual(["false", "false", "true"]);
+
+    fireEvent.click(screen.getByRole("button", { name: "Image 2" }));
+    expect(activeImage(container)).toHaveAttribute("src", "/side.webp");
+    expect(pressed()).toEqual(["false", "true", "false"]);
+
+    fireEvent.click(screen.getByRole("button", { name: "Image 1" }));
+    expect(activeImage(container)).toHaveAttribute("src", "/pack.webp");
+    expect(pressed()).toEqual(["true", "false", "false"]);
+  });
+
+  it("keeps the pack in a medallion beside a lifestyle shot in Care routine", () => {
+    const { container } = renderLanding({ variant: "routine", assets });
+    expect(container.querySelector(".fx-medallion img")).toHaveAttribute("src", "/pack.webp");
+
+    fireEvent.click(screen.getByRole("button", { name: "Image 1" }));
+    expect(activeImage(container)).toHaveAttribute("src", "/pack.webp");
+    expect(container.querySelector(".fx-medallion")).toBeNull();
+  });
+
+  it("shows the size seal on the pack image only", () => {
+    const { container } = renderLanding({ variant: "aqua", assets });
+    const seal = container.querySelector(".fx-seal");
+    expect(seal).toHaveTextContent("30ml");
+    expect(seal).toHaveTextContent("Size");
+
+    fireEvent.click(screen.getByRole("button", { name: "Image 2" }));
+    expect(container.querySelector(".fx-seal")).toBeNull();
+  });
+
+  it("leaves the seal out when the product has no size", () => {
+    const { container } = renderLanding({ variant: "aqua", product: { ...base, size: "" } });
+    expect(container.querySelector(".fx-seal")).toBeNull();
+  });
+
+  it.each(VARIANTS)("starts again from %s's own opening image when the product changes", (variant) => {
+    const first = { variant, assets };
+    const { container, rerender } = renderLanding(first);
+    fireEvent.click(screen.getByRole("button", { name: "Image 3" }));
+    expect(activeImage(container)).toHaveAttribute("src", "/lifestyle.webp");
+
+    const second: Product = {
+      ...base,
+      id: "p2",
+      name: "Second Balm",
+      mainImage: "/b-pack.webp",
+      gallery: ["/b-side.webp"],
+    };
+    rerender(page({ ...first, product: second }));
+
+    expect(container.innerHTML).not.toContain("/pack.webp");
+    expect(container.innerHTML).not.toContain("/side.webp");
+    expect(container.innerHTML).not.toContain("/lifestyle.webp");
+    expect(activeImage(container)).toHaveAttribute(
+      "src",
+      variant === "routine" ? "/b-side.webp" : "/b-pack.webp",
+    );
+    expect(pressed()).toEqual(variant === "routine" ? ["false", "true"] : ["true", "false"]);
+  });
+
+  it("opens the picked image in the zoom dialog", async () => {
+    const { container } = renderLanding({ variant: "aqua", assets });
+    fireEvent.click(screen.getByRole("button", { name: "Image 2" }));
+    fireEvent.click(activeImage(container) as HTMLElement);
+
+    const dialog = await screen.findByRole("dialog");
+    expect(dialog.querySelector('img[alt="Sample Balm"]')).toHaveAttribute("src", "/side.webp");
+
+    fireEvent.click(screen.getAllByRole("button", { name: "Close" })[0]);
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  });
+});
+
+describe("layout differences", () => {
+  const sectionIds = (container: HTMLElement) =>
+    Array.from(container.querySelectorAll("section[id], details[id]")).map((el) => el.id);
+  const navHrefs = (container: HTMLElement) =>
+    Array.from(container.querySelectorAll(".fx-nav a")).map((a) => a.getAttribute("href"));
+
+  it("Aqua links to every section and leads with the feature strip", () => {
+    const { container } = renderLanding({ variant: "aqua", assets });
+
+    expect(sectionIds(container)).toEqual([
+      "benefits",
+      "description",
+      "ingredients",
+      "usage",
+      "reviews",
+    ]);
+    expect(navHrefs(container)).toEqual([
+      "#benefits",
+      "#description",
+      "#ingredients",
+      "#usage",
+      "#reviews",
+    ]);
+    for (const href of navHrefs(container)) {
+      expect(container.querySelector(href as string)).not.toBeNull();
+    }
+
+    const band = container.querySelector(".fx-band");
+    expect(band).not.toBeNull();
+    expect(band?.textContent).toContain("Intense hydration. Keeps heels soft.");
+    expect(band?.textContent).toContain("Non-greasy formula");
+  });
+
+  it("Aqua links only to the sections the product has", () => {
+    const product: Product = {
+      ...base,
+      benefits: [],
+      ingredients: [],
+      usage: "",
+      longDescription: "",
+    };
+    const { container } = renderLanding({ variant: "aqua", product });
+
+    expect(navHrefs(container)).toEqual(["#reviews"]);
+    expect(container.querySelector(".fx-band")).toBeNull();
+  });
+
+  it("Care routine starts with usage and has no section links", () => {
+    const { container } = renderLanding({ variant: "routine", assets });
+
+    expect(container.querySelector(".fx-nav")).toBeNull();
+    expect(sectionIds(container)).toEqual([
+      "usage",
+      "benefits",
+      "description",
+      "ingredients",
+      "reviews",
+    ]);
+    expect(container.querySelector(".fx-highlight--bleed img")).toHaveAttribute("src", "/banner.webp");
+    expect(container.querySelectorAll(".fx-chapter")).toHaveLength(2);
+    expect(container.querySelector(".fx-cards")).not.toHaveAttribute("tabindex");
+  });
+
+  it("Quick shop folds the details away and opens them on demand", () => {
+    const { container } = renderLanding({ variant: "quick", assets });
+
+    expect(sectionIds(container)).toEqual([
+      "benefits",
+      "description",
+      "ingredients",
+      "usage",
+      "reviews",
+    ]);
+    const folds = Array.from(container.querySelectorAll("details"));
+    expect(folds.map((fold) => fold.id)).toEqual(["description", "ingredients", "usage"]);
+    expect(folds.every((fold) => !fold.open)).toBe(true);
+
+    fireEvent.click(screen.getByText("Ingredients"));
+    expect(container.querySelector("details#ingredients")).toHaveAttribute("open");
+    expect(container.querySelector("details#description")).not.toHaveAttribute("open");
+    expect(container.querySelector("details#usage")).not.toHaveAttribute("open");
+  });
+});
+
+describe("sparse product data", () => {
+  it.each(VARIANTS)("draws stand-in artwork for a benefit without an image (%s)", (variant) => {
+    const { container } = renderLanding({ variant, assets: { benefits: ["/benefit-1.webp"] } });
+
+    expect(container.querySelectorAll(".fx-tile")).toHaveLength(2);
+    expect(container.querySelectorAll(".fx-tile .fx-graphic")).toHaveLength(1);
+    expect(container.querySelector('.fx-tile img[src="/benefit-1.webp"]')).toBeInTheDocument();
+  });
+
+  it.each(VARIANTS)("keeps an uploaded benefit image that has no text (%s)", (variant) => {
+    const product: Product = { ...base, benefits: [], benefitsAr: [] };
+    const { container } = renderLanding({
+      variant,
+      product,
+      assets: { benefits: ["/benefit-1.webp"] },
+    });
+
+    expect(container.querySelectorAll(".fx-tile")).toHaveLength(1);
+    expect(container.querySelector(".fx-tile img")).toHaveAttribute("src", "/benefit-1.webp");
+    expect(container.querySelector(".fx-tile h3")).toBeNull();
+    expect(container.querySelector(".fx-tile p")).toBeNull();
+  });
+
+  it.each(VARIANTS)("names the first ingredient when no formula image was uploaded (%s)", (variant) => {
+    const { container } = renderLanding({ variant });
+
+    expect(container.querySelector(".fx-chem img")).toBeNull();
+    expect(container.querySelector(".fx-chem-word")).toHaveTextContent("Glycerin");
+  });
+
+  it.each(VARIANTS)("shows how-to images even when the product has no instructions (%s)", (variant) => {
+    const product: Product = { ...base, usage: "", usageAr: "" };
+    const { container } = renderLanding({ variant, assets, product });
+
+    expect(container.querySelector('#usage img[src="/step-1.webp"]')).toBeInTheDocument();
+    expect(container.querySelector("#usage .fx-step-text")).toBeNull();
+    expect(container.querySelector("#usage ol")).toBeNull();
+  });
+
+  it.each(VARIANTS)("reads a single line of instructions as a sentence (%s)", (variant) => {
+    const product: Product = { ...base, usage: "Apply twice daily.", usageAr: "" };
+    const { container } = renderLanding({ variant, product });
+
+    expect(container.querySelector("#usage .fx-step-text")).toHaveTextContent("Apply twice daily.");
+    expect(container.querySelector("#usage ol")).toBeNull();
+  });
+});
