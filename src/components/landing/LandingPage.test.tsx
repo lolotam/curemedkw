@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { MemoryRouter, useLocation } from "react-router-dom";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { I18nPreview } from "@/lib/i18n";
@@ -178,6 +178,65 @@ it.each([
       else fireEvent.click(close);
       await waitFor(() => expect(opener).toHaveFocus());
     }
+  }
+});
+
+it("keeps the original artwork when switching hero direction and localizes both headings", () => {
+  const document = createLandingDocument();
+  const hero = document.sections.find(({ type }) => type === "hero")!;
+  const image = "https://example.com/serum.png";
+  hero.items = [{ id: "serum", image, title: copy("Hydration", "ترطيب"), description: copy("Serum", "سيروم"),
+    href: "/flexitol", label: copy("Explore", "تصفّح") }];
+  document.sections = [hero];
+  const view = render(mountLanding(document, "ar", false));
+  const original = view.container.querySelector("#hero img:not(.lb-hero-backdrop)");
+  expect(original).toHaveAttribute("src", image);
+  expect(original?.closest("[dir]")).toHaveAttribute("dir", "rtl");
+  expect(view.container.querySelector(".lb-hero-backdrop")).toHaveAttribute("aria-hidden", "true");
+  expect(screen.getByRole("heading", { level: 1, name: "ترطيب" })).toBeInTheDocument();
+  expect(screen.getByRole("heading", { level: 2, name: "سيروم" })).toBeInTheDocument();
+  view.rerender(mountLanding(document, "en", false));
+  expect(original?.closest("[dir]")).toHaveAttribute("dir", "ltr");
+  expect(screen.getByRole("heading", { level: 1, name: "Hydration" })).toBeInTheDocument();
+  expect(screen.getByRole("heading", { level: 2, name: "Serum" })).toBeInTheDocument();
+  expect(screen.getByRole("link", { name: "Explore" })).toHaveAttribute("href", "/flexitol");
+});
+
+it("preserves a media-only slide without an overlay or duplicate image", () => {
+  const document = createLandingDocument();
+  const hero = document.sections.find(({ type }) => type === "hero")!;
+  hero.items = [{ id: "poster", image: "https://example.com/poster.png" }];
+  document.sections = [hero];
+  const view = render(mountLanding(document, "en", false));
+  expect(view.container.querySelectorAll(".lb-hero-media-only img")).toHaveLength(1);
+  expect(view.container.querySelector(".lb-hero-copy")).toBeNull();
+});
+
+it("types the headline before the subtitle and leaves reading time before advancing", () => {
+  vi.useFakeTimers();
+  try {
+    const document = createLandingDocument();
+    const hero = document.sections.find(({ type }) => type === "hero")!;
+    document.sections = [hero];
+    hero.settings.interval = 3;
+    hero.items = ["First product", "Second product"].map((name) => ({
+      id: name, image: "https://example.com/test.png", title: copy(name, "عناية"), description: copy("Description", "وصف"),
+    }));
+    const view = render(mountLanding(document, "en", false));
+    const pending = (tag: string) => view.container.querySelector(`#hero ${tag} [style*="visibility: hidden"]`)?.textContent || "";
+    act(() => vi.advanceTimersByTime(350));
+    expect(pending("h1").length).toBeGreaterThan(0);
+    expect(pending("h1").length).toBeLessThan("First product".length);
+    expect(pending("h2")).toBe("Description");
+    act(() => vi.advanceTimersByTime(1850));
+    expect(pending("h1") + pending("h2")).toBe("");
+    act(() => vi.advanceTimersByTime(800));
+    expect(screen.getByRole("heading", { name: "Second product" })).toBeInTheDocument();
+    expect(pending("h2")).toBe("Description");
+    fireEvent.click(screen.getByRole("button", { name: "Pause" }));
+    expect(pending("h1") + pending("h2")).toBe("");
+  } finally {
+    vi.useRealTimers();
   }
 });
 
