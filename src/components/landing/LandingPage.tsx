@@ -13,6 +13,7 @@ import {
   type LandingDocument, type LandingItem, type LandingSection,
 } from "@/lib/landingBuilder";
 import { LandingAnchor } from "./LandingAnchor";
+import { HeroHeadings } from "./HeroHeadings";
 import { CategoryTiles, Finder, ProductShelf, RecentlyViewed, Reviews } from "./LandingCatalogSections";
 import { LandingPreviewContext, useLandingPreview } from "./LandingPreviewContext";
 import { LandingProductCard } from "./LandingProductCard";
@@ -57,15 +58,19 @@ function LandingFrame({ document, preview, children }: {
   );
 }
 
-function Media({ item, className, allowVideo = false, eager = false }: {
-  item: LandingItem; className?: string; allowVideo?: boolean; eager?: boolean;
+function Media({ item, className, allowVideo = false, eager = false, backdrop = false }: {
+  item: LandingItem; className?: string; allowVideo?: boolean; eager?: boolean; backdrop?: boolean;
 }) {
   const video = allowVideo ? safeLandingMedia(item.video) : undefined;
   const image = useLandingMedia(video ? undefined : item.image);
   const { lang } = useI18n();
   const name = localized(item.title, lang) || (lang === "ar" ? "فيديو كيورميد" : "CureMed video");
   if (video) return <LandingVideo key={video} reference={video} image={item.image} label={name} className={className} />;
-  return image ? <img className={className} src={image} alt="" loading={eager ? "eager" : "lazy"} fetchPriority={eager ? "high" : undefined} /> : null;
+  if (!image) return null;
+  return <>
+    {backdrop && <img className="lb-hero-backdrop" aria-hidden="true" src={image} alt="" />}
+    <img className={className} src={image} alt="" loading={eager ? "eager" : "lazy"} {...(eager && { fetchpriority: "high" })} />
+  </>;
 }
 
 function Hero({ section, products, slides }: { section: LandingSection; products: Product[]; slides: LandingItem[] }) {
@@ -86,7 +91,7 @@ function Hero({ section, products, slides }: { section: LandingSection; products
       if (!document.hidden) setActive((current) => (current + 1) % slides.length);
     }, interval * 1000);
     return () => window.clearInterval(timer);
-  }, [slides.length, interval, reduced, paused, interacting, item?.video]);
+  }, [slides.length, interval, reduced, paused, interacting, item?.video, index, lang]);
   const product = item && resolveLandingItemProduct(item, products);
   const ar = lang === "ar";
   const slideTitle = localized(item?.title, lang) || (product && ((ar && product.nameAr) || product.name));
@@ -111,11 +116,15 @@ function Hero({ section, products, slides }: { section: LandingSection; products
       <div className="lb-hero-inner">
         <div className={imageOnly ? "sr-only" : "lb-hero-copy"}>
           <p className="lb-hero-kicker">CureMed Kuwait</p>
-          <h1>{title}</h1>
-          {description && <p>{description}</p>}
+          <HeroHeadings key={`${item?.id}-${lang}`} title={title} description={description || ""}
+            interval={interval} animate={Boolean(media && !imageOnly && !reduced && !paused)} />
           <LandingAnchor href={href} className="lb-button">{label} <ArrowUpRight size={17} /></LandingAnchor>
         </div>
-        {media && <div className="lb-hero-media"><Media key={item.id} item={{ ...item, image: item.image || product?.mainImage }} allowVideo eager={index === 0} /></div>}
+        {media && <div className="lb-hero-media">
+          <Media key={item.id} item={{ ...item, image: item.image || product?.mainImage }}
+            className={!item.image && !item.video ? "lb-hero-catalog-photo" : undefined}
+            allowVideo eager={index === 0} backdrop={!imageOnly} />
+        </div>}
       </div>
       {slides.length > 1 && <div className="lb-hero-controls" aria-label={ar ? "شرائح الواجهة" : "Hero slides"}>
         <button type="button" onClick={() => move(-1)} aria-label={ar ? "الشريحة السابقة" : "Previous slide"}>
