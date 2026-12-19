@@ -1,5 +1,6 @@
-import { useEffect, useState, type ReactNode } from "react";
-import { ArrowUpRight, ChevronLeft, ChevronRight } from "lucide-react";
+import { Children, useEffect, useState, type ReactNode } from "react";
+import { ArrowUpRight, ChevronLeft, ChevronRight, Pause, Play } from "lucide-react";
+import useEmblaCarousel from "embla-carousel-react";
 import { useI18n } from "@/lib/i18n";
 import { useProducts, type Product } from "@/lib/db";
 import { BRAND_LIST } from "@/lib/brands";
@@ -186,6 +187,64 @@ function BlockHeading({ section, action }: { section: LandingSection; action?: R
   );
 }
 
+function BrandCarousel({ section, children }: { section: LandingSection; children: ReactNode }) {
+  const { lang, dir } = useI18n();
+  const ar = lang === "ar";
+  const reduced = useLandingReducedMotion();
+  const [viewport, api] = useEmblaCarousel({ direction: dir, align: "start", loop: true });
+  const [scrollable, setScrollable] = useState(false);
+  const [paused, setPaused] = useState(false);
+  const [hovered, setHovered] = useState(false);
+  const [dragging, setDragging] = useState(false);
+
+  useEffect(() => {
+    if (!api) return;
+    const measure = () => setScrollable(api.scrollSnapList().length > 1);
+    const down = () => setDragging(true);
+    const up = () => setDragging(false);
+    measure();
+    api.on("reInit", measure).on("pointerDown", down).on("pointerUp", up);
+    return () => { api.off("reInit", measure).off("pointerDown", down).off("pointerUp", up); };
+  }, [api]);
+
+  useEffect(() => {
+    if (!api || !scrollable || reduced || paused || hovered || dragging) return;
+    const timer = window.setInterval(() => {
+      if (document.hidden || api.rootNode().querySelector(":focus-visible")) return;
+      // Embla disables looping when there are too few cards to fill both edges.
+      if (api.canScrollNext()) api.scrollNext();
+      else api.scrollTo(0);
+    }, 3000);
+    return () => window.clearInterval(timer);
+  }, [api, scrollable, reduced, paused, hovered, dragging]);
+
+  const controls = scrollable && <div className="lb-brand-controls">
+    <button type="button" aria-label={ar ? "الماركة السابقة" : "Previous brand"}
+      onClick={() => api?.canScrollPrev() ? api.scrollPrev(reduced) : api?.scrollTo(api.scrollSnapList().length - 1, reduced)}>
+      {ar ? <ChevronRight size={18} /> : <ChevronLeft size={18} />}
+    </button>
+    {!reduced && <button type="button" onClick={() => setPaused(!paused)}
+      aria-label={paused ? (ar ? "تشغيل حركة الماركات" : "Play brands") : (ar ? "إيقاف حركة الماركات" : "Pause brands")}>
+      {paused ? <Play size={16} /> : <Pause size={16} />}
+    </button>}
+    <button type="button" aria-label={ar ? "الماركة التالية" : "Next brand"}
+      onClick={() => api?.canScrollNext() ? api.scrollNext(reduced) : api?.scrollTo(0, reduced)}>
+      {ar ? <ChevronLeft size={18} /> : <ChevronRight size={18} />}
+    </button>
+  </div>;
+  return <section className="lb-section lb-brands" id="brands" aria-roledescription={ar ? "عرض شرائح" : "carousel"}
+    aria-label={localized(section.settings.title, lang) || localized(sectionTitles.brands, lang)}>
+    <BlockHeading section={section} action={controls} />
+    <div ref={viewport} className="lb-brand-viewport"
+      onPointerEnter={(event) => { if (event.pointerType === "mouse") setHovered(true); }}
+      onPointerLeave={() => setHovered(false)}>
+      <div className="lb-brand-track">
+        {Children.map(children, (card) => <div className="lb-brand-slide">{card}</div>)}
+      </div>
+    </div>
+  </section>;
+}
+
 function LandingBlock({ section, products }: { section: LandingSection; products: Product[] }) {
   const { lang } = useI18n();
   const preview = useLandingPreview();
@@ -204,9 +263,10 @@ function LandingBlock({ section, products }: { section: LandingSection; products
   } else if (automatic && (type === "categories" || type === "needs")) {
     body = <CategoryTiles type={type} limit={limit} />;
   } else if (automatic && type === "brands") {
-    body = <div className="lb-brand-grid">{BRAND_LIST.slice(0, limit).map((brand) => <LandingAnchor key={brand.key} href={`/${brand.slug}`}>
-      <img src={brand.logo} alt="" loading="lazy" /><span>{lang === "ar" ? brand.nameAr : brand.name}</span>
-    </LandingAnchor>)}</div>;
+    body = BRAND_LIST.slice(0, limit).map((brand) => <LandingAnchor key={brand.key} href={`/${brand.slug}`}>
+      <img src={brand.logo} alt="" loading="lazy" onError={(event) => { event.currentTarget.hidden = true; }} />
+      <span>{lang === "ar" ? brand.nameAr : brand.name}</span>
+    </LandingAnchor>);
   } else if (automatic && type === "finder") {
     body = <Finder products={products} limit={limit} />;
   } else if (type === "reviews") {
@@ -217,11 +277,14 @@ function LandingBlock({ section, products }: { section: LandingSection; products
   } else if (items.length) {
     const entries = items.map((item) => ({ item, product: resolveLandingItemProduct(item, products) }))
       .filter(({ item, product }) => !item.productId || product || item.image || localized(item.title, lang));
-    if (entries.length) body = <div className="lb-entry-grid">{entries.map(({ item, product }, position) =>
-      <Entry key={item.id} type={type} item={item} product={product} position={position} />,
-    )}</div>;
+    if (entries.length) {
+      const cards = entries.map(({ item, product }, position) =>
+        <Entry key={item.id} type={type} item={item} product={product} position={position} />);
+      body = type === "brands" ? cards : <div className="lb-entry-grid">{cards}</div>;
+    }
   }
   if (!body && !preview) return null;
+  if (type === "brands" && body) return <BrandCarousel section={section}>{body}</BrandCarousel>;
   return <section className={`lb-section lb-${type}`} id={type}>
     {type !== "recent" && <BlockHeading section={section} />}
     {body ?? <p className="lb-empty">{empty}</p>}
