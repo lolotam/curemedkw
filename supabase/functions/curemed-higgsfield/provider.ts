@@ -1,4 +1,3 @@
-import { isDeepStrictEqual } from "node:util";
 import {
   catalogRetry,
   catalogToolAllowlist,
@@ -12,6 +11,7 @@ import {
   modelsExploreMaxPages,
   modelsExploreTool,
   normalizeExplorePage,
+  sameJson,
 } from "./catalog-discovery.ts";
 
 const issuer = "https://mcp.higgsfield.ai";
@@ -336,7 +336,7 @@ function readCatalog(result: Params) {
       ["items", "next_page_token", "id", "output_type", "parameters"].some((key) => Object.hasOwn(result, key))) {
     throw new CatalogResponseError("malformed_envelope");
   }
-  if (copies.some((copy) => !isDeepStrictEqual(payload, copy))) {
+  if (copies.some((copy) => !sameJson(payload, copy))) {
     throw new CatalogResponseError("conflicting_payload");
   }
   return payload;
@@ -429,7 +429,7 @@ export function mcp(fetcher: typeof fetch, token: string, observe?: (method: Mcp
         if (typeof tool.name !== "string" || !tool.name) throw new CatalogResponseError("discovery_malformed_payload");
         if (!catalogToolAllowlist.has(tool.name)) continue;
         if (schemas.has(tool.name)) {
-          if (!isDeepStrictEqual(schemas.get(tool.name), tool.inputSchema)) {
+          if (!sameJson(schemas.get(tool.name), tool.inputSchema)) {
             throw new CatalogResponseError("discovery_conflicting_payload");
           }
           continue;
@@ -549,7 +549,7 @@ export function mcp(fetcher: typeof fetch, token: string, observe?: (method: Mcp
       const retry = catalogRetry("models_get", original, discovery.schemas, attempted);
       if (!("request" in retry)) {
         const getArgs = exploreGetArguments(discovery.schemas.get(modelsExploreTool), original.model_id);
-        if (getArgs && !attempted.some((entry) => entry.name === modelsExploreTool && isDeepStrictEqual(entry.arguments, getArgs))) {
+        if (getArgs && !attempted.some((entry) => entry.name === modelsExploreTool && sameJson(entry.arguments, getArgs))) {
           attempted.push({ name: modelsExploreTool, arguments: getArgs });
           try {
             return readCatalog(await post("tools/call", { name: modelsExploreTool, arguments: getArgs }, ++counter, CatalogResponseError, "catalog_explore"));
