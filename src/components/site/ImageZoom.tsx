@@ -8,6 +8,7 @@ interface ImageZoomProps {
   src: string;
   alt: string;
   className?: string;
+  badgeSide?: "start" | "end";
 }
 
 const MIN_SCALE = 1;
@@ -30,7 +31,7 @@ const noSave = {
  * Product image with click-to-open zoom lightbox.
  * Includes basic anti-save protections (right-click, drag, selection disabled).
  */
-export function ImageZoom({ src, alt, className }: ImageZoomProps) {
+export function ImageZoom({ src, alt, className, badgeSide }: ImageZoomProps) {
   const [open, setOpen] = useState(false);
   const [scale, setScale] = useState(1);
   const [offset, setOffset] = useState({ x: 0, y: 0 });
@@ -117,7 +118,10 @@ export function ImageZoom({ src, alt, className }: ImageZoomProps) {
         {/* Affordance badge */}
         <div
           aria-hidden
-          className="absolute bottom-3 right-3 flex h-9 w-9 items-center justify-center rounded-full bg-background/80 text-foreground shadow-md backdrop-blur transition-transform group-hover:scale-110"
+          className={cn(
+            "absolute bottom-3 flex h-9 w-9 items-center justify-center rounded-full bg-background/80 text-foreground shadow-md backdrop-blur transition-transform group-hover:scale-110",
+            badgeSide === "start" ? "start-3" : badgeSide === "end" ? "end-3" : "right-3",
+          )}
         >
           <Maximize2 className="h-4 w-4" />
         </div>

@@ -45,6 +45,7 @@ export function FlexitolGallery({ images, alt, productId, mode, seal }: Props) {
   const active = Math.min(selection.index, list.length - 1);
   const src = list[active] ?? "";
   const withMedallion = mode === "photo" && active > 0;
+  const withSeal = !!seal && active === 0;
 
   return (
     <div className="fx-hero-art">
@@ -57,12 +58,12 @@ export function FlexitolGallery({ images, alt, productId, mode, seal }: Props) {
         )}
         {withMedallion && (
           <div className="fx-art-photo">
-            <ImageZoom src={src} alt={alt} className="fx-zoom" />
+            <ImageZoom src={src} alt={alt} className="fx-zoom" badgeSide="end" />
           </div>
         )}
         {!withMedallion && src && (
           <div className={active === 0 ? "fx-art-media fx-main-pack" : "fx-art-media"}>
-            <ImageZoom src={src} alt={alt} className="fx-zoom" />
+            <ImageZoom src={src} alt={alt} className="fx-zoom" badgeSide={withSeal ? "start" : undefined} />
           </div>
         )}
         {withMedallion && list[0] && (
@@ -70,7 +71,7 @@ export function FlexitolGallery({ images, alt, productId, mode, seal }: Props) {
             <ImageZoom src={list[0]} alt="" className="fx-zoom" />
           </div>
         )}
-        {seal && active === 0 && (
+        {withSeal && (
           <p className={`fx-seal${seal.value.length > 6 ? " fx-seal--long" : ""}`}>
             <bdi>{seal.value}</bdi>
             <span>{seal.label}</span>
