@@ -352,6 +352,7 @@
 
 .fx-shop .fx-seal {
   position: absolute;
+  pointer-events: none;
   z-index: 3;
   bottom: 13%;
   inset-inline-end: 10%;

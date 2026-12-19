@@ -433,6 +433,22 @@ describe("Flexitol gallery", () => {
     expect(pressed()).toEqual(["true", "false", "false"]);
   });
 
+  it.each([
+    ["aqua", "en", ".fx-art-media .start-3", "/pack.webp"],
+    ["aqua", "ar", ".fx-art-media .start-3", "/pack.webp"],
+    ["routine", "en", ".fx-art-photo .end-3", "/side.webp"],
+    ["routine", "ar", ".fx-art-photo .end-3", "/side.webp"],
+    ["routine", "ar", ".fx-medallion .right-3", "/pack.webp"],
+    ["quick", "en", ".fx-art-media .right-3", "/pack.webp"],
+  ] as const)("opens the correct %s image in %s from %s", async (variant, lang, selector, src) => {
+    const { container } = renderLanding({ variant, lang, assets });
+    fireEvent.click(container.querySelector(selector)!);
+    const dialog = await screen.findByRole("dialog");
+    expect(dialog.querySelector("img")).toHaveAttribute("src", src);
+    fireEvent.click(screen.getAllByRole("button", { name: "Close" })[0]);
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  });
+
   it("keeps the pack in a medallion beside a lifestyle shot in Care routine", () => {
     const { container } = renderLanding({ variant: "routine", assets });
     expect(container.querySelector(".fx-medallion img")).toHaveAttribute("src", "/pack.webp");
