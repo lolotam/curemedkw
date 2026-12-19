@@ -11,6 +11,7 @@ export type QuoteScope = {
   provider: string;
   connectionId: string | null;
   modelId: string;
+  binding?: string;
 };
 
 export type QuoteRowInput = {
