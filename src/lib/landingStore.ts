@@ -16,6 +16,7 @@ type LandingDatabase = Database & {
         Returns: number;
       };
       landing_publish: { Args: { p_expected_version: number }; Returns: number };
+      landing_unpublish: { Args: never; Returns: undefined };
       landing_list_revisions: { Args: never; Returns: Revision[] };
       landing_restore_to_draft: {
         Args: { p_id: string; p_expected_version: number };
@@ -59,6 +60,11 @@ export async function publish(expectedVersion: number): Promise<number> {
   const { data, error } = await client.rpc("landing_publish", { p_expected_version: expectedVersion });
   if (error) throw error;
   return data;
+}
+
+export async function unpublish(): Promise<void> {
+  const { error } = await client.rpc("landing_unpublish");
+  if (error) throw error;
 }
 
 export async function listRevisions(): Promise<Revision[]> {

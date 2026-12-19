@@ -5,11 +5,12 @@ import { createMemoryRouter, Link, Outlet, RouterProvider } from "react-router-d
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { I18nPreview } from "@/lib/i18n";
 import { copy, createLandingDocument, readLandingDocument } from "@/lib/landingBuilder";
-import { getDraft, listRevisions, publish, restoreToDraft, saveDraft } from "@/lib/landingStore";
+import { getDraft, getPublished, listRevisions, publish, restoreToDraft, saveDraft, unpublish } from "@/lib/landingStore";
 import AdminHomepageBuilder from "./AdminHomepageBuilder";
 
 vi.mock("@/lib/landingStore", () => ({
-  getDraft: vi.fn(), listRevisions: vi.fn(), publish: vi.fn(), restoreToDraft: vi.fn(), saveDraft: vi.fn(),
+  getDraft: vi.fn(), getPublished: vi.fn(), listRevisions: vi.fn(), publish: vi.fn(), restoreToDraft: vi.fn(), saveDraft: vi.fn(),
+  unpublish: vi.fn(),
   resolveLandingMedia: vi.fn(), uploadLandingMedia: vi.fn(),
 }));
 vi.mock("@/lib/heroSlides", () => ({ listSlidesForPage: vi.fn().mockResolvedValue([]) }));
@@ -22,6 +23,7 @@ vi.mock("@/components/admin/HiggsfieldBanner", () => ({ HiggsfieldBanner: () => 
 const store = {
   draft: vi.mocked(getDraft), revisions: vi.mocked(listRevisions), save: vi.mocked(saveDraft),
   publish: vi.mocked(publish), restore: vi.mocked(restoreToDraft),
+  published: vi.mocked(getPublished), unpublish: vi.mocked(unpublish),
 };
 
 const editorPath = "/admin/landing/homepage";
@@ -52,6 +54,8 @@ beforeEach(() => {
   store.revisions.mockResolvedValue([]);
   store.save.mockResolvedValue(1);
   store.publish.mockResolvedValue(1);
+  store.published.mockResolvedValue(null);
+  store.unpublish.mockResolvedValue();
 });
 afterEach(() => {
   cleanup();
@@ -287,4 +291,21 @@ it("marks text, numbers and unresolved manual shelf items, and applies numeric d
   fireEvent.click(save);
   await screen.findByText("Draft saved.");
   expect(store.save).toHaveBeenCalledOnce();
+});
+
+it("returns to the classic homepage only after confirmation, and only while a page is published", async () => {
+  store.draft.mockResolvedValue({ version: 2, document: createLandingDocument() });
+  store.published.mockResolvedValue(createLandingDocument());
+  renderEditor();
+  const revert = await screen.findByText("Return to classic homepage", { selector: "button" });
+  fireEvent.click(revert);
+  fireEvent.click(button("Cancel"));
+  expect(store.unpublish).not.toHaveBeenCalled();
+
+  store.published.mockResolvedValue(null);
+  fireEvent.click(revert);
+  fireEvent.click(button("Confirm"));
+  await screen.findByText("The classic homepage is live again.");
+  expect(store.unpublish).toHaveBeenCalledOnce();
+  await waitFor(() => expect(screen.queryByText("Return to classic homepage", { selector: "button" })).toBeNull());
 });

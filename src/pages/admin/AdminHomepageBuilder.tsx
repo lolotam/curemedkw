@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { useQueryClient } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useBeforeUnload, useBlocker } from "react-router-dom";
 import { Eye, EyeOff, History, LayoutTemplate, Monitor, Smartphone } from "lucide-react";
 import { AdminPageHeader } from "@/components/admin/AdminPageHeader";
@@ -21,12 +21,12 @@ import {
 import { useProducts } from "@/lib/db";
 import { listSlidesForPage } from "@/lib/heroSlides";
 import { I18nPreview, useI18n, type Lang } from "@/lib/i18n";
-import { getDraft, listRevisions, publish, restoreToDraft, saveDraft } from "@/lib/landingStore";
+import { getDraft, getPublished, listRevisions, publish, restoreToDraft, saveDraft, unpublish } from "@/lib/landingStore";
 import "@/components/landing/landing-editor.css";
 
 type LoadedDraft = { document: LandingDocument; version: number };
 type Notice = { kind: "success" | "error" | "conflict" | "warning"; text: string };
-type Confirmation = { type: "reload" | "publish" } | { type: "restore"; id: string };
+type Confirmation = { type: "reload" | "publish" | "unpublish" } | { type: "restore"; id: string };
 
 function isConflict(error: unknown) {
   return !!error && typeof error === "object" && (
@@ -65,6 +65,7 @@ export default function AdminHomepageBuilder() {
   const { lang, dir } = useI18n();
   const queryClient = useQueryClient();
   const { data: products = [], isError: catalogError } = useProducts();
+  const { data: published } = useQuery({ queryKey: PUBLISHED_LANDING_QUERY, queryFn: getPublished, retry: false });
   const [draft, setDraft] = useState<LoadedDraft>();
   const [document, setDocument] = useState<LandingDocument>();
   const [draftEpoch, setDraftEpoch] = useState(0);
@@ -172,6 +173,10 @@ export default function AdminHomepageBuilder() {
         await publish(draft.version);
         void queryClient.invalidateQueries({ queryKey: PUBLISHED_LANDING_QUERY });
         setNotice({ kind: "success", text: t("Homepage published.", "اتنشرت الصفحة الرئيسية.") });
+      } else if (action === "unpublish") {
+        await unpublish();
+        void queryClient.invalidateQueries({ queryKey: PUBLISHED_LANDING_QUERY });
+        setNotice({ kind: "success", text: t("The classic homepage is live again.", "الصفحة الرئيسية الكلاسيكية رجعت تاني.") });
       } else if (revisionId) {
         const version = await restoreToDraft(revisionId, draft.version);
         setBlocked(true);
@@ -201,10 +206,14 @@ export default function AdminHomepageBuilder() {
   const reload = () => dirty ? setConfirmation({ type: "reload" }) : void run("reload");
   const restore = (id: string) => setConfirmation({ type: "restore", id });
   const confirmationTitle = confirmation?.type === "publish" ? t("Publish the homepage?", "تنشر الصفحة الرئيسية؟")
+    : confirmation?.type === "unpublish" ? t("Return to the classic homepage?", "ترجع للصفحة الرئيسية الكلاسيكية؟")
     : confirmation?.type === "restore" ? t("Restore this revision to draft?", "تسترجع النسخة دي كمسودة؟")
       : t("Reload the saved draft?", "تحمّل المسودة المحفوظة؟");
   const confirmationDescription = confirmation?.type === "publish"
     ? t("The saved draft will replace the homepage at /curemed for all visitors.", "المسودة المحفوظة هتحل محل الصفحة الحالية على ‎/curemed لكل الزوار.")
+    : confirmation?.type === "unpublish"
+      ? t("All visitors will see the classic homepage at /curemed again. Your draft and revisions stay saved, so you can publish again later.",
+        "كل الزوار هيشوفوا الصفحة الكلاسيكية على ‎/curemed تاني. المسودة والنسخ هتفضل محفوظة وتقدر تنشر تاني بعدين.")
     : confirmation?.type === "restore"
       ? t("This creates a new draft from the selected revision. Any unsaved edits will be discarded.", "ده هينشئ مسودة جديدة من النسخة المحددة. التغييرات غير المحفوظة هتتمسح.")
       : t("Any unsaved edits will be discarded.", "التغييرات غير المحفوظة هتتمسح.");
@@ -236,6 +245,10 @@ export default function AdminHomepageBuilder() {
             disabled={pending || blocked || !draft?.version || unsaved || !!publishIssue}>
             {t("Publish homepage", "انشر الصفحة الرئيسية")}
           </Button>
+          {published != null && <Button type="button" variant="outline" onClick={() => setConfirmation({ type: "unpublish" })}
+            disabled={pending || blocked}>
+            {t("Return to classic homepage", "ارجع للصفحة الكلاسيكية")}
+          </Button>}
         </div>
       </div>
       {publishIssue && <p id="landing-publish-issue" className="lb-editor-notice" data-kind="warning" role="status">{publishIssue}</p>}
