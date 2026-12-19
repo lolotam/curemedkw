@@ -58,6 +58,7 @@
 .lb-hero { padding: clamp(.7rem, 2cqi, 1.6rem) var(--lb-gutter) 0; max-width: 96rem; margin-inline: auto; }
 .lb-hero-inner { border-radius: clamp(1rem, 3cqi, 2rem); overflow: hidden; min-height: clamp(19rem, 42cqi, 34rem); display: grid; align-items: stretch; background: var(--lb-tint); }
 .lb-hero-media-only .lb-hero-inner { min-height: auto; }
+.lb-hero-media-only .lb-hero-media { min-height: min(16rem, 40cqi); }
 .lb-hero-copy { display: grid; justify-items: start; align-content: center; gap: 1rem; padding: clamp(1.25rem, 5cqi, 5.5rem); }
 .lb-hero-kicker { font-size: .82rem; font-weight: 750; color: var(--lb-muted); }
 .lb-hero h1 { font-size: clamp(2.5rem, 6.6cqi, 6.25rem); max-width: 16ch; line-height: .99; font-weight: 600; letter-spacing: -.05em; }

@@ -1,15 +1,14 @@
 import { useEffect, useMemo, useState } from "react";
 
-// The project's ES2020 typings predate Intl.Segmenter. Older browsers still
-// need to keep Arabic marks with their base letter.
+// The project's ES2020 typings predate Intl.Segmenter.
 type Segmenter = new () => { segment: (text: string) => Iterable<{ segment: string }> };
-const Graphemes = (Intl as typeof Intl & { Segmenter?: Segmenter }).Segmenter;
-const segmenter = Graphemes && new Graphemes();
 
 function splitClusters(text: string) {
-  return segmenter
-    ? Array.from(segmenter.segment(text), (part) => part.segment)
-    : text.match(/\P{M}\p{M}*|\p{M}+/gu) ?? [];
+  const Graphemes = (Intl as typeof Intl & { Segmenter?: Segmenter }).Segmenter;
+  // Older browsers reveal whole words, preserving flags, joined emoji,
+  // Arabic diacritics and the original whitespace without a polyfill.
+  if (!Graphemes) return text.match(/\s+|\S+/gu) ?? [];
+  return Array.from(new Graphemes().segment(text), (part) => part.segment);
 }
 
 // Keep both runs in flow for stable line wrapping and Arabic joining. The

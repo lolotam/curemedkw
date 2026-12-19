@@ -7,6 +7,7 @@ import { resolveLandingMedia } from "@/lib/landingStore";
 import { readLandingRecents, rememberLandingProduct } from "@/lib/landingRecents";
 import type { Product } from "@/lib/db";
 import { LandingPage } from "./LandingPage";
+import { HeroHeadings } from "./HeroHeadings";
 
 const catalog = vi.hoisted(() => ({
   product: {
@@ -210,6 +211,41 @@ it("preserves a media-only slide without an overlay or duplicate image", () => {
   const view = render(mountLanding(document, "en", false));
   expect(view.container.querySelectorAll(".lb-hero-media-only img")).toHaveLength(1);
   expect(view.container.querySelector(".lb-hero-copy")).toBeNull();
+});
+
+it("keeps uploaded media in the reserved media-only slot while the URL resolves", async () => {
+  const document = createLandingDocument();
+  const hero = document.sections.find(({ type }) => type === "hero")!;
+  hero.items = [{ id: "poster", image: "asset:00000000-0000-0000-0000-000000000019" }];
+  document.sections = [hero];
+  vi.mocked(resolveLandingMedia).mockResolvedValueOnce("https://example.com/upload.png");
+  const view = render(mountLanding(document, "en", false));
+  const slot = view.container.querySelector(".lb-hero-media-only .lb-hero-media");
+  expect(slot).toBeEmptyDOMElement();
+  await waitFor(() => expect(slot?.querySelector("img")).toHaveAttribute("src", "https://example.com/upload.png"));
+});
+
+it("keeps emoji and Arabic marks intact in both headings without Intl.Segmenter", () => {
+  vi.useFakeTimers();
+  try {
+    vi.stubGlobal("Intl", Object.create(Intl, { Segmenter: { value: undefined } }));
+    const words = ["🇰🇼", "👩🏽‍⚕️", "👍🏽", "عِناية"];
+    const text = words.join(" ");
+    const { container } = render(<HeroHeadings title={text} description={text} animate interval={3} />);
+    const prefixes = new Set(["", ...words.map((_, i) => words.slice(0, i + 1).join(" "))]);
+    for (let frame = 0; frame < 60; frame++) {
+      act(() => vi.advanceTimersByTime(30));
+      for (const heading of container.querySelectorAll("h1, h2")) {
+        const hidden = heading.querySelector('[style*="visibility: hidden"]')?.textContent || "";
+        expect(heading.textContent).toBe(text);
+        expect(prefixes.has(text.slice(0, text.length - hidden.length).trimEnd())).toBe(true);
+      }
+    }
+    expect(container.querySelector('[style*="visibility: hidden"]')).toBeNull();
+  } finally {
+    vi.unstubAllGlobals();
+    vi.useRealTimers();
+  }
 });
 
 it("types the headline before the subtitle and leaves reading time before advancing", () => {
