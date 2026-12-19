@@ -69,7 +69,17 @@ function renderLanding(lang: "ar" | "en" = "en", preview = false) {
 }
 
 beforeEach(() => { catalog.held = false; catalog.hiddenPrices = false; catalog.product.stockStatus = "in_stock"; });
-afterEach(() => { cleanup(); sessionStorage.clear(); });
+afterEach(() => { cleanup(); sessionStorage.clear(); vi.unstubAllGlobals(); });
+
+function stubCarouselObservers() {
+  // Embla uses both browser observers, which jsdom does not implement.
+  class Observer {
+    observe = vi.fn();
+    disconnect = vi.fn();
+  }
+  vi.stubGlobal("IntersectionObserver", Observer);
+  vi.stubGlobal("ResizeObserver", Observer);
+}
 
 it("defers uploaded hero slides and films in the landing renderer", async () => {
   const resolveMedia = vi.mocked(resolveLandingMedia);
@@ -217,9 +227,27 @@ it.each([
   expect(block.getByText(overflow)).toBeVisible();
 });
 
+it("keeps curated brands on one track in editor order, respecting hidden cards and the limit", () => {
+  stubCarouselObservers();
+  const document = createLandingDocument();
+  const brands = document.sections.find((section) => section.type === "brands")!;
+  brands.settings = { automatic: false, limit: 2, title: copy("Our brands", "ماركاتنا") };
+  brands.items = ["kapiva", "hidden", "flexitol", "extra"].map((id) => ({
+    id, visible: id !== "hidden", title: copy(id, id), href: `/${id}`,
+  }));
+  document.sections = [brands];
+  const view = render(mountLanding(document, "ar", false));
+  const region = screen.getByRole("region", { name: "ماركاتنا" });
+  expect(region.querySelectorAll(".lb-brand-track > .lb-brand-slide > article")).toHaveLength(2);
+  expect(within(region).getAllByRole("link").map((link) => link.getAttribute("href"))).toEqual(["/kapiva", "/flexitol"]);
+  view.rerender(mountLanding(document, "ar", true));
+  expect(view.container.querySelectorAll(".lb-brand-track a[aria-disabled=true]")).toHaveLength(2);
+});
+
 it.each(["categories", "needs", "brands", "finder", "picks", "arrivals", "deals"] as const)(
   "lets automatic %s supersede retained manual items",
-  (type) => {
+  async (type) => {
+    if (type === "brands") stubCarouselObservers();
     const document = createLandingDocument();
     const section = document.sections.find((candidate) => candidate.type === type)!;
     document.sections = [section];
@@ -230,13 +258,18 @@ it.each(["categories", "needs", "brands", "finder", "picks", "arrivals", "deals"
     if (type === "categories" || type === "needs") {
       expect(block.getByRole("link", { name: "Skin care" })).toHaveAttribute("href", "/categories/skin");
     } else if (type === "brands") {
-      expect(block.getByRole("link", { name: "Flexitol" })).toHaveAttribute("href", "/flexitol");
+      const brand = block.getByRole("link", { name: "Flexitol" });
+      expect(brand).toHaveAttribute("href", "/flexitol");
+      expect(brand.parentElement).toHaveClass("lb-brand-slide");
+      fireEvent.error(brand.querySelector("img")!);
+      expect(brand.querySelector("img")).not.toBeVisible();
+      expect(brand).toHaveAccessibleName("Flexitol");
     } else {
       if (type === "finder") fireEvent.change(block.getByRole("combobox"), { target: { value: "skin" } });
       expect(block.getByRole("heading", { name: "Heel Balm" })).toBeInTheDocument();
     }
     view.rerender(mountLanding({ ...document, sections: [{ ...section, settings: { automatic: false } }] }, "en", false));
-    expect(block.getByRole("heading", { name: "Manual selection" })).toBeInTheDocument();
+    expect(await block.findByRole("heading", { name: "Manual selection" })).toBeInTheDocument();
   },
 );
 
