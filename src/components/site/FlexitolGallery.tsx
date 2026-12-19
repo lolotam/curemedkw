@@ -58,17 +58,17 @@ export function FlexitolGallery({ images, alt, productId, mode, seal }: Props) {
         )}
         {withMedallion && (
           <div className="fx-art-photo">
-            <ImageZoom src={src} alt={alt} className="fx-zoom" badgeSide="end" />
+            <ImageZoom src={src} alt={alt} className="fx-zoom" badgePosition="end" />
           </div>
         )}
         {!withMedallion && src && (
           <div className={active === 0 ? "fx-art-media fx-main-pack" : "fx-art-media"}>
-            <ImageZoom src={src} alt={alt} className="fx-zoom" badgeSide={withSeal ? "start" : undefined} />
+            <ImageZoom src={src} alt={alt} className="fx-zoom" badgePosition={withSeal ? "start" : undefined} />
           </div>
         )}
         {withMedallion && list[0] && (
           <div className="fx-medallion">
-            <ImageZoom src={list[0]} alt="" className="fx-zoom" />
+            <ImageZoom src={list[0]} alt="" className="fx-zoom" badgePosition="circle" />
           </div>
         )}
         {withSeal && (

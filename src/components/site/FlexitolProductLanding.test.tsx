@@ -438,7 +438,8 @@ describe("Flexitol gallery", () => {
     ["aqua", "ar", ".fx-art-media .start-3", "/pack.webp"],
     ["routine", "en", ".fx-art-photo .end-3", "/side.webp"],
     ["routine", "ar", ".fx-art-photo .end-3", "/side.webp"],
-    ["routine", "ar", ".fx-medallion .right-3", "/pack.webp"],
+    ["routine", "ar", ".fx-medallion [class~='right-[15%]'][class~='bottom-[15%]']", "/pack.webp"],
+    ["routine", "en", ".fx-medallion [class~='right-[15%]'][class~='bottom-[15%]']", "/pack.webp"],
     ["quick", "en", ".fx-art-media .right-3", "/pack.webp"],
   ] as const)("opens the correct %s image in %s from %s", async (variant, lang, selector, src) => {
     const { container } = renderLanding({ variant, lang, assets });
