@@ -2,6 +2,18 @@
 @tailwind components;
 @tailwind utilities;
 
+/* WhatsAppFab is 4rem tall, 1.5rem from the bottom. Leave 1rem of clearance.
+   Subtract the offset already supplied by Sonner without moving other toasts. */
+.live-order-toast[data-y-position="bottom"] {
+  --order-toast-offset: var(--offset-bottom);
+  bottom: calc(6.5rem + env(safe-area-inset-bottom, 0px) - var(--order-toast-offset));
+}
+@media (max-width: 600px) {
+  .live-order-toast[data-y-position="bottom"] {
+    --order-toast-offset: var(--mobile-offset-bottom);
+  }
+}
+
 /* Definition of the design system. All colors, gradients, fonts, etc should be defined here. 
 All colors MUST be HSL.
 */

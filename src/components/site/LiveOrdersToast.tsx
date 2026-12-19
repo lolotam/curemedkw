@@ -1,6 +1,7 @@
 import { useEffect, useRef } from "react";
 import { toast } from "sonner";
 import { ShoppingBag } from "lucide-react";
+import { isMobileViewport } from "@/hooks/use-mobile";
 import { useProducts } from "@/lib/db";
 import { useI18n } from "@/lib/i18n";
 import { KW_MEN_NAMES, KW_WOMEN_NAMES, KW_AREAS, pickRandom } from "@/lib/kuwaitData";
@@ -18,7 +19,6 @@ export function LiveOrdersToast() {
   const recentRef = useRef<string[]>([]);
 
   useEffect(() => {
-    let timeout: number | undefined;
     let interval: number | undefined;
 
     const fire = () => {
@@ -71,17 +71,21 @@ export function LiveOrdersToast() {
             {body}
           </div>
         </div>,
-        { duration: 6000, position: "top-left" },
+        {
+          duration: 6000,
+          position: isMobileViewport() ? "bottom-center" : "top-left",
+          className: "live-order-toast",
+        },
       );
     };
 
-    timeout = window.setTimeout(() => {
+    const timeout = window.setTimeout(() => {
       fire();
       interval = window.setInterval(fire, INTERVAL_MS);
     }, FIRST_DELAY_MS);
 
     return () => {
-      if (timeout) window.clearTimeout(timeout);
+      window.clearTimeout(timeout);
       if (interval) window.clearInterval(interval);
     };
   }, []);
