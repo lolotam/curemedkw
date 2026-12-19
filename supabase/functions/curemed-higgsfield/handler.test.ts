@@ -198,7 +198,7 @@ function fixture(configuredHosts = ["catalog.example"], mainImage = reference, c
     const entered = Promise.withResolvers<void>();
     const resume = Promise.withResolvers<void>();
     gates.set(stage, { enter: entered.resolve, resume: resume.promise });
-    return { entered: entered.promise, release: resume.resolve };
+    return { entered: entered.promise, wait: resume.promise, release: resume.resolve };
   };
   const waitAt = async (stage: string) => {
     const gate = gates.get(stage);
@@ -212,6 +212,7 @@ function fixture(configuredHosts = ["catalog.example"], mainImage = reference, c
   let pollCount = 0;
   let batchGeneration = false;
   let authChecks = 0;
+  let generationGates: { enter: () => void; entered: Promise<void>; wait: Promise<void>; release: () => void }[] = [];
   const providerReplies = new Map<string, (id?: number) => Response>();
   const fetcher: typeof fetch = async (input, init) => {
     const url = String(input);
@@ -314,12 +315,18 @@ function fixture(configuredHosts = ["catalog.example"], mainImage = reference, c
         }
         data = { quote_ref: "quote:test", cost: { credits_exact: 2.5 } };
         break;
-      case "generate_image":
+      case "generate_image": {
+        const gate = generationGates.shift();
+        if (gate) {
+          gate.enter();
+          await gate.wait;
+        }
         assertEquals(args, { params: { ref: "quote:test" } });
         if (brokenGeneration) throw new Error("Response lost");
         data = generationRejected ? { submitted: false, error: diagnosticSecret }
           : batchGeneration ? { job_ids: [remoteJob, secondRemoteJob] } : { job_id: remoteJob };
         break;
+      }
       case "jobs_wait":
         if (batchGeneration) {
           assertEquals(args, { jobs: [{ index: 0, job_id: remoteJob }, { index: 1, job_id: secondRemoteJob }], timeout_seconds: 0 });
@@ -379,6 +386,15 @@ function fixture(configuredHosts = ["catalog.example"], mainImage = reference, c
     failReceipts: (count: number) => { receiptFailures = count; },
     receiptWrites: () => receiptWrites,
     failSetup: (stage?: string) => { brokenSetup = stage; },
+    // Arms one gate per expected paid call so a batch can be observed starting before it finishes.
+    holdGenerations: (count: number) => {
+      generationGates = Array.from({ length: count }, () => {
+        const entered = Promise.withResolvers<void>();
+        const resume = Promise.withResolvers<void>();
+        return { enter: entered.resolve, entered: entered.promise, wait: resume.promise, release: resume.resolve };
+      });
+      return [...generationGates];
+    },
     setProfile: (value: Row) => { profile = value; },
     setProfileReply: (reply: (id: number) => Response) => { profileReply = reply; },
     useClerk: (value = true) => { clerk = value; },
@@ -1012,6 +1028,131 @@ Deno.test("a studio batch submits once and keeps provider job order when results
   assertEquals((await t.json("job", quote)).status, "running");
   assertEquals((await t.json("job", quote)).outputs, [output, secondOutput]);
   assertEquals(t.requests.filter(({ name }) => name === "generate_image").length, 1);
+});
+
+Deno.test("a studio batch reserves and submits every item independently and keeps the reply ordered", async () => {
+  const t = fixture();
+  await t.connect();
+  const quotes = [];
+  for (let index = 0; index < 8; index++) quotes.push(await t.quote());
+  const items = quotes.map((quote) => ({ id: quote.id, credits: quote.credits as number }));
+  assertEquals(t.requests.filter(({ name }) => name === "generate_image").length, 0);
+
+  const gates = t.holdGenerations(8);
+  const sending = t.send("generate_batch", { items });
+  await Promise.all(gates.map((gate) => gate.entered));
+  assertEquals(t.tables.get("curemed_higgsfield_jobs")?.length, 8);
+  // A concurrent replay of the same click recovers jobs without resubmitting any reserved quote.
+  const replay = await t.send("generate_batch", { items });
+  assertEquals((await replay.json()).results.every((result: Row) => result.outcome === "job"), true);
+  assertEquals(t.requests.filter(({ name }) => name === "generate_image").length, 8);
+
+  for (let index = gates.length - 1; index >= 0; index--) gates[index].release();
+  const reply = await (await sending).json();
+  assertEquals(reply.results.map((result: Row) => result.id), items.map((item) => item.id));
+  assertEquals(reply.results.every((result: Row) => result.outcome === "job"), true);
+  assertEquals(t.requests.filter(({ name }) => name === "generate_image").length, 8);
+
+  // One-row runs are valid, and uppercase IDs normalize to the stored lowercase quote ID.
+  const single = await t.quote();
+  const singleReply = await t.send("generate_batch", { items: [{ id: single.id.toUpperCase(), credits: single.credits }] });
+  assertEquals(await singleReply.json(), {
+    results: [{ id: single.id, outcome: "job", job: { id: single.id, status: "running", outputs: [] } }],
+  });
+  assertEquals(t.requests.filter(({ name }) => name === "generate_image").length, 9);
+});
+
+Deno.test("studio batch validates the whole envelope before any reservation or paid call", async () => {
+  const t = fixture();
+  await t.connect();
+  const quotes = [];
+  for (let index = 0; index < 8; index++) quotes.push(await t.quote());
+  const items = quotes.map((quote) => ({ id: quote.id, credits: quote.credits as number }));
+  const paidCalls = () => t.requests.filter(({ name }) => name === "generate_image").length;
+  const jobs = () => t.tables.get("curemed_higgsfield_jobs")?.length ?? 0;
+  assertEquals(paidCalls(), 0);
+
+  for (const envelope of [
+    { items: [] },
+    { items: [...items, { id: crypto.randomUUID(), credits: 2.5 }] },
+    { items: [...items.slice(0, 7), { ...items[7], credits: null }] },
+    { items: [items] },
+    { items: items.map((item) => ({ ...item, credits: "2.5" })) },
+    { items: items.map((item) => ({ ...item, credits: -1 })) },
+    { items: [...items.slice(0, 7), { ...items[7], extra: 1 }] },
+    { items: [...items.slice(0, 7), { id: items[7].id }] },
+    { items: [{ id: items[0].id.toUpperCase(), credits: 2.5 }, items[0], ...items.slice(2)] },
+    { items: [{ id: "not-a-uuid", credits: 2.5 }, ...items.slice(1)] },
+    { items, id: items[0].id },
+    { items, credits: 2.5 },
+  ]) {
+    const denied = await t.send("generate_batch", envelope as Row);
+    assertEquals(denied.status, 400);
+    assertEquals(await denied.json(), { error: "invalid_request" });
+  }
+  assertEquals(jobs(), 0);
+  assertEquals(paidCalls(), 0);
+
+  // Legacy single generates must never carry batch fields.
+  assertEquals((await t.json("generate", { id: quotes[0].id, credits: 2.5, items })).error, "invalid_request");
+  assertEquals(jobs(), 0);
+  assertEquals(paidCalls(), 0);
+
+  // Authentication is checked before the envelope is interpreted.
+  const anonymous = await t.send("generate_batch", { items }, null);
+  assertEquals(anonymous.status, 403);
+  assertEquals(await anonymous.json(), { error: "forbidden" });
+  assertEquals(jobs(), 0);
+  assertEquals(paidCalls(), 0);
+});
+
+Deno.test("batch recovery returns only public job fields after failed receipt writes", async () => {
+  const t = fixture();
+  await t.connect();
+  const { id, credits } = await t.quote();
+  t.failReceipts(3);
+  const items = [{ id, credits }];
+  const expected = { results: [{ id, outcome: "job", job: { id, status: "submitting", outputs: [] } }] };
+  assertEquals(await t.json("generate_batch", { items }), expected);
+  assertEquals(await t.json("generate_batch", { items }), expected);
+  assertEquals(t.requests.filter(({ name }) => name === "generate_image").length, 1);
+});
+
+Deno.test("batch refusals stay per item and unexpected failures map to uncertain", async () => {
+  const t = fixture();
+  await t.connect();
+  const ok = await t.quote();
+  const mismatched = await t.quote();
+  const expired = await t.quote();
+  t.tables.get("curemed_higgsfield_quotes")![2].expires_at = new Date(Date.now() - 1000).toISOString();
+  const items = [
+    { id: ok.id, credits: ok.credits },
+    { id: mismatched.id, credits: 999 },
+    { id: expired.id, credits: expired.credits },
+  ];
+  const reply = await t.send("generate_batch", { items });
+  assertEquals(await reply.json(), { results: [
+    { id: ok.id, outcome: "job", job: { id: ok.id, status: "running", outputs: [] } },
+    { id: mismatched.id, outcome: "refused", code: "quote_changed" },
+    { id: expired.id, outcome: "refused", code: "quote_expired" },
+  ] });
+  assertEquals(t.requests.filter(({ name }) => name === "generate_image").length, 1);
+  assertEquals(t.tables.get("curemed_higgsfield_jobs")?.length, 1);
+
+  // A database failure outside the definite refusal set stays uncertain with zero paid calls.
+  const recovery = fixture();
+  await recovery.connect();
+  const pair = [await recovery.quote(), await recovery.quote()];
+  recovery.databaseFailures.set("curemed_higgsfield_jobs", 503);
+  const uncertainReply = await recovery.send("generate_batch", {
+    items: pair.map((quote) => ({ id: quote.id, credits: quote.credits })),
+  });
+  assertEquals(await uncertainReply.json(), { results: [
+    { id: pair[0].id, outcome: "uncertain" },
+    { id: pair[1].id, outcome: "uncertain" },
+  ] });
+  assertEquals(recovery.requests.filter(({ name }) => name === "generate_image").length, 0);
+  assertEquals(recovery.tables.get("curemed_higgsfield_jobs")?.length, 0);
 });
 
 async function withDiagnosticLogs(run: (logs: unknown[][]) => Promise<void>) {

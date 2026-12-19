@@ -27,6 +27,7 @@ function fixture() {
   let receiptWrites = 0;
   const faults: {
     prediction?: () => Response;
+    beforeReceipt?: (index: number) => Promise<void>;
     receiptWrite?: (row: Row, patch: Row) => Response | undefined;
   } = {};
   const dbFetch: typeof fetch = async (input, init) => {
@@ -57,7 +58,8 @@ function fixture() {
     }
     if (!rows) throw new Error("Unexpected database request: " + url.pathname);
     if (init?.method === "POST") {
-      const row = { id: quoteId, ...body };
+      // The first inserted quote keeps the shared constant ID; batch tests need distinct rows.
+      const row = { id: rows.length === 0 ? quoteId : crypto.randomUUID(), ...body };
       rows.push(row);
       return json(row, 201);
     }
@@ -91,6 +93,7 @@ function fixture() {
     assertEquals(new Headers(init?.headers).get("Authorization"), "Bearer mock-key");
     if (url.pathname === "/api/v1/model/generateImage") {
       submissions.push(await request.json());
+      await faults.beforeReceipt?.(submissions.length - 1);
       if (options.ambiguous) throw new Error("Connection lost after submission");
       return json({ data: { id: "mock-prediction", urls: { get: "https://ignored.example" } } });
     }
@@ -268,4 +271,108 @@ Deno.test("Atlas reads back a committed receipt after response loss and preserve
     assertEquals(t.receiptWrites, 1);
     assertEquals(t.submissions.length, 1);
   }
+});
+
+Deno.test("Atlas batch validates the envelope, submits every item independently and replays safely", async () => {
+  const t = fixture();
+  const first = await t.call("quote", textQuote);
+  const second = await t.call("quote", { ...textQuote, prompt: "Second concept" });
+  const items = [
+    { id: first.id, credits: null },
+    { id: second.id, credits: null },
+  ];
+  const paid = () => t.submissions.length;
+  const jobs = () => t.tables.get("product_atlas_jobs")?.length ?? 0;
+  assertEquals(paid(), 0);
+
+  for (const envelope of [
+    { items: [] },
+    { items: [items] },
+    { items: [items[0], items[1], items[0]] },
+    { items: [{ id: first.id, credits: 0 }, items[1]] },
+    { items: [{ id: first.id }, items[1]] },
+    { items: [{ id: first.id, credits: null, extra: 1 }, items[1]] },
+    { items: [{ id: first.id, credits: null }, { id: "not-a-uuid", credits: null }] },
+    { items: items[0] },
+    { items: items, id: first.id },
+  ]) {
+    assertEquals(await t.call("generate_batch", envelope as Row), { error: "invalid_request" });
+  }
+  assertEquals(jobs(), 0);
+  assertEquals(paid(), 0);
+
+  // The legacy action must never carry batch fields.
+  assertEquals(await t.call("generate", { id: first.id, credits: null, items }), { error: "invalid_request" });
+  assertEquals(jobs(), 0);
+  assertEquals(paid(), 0);
+
+  // Uppercase IDs normalize to the stored quote ID, and results keep the request order.
+  const reply = await t.call("generate_batch", { items: [items[0], { id: String(items[1].id).toUpperCase(), credits: null }] });
+  assertEquals(reply, { results: [
+    { id: first.id, outcome: "job", job: { id: first.id, status: "running", outputs: [] } },
+    { id: second.id, outcome: "job", job: { id: second.id, status: "running", outputs: [] } },
+  ] });
+  assertEquals(jobs(), 2);
+  assertEquals(paid(), 2);
+
+  // A completed replay recovers both jobs without resubmitting either reserved quote.
+  const replay = await t.call("generate_batch", { items });
+  assertEquals(replay.results.every((result: Row) => result.outcome === "job"), true);
+  assertEquals(paid(), 2);
+
+  // A definite pre-reservation refusal maps per item only.
+  const single = await t.call("quote", { ...textQuote, prompt: "Third concept" });
+  const expired = await t.call("quote", { ...textQuote, prompt: "Fourth concept" });
+  t.tables.get("product_atlas_quotes")!.at(-1)!.expires_at = new Date(Date.now() - 1000).toISOString();
+  assertEquals(await t.call("generate_batch", { items: [{ id: single.id, credits: null }, { id: expired.id, credits: null }] }), {
+    results: [
+      { id: single.id, outcome: "job", job: { id: single.id, status: "running", outputs: [] } },
+      { id: expired.id, outcome: "refused", code: "quote_expired" },
+    ],
+  });
+  assertEquals(paid(), 3);
+});
+
+Deno.test("Atlas starts eight paid calls before any finishes, rejects nine and recovers in-flight replays", async () => {
+  const t = fixture();
+  const items = [];
+  for (let i = 0; i < 8; i++) {
+    const quote = await t.call("quote", textQuote);
+    items.push({ id: quote.id, credits: null });
+  }
+  const denied = await t.send("generate_batch", { items: [...items, { id: crypto.randomUUID(), credits: null }] });
+  assertEquals(denied.status, 400);
+  assertEquals(await denied.json(), { error: "invalid_request" });
+  assertEquals((await t.send("generate_batch", { items }, "customer")).status, 403);
+  assertEquals(t.tables.get("product_atlas_jobs")!.length, 0);
+  assertEquals(t.submissions.length, 0);
+
+  const gates = items.map(() => Promise.withResolvers<void>());
+  const started = Promise.withResolvers<void>();
+  t.faults.beforeReceipt = (index) => {
+    if (index === 7) started.resolve();
+    return gates[index].promise;
+  };
+  const sending = t.call("generate_batch", { items });
+  await started.promise;
+  const replay = await t.call("generate_batch", { items });
+  assertEquals(replay.results, items.map(({ id }) => ({
+    id, outcome: "job", job: { id, status: "submitting", outputs: [] },
+  })));
+  for (const gate of gates.reverse()) gate.resolve();
+  assertEquals((await sending).results, items.map(({ id }) => ({
+    id, outcome: "job", job: { id, status: "running", outputs: [] },
+  })));
+  assertEquals(t.submissions.length, 8);
+});
+
+Deno.test("Atlas batch recovers a public job after receipt loss without resubmitting", async () => {
+  const t = fixture();
+  const { id } = await t.call("quote", textQuote);
+  t.faults.receiptWrite = () => json({}, 503);
+  const items = [{ id, credits: null }];
+  const expected = { results: [{ id, outcome: "job", job: { id, status: "submitting", outputs: [] } }] };
+  assertEquals(await t.call("generate_batch", { items }), expected);
+  assertEquals(await t.call("generate_batch", { items }), expected);
+  assertEquals(t.submissions.length, 1);
 });

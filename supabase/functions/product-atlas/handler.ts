@@ -3,6 +3,7 @@ import type { SupabaseClient } from "npm:@supabase/supabase-js@2";
 import { adminCallerId } from "../_shared/caller-auth.ts";
 import { corsHeaders, isAllowedOrigin } from "../_shared/cors.ts";
 import { hasDuplicateTopLevelMember } from "../_shared/json-unique-members.ts";
+import { dispatchBatch, hasBatchFields, itemOutcome, parseBatchItems } from "../_shared/productImageBatch.ts";
 import { record } from "../curemed-higgsfield/provider.ts";
 import { modelCatalog, type Params, Refusal, requireId, requireModel, trustedReference, validateQuote } from "./models.ts";
 import { atlas, downloadImage, outputUrl } from "./provider.ts";
@@ -140,7 +141,22 @@ export function createHandler(db: SupabaseClient, configuration: () => Config, f
         return { id: quote.id, credits: null, adjusted: [], expiresAt };
       }
       case "generate":
+        if (hasBatchFields(body)) throw new Refusal("invalid_request");
         return await generate(body, owner, config);
+      case "generate_batch": {
+        let items;
+        try {
+          items = parseBatchItems(body, "atlascloud");
+        } catch {
+          throw new Refusal("invalid_request");
+        }
+        return await dispatchBatch(items, ({ id }) => itemOutcome(id,
+          () => generate({ id, credits: null }, owner, config),
+          async () => {
+            const job = await getJob(id, owner);
+            return job ? publicJob(job) : null;
+          }));
+      }
       case "job":
         return await poll(body, owner, config);
       case "download": {
