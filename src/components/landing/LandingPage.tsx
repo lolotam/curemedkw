@@ -1,4 +1,4 @@
-import { Children, useEffect, useState, type ReactNode } from "react";
+import { Children, useEffect, useMemo, useState, type ReactNode } from "react";
 import { ArrowUpRight, ChevronLeft, ChevronRight, Pause, Play } from "lucide-react";
 import useEmblaCarousel from "embla-carousel-react";
 import { useI18n } from "@/lib/i18n";
@@ -9,7 +9,7 @@ import { SiteHeader } from "@/components/site/SiteHeader";
 import { SiteFooter } from "@/components/site/SiteFooter";
 import {
   defaultLandingLimit, instagramReelLink, landingProductPath, landingUsesAutomatic, localized,
-  PRODUCT_SHELVES, resolveLandingItemProduct, safeLandingMedia, sectionTitles,
+  PRODUCT_SHELVES, resolveLandingItemProduct, safeLandingLink, safeLandingMedia, sectionTitles,
   type LandingDocument, type LandingItem, type LandingSection,
 } from "@/lib/landingBuilder";
 import { LandingAnchor } from "./LandingAnchor";
@@ -73,6 +73,20 @@ function Media({ item, className, allowVideo = false, eager = false, backdrop = 
   </>;
 }
 
+function heroContent(item: LandingItem | undefined, section: LandingSection, products: Product[], lang: "en" | "ar") {
+  const product = item && resolveLandingItemProduct(item, products);
+  const ar = lang === "ar";
+  const slideTitle = localized(item?.title, lang) || (product && ((ar && product.nameAr) || product.name));
+  const title = slideTitle || localized(section.settings.title ?? sectionTitles.hero, lang);
+  const description = localized(item?.description, lang) || localized(section.settings.description, lang)
+    || (!item && (ar ? "تصفّح منتجات وعلامات كيورميد في الكويت." : "Explore CureMed products and brands in Kuwait.")) || "";
+  const href = safeLandingLink(item?.href || (product && landingProductPath(product)) || (!item ? "#categories" : ""));
+  const label = localized(item?.label, lang) || (ar ? "تصفّح" : "Explore");
+  const media = item && (item.image || item.video || product?.mainImage);
+  const imageOnly = media && !slideTitle && !description && !href;
+  return { title, description, href, label, media, imageOnly, product };
+}
+
 function Hero({ section, products, slides }: { section: LandingSection; products: Product[]; slides: LandingItem[] }) {
   const { lang, dir } = useI18n();
   const [active, setActive] = useState(0);
@@ -92,16 +106,11 @@ function Hero({ section, products, slides }: { section: LandingSection; products
     }, interval * 1000);
     return () => window.clearInterval(timer);
   }, [slides.length, interval, reduced, paused, interacting, item?.video, index, lang]);
-  const product = item && resolveLandingItemProduct(item, products);
   const ar = lang === "ar";
-  const slideTitle = localized(item?.title, lang) || (product && ((ar && product.nameAr) || product.name));
-  const title = slideTitle || localized(section.settings.title ?? sectionTitles.hero, lang);
-  const description = localized(item?.description, lang) || localized(section.settings.description, lang)
-    || (!item && (ar ? "تصفّح منتجات وعلامات كيورميد في الكويت." : "Explore CureMed products and brands in Kuwait."));
-  const href = item?.href || (product && landingProductPath(product)) || (!item ? "#categories" : "");
-  const label = localized(item?.label, lang) || (ar ? "تصفّح" : "Explore");
-  const media = item && (item.image || item.video || product?.mainImage);
-  const imageOnly = media && !slideTitle && !description && !href;
+  const content = useMemo(() => slides.map((slide) => heroContent(slide, section, products, lang)),
+    [slides, section, products, lang]);
+  const { title, description, href, label, media, imageOnly, product } =
+    content[index] ?? heroContent(undefined, section, products, lang);
   return (
     <section id="hero" className={`lb-hero ${media ? "lb-hero-with-media" : ""} ${imageOnly ? "lb-hero-media-only" : ""}`}
       onMouseEnter={() => setInteracting(true)} onMouseLeave={() => setInteracting(false)}
@@ -116,9 +125,17 @@ function Hero({ section, products, slides }: { section: LandingSection; products
       <div className="lb-hero-inner">
         <div className={imageOnly ? "sr-only" : "lb-hero-copy"}>
           <p className="lb-hero-kicker">CureMed Kuwait</p>
-          <HeroHeadings key={`${item?.id}-${lang}`} title={title} description={description || ""}
+          <HeroHeadings key={`${item?.id}-${lang}`} title={title} description={description}
             interval={interval} animate={Boolean(media && !imageOnly && !reduced && !paused)} />
           <LandingAnchor href={href} className="lb-button">{label} <ArrowUpRight size={17} /></LandingAnchor>
+          {/* Size mobile grid rows with localized text only. Inactive slides never mount links or media. */}
+          {media && !imageOnly && content.map((other, i) => i !== index && other.media && !other.imageOnly && (
+            <div className="lb-hero-measure" aria-hidden="true" key={slides[i].id}>
+              <span className="lb-hero-title">{other.title}</span>
+              {other.description && <span className="lb-hero-description">{other.description}</span>}
+              {other.href && <span className="lb-button">{other.label} <ArrowUpRight size={17} /></span>}
+            </div>
+          ))}
         </div>
         {media && <div className="lb-hero-media">
           <Media key={item.id} item={{ ...item, image: item.image || product?.mainImage }}

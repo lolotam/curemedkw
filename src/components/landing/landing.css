@@ -51,9 +51,9 @@
 .lb-section { max-width: 96rem; padding: var(--lb-space) var(--lb-gutter) 0; margin-inline: auto; }
 .lb-section:last-child { padding-bottom: var(--lb-space); }
 .lb-section-heading { display: flex; justify-content: space-between; align-items: end; gap: 1rem; margin-bottom: clamp(1rem, 2cqi, 2rem); }
-.lb-section-heading h2, .lb-entry h3, .lb-hero h1 { font-family: var(--lb-display); }
+.lb-section-heading h2, .lb-entry h3, .lb-hero :is(h1, .lb-hero-title) { font-family: var(--lb-display); }
 .lb-section-heading h2 { max-width: 26ch; font-weight: 600; font-size: clamp(1.75rem, 4cqi, 3.45rem); line-height: 1.1; letter-spacing: -.035em; }
-.lb-frame:lang(ar) .lb-section-heading h2, .lb-frame:lang(ar) .lb-hero h1 { letter-spacing: 0; line-height: 1.35; }
+.lb-frame:lang(ar) .lb-section-heading h2, .lb-frame:lang(ar) .lb-hero :is(h1, .lb-hero-title) { letter-spacing: 0; line-height: 1.35; }
 .lb-section-heading p { margin-top: .6rem; color: var(--lb-muted); max-width: 55ch; }
 .lb-hero { padding: clamp(.7rem, 2cqi, 1.6rem) var(--lb-gutter) 0; max-width: 96rem; margin-inline: auto; }
 .lb-hero-inner { border-radius: clamp(1rem, 3cqi, 2rem); overflow: hidden; min-height: clamp(19rem, 42cqi, 34rem); display: grid; align-items: stretch; background: var(--lb-tint); }
@@ -61,8 +61,9 @@
 .lb-hero-media-only .lb-hero-media { min-height: min(16rem, 40cqi); }
 .lb-hero-copy { display: grid; justify-items: start; align-content: center; gap: 1rem; padding: clamp(1.25rem, 5cqi, 5.5rem); }
 .lb-hero-kicker { font-size: .82rem; font-weight: 750; color: var(--lb-muted); }
-.lb-hero h1 { font-size: clamp(2.5rem, 6.6cqi, 6.25rem); max-width: 16ch; line-height: .99; font-weight: 600; letter-spacing: -.05em; }
-.lb-hero-copy h2 { max-width: 45ch; color: var(--lb-ink); font-size: clamp(1rem, 1.35cqi, 1.3rem); line-height: 1.6; white-space: pre-line; }
+.lb-hero-measure { display: none; visibility: hidden; }
+.lb-hero :is(h1, .lb-hero-title) { font-size: clamp(2.5rem, 6.6cqi, 6.25rem); max-width: 16ch; line-height: .99; font-weight: 600; letter-spacing: -.05em; }
+.lb-hero-copy :is(h2, .lb-hero-description) { max-width: 45ch; color: var(--lb-ink); font-size: clamp(1rem, 1.35cqi, 1.3rem); line-height: 1.6; white-space: pre-line; }
 .lb-hero-media { min-width: 0; display: grid; align-items: center; }
 .lb-hero-media :is(img, video) { display: block; width: 100%; height: 100%; max-height: 43rem; object-fit: contain; }
 
@@ -85,7 +86,7 @@
   overflow-wrap: anywhere;
   background: linear-gradient(var(--fade-direction), var(--lb-tint), color-mix(in srgb, var(--lb-tint) 85%, transparent) 84%, transparent);
 }
-.lb-hero-with-media .lb-hero-copy h1 { font-size: clamp(2rem, 4.8cqi, 4.6rem); line-height: 1.08; text-wrap: balance; }
+.lb-hero-with-media .lb-hero-copy :is(h1, .lb-hero-title) { font-size: clamp(2rem, 4.8cqi, 4.6rem); line-height: 1.08; text-wrap: balance; }
 .lb-hero-with-media:not(.lb-hero-media-only) .lb-hero-media {
   position: absolute;
   inset: 0;
@@ -241,12 +242,18 @@ video.lb-entry-media { object-fit: contain; }
 }
 @container landing (42rem < width <= 62rem) {
   .lb-hero-with-media .lb-hero-copy { gap: 1cqi; padding-block: 2cqi; }
-  .lb-hero-with-media .lb-hero-copy h1 { font-size: 4.2cqi; }
-  .lb-hero-copy h2 { font-size: .9rem; line-height: 1.4; }
+  .lb-hero-with-media .lb-hero-copy :is(h1, .lb-hero-title) { font-size: 4.2cqi; }
+  .lb-hero-copy :is(h2, .lb-hero-description) { font-size: .9rem; line-height: 1.4; }
   .lb-hero-copy .lb-button { padding: .5rem 1rem; }
 }
 @container landing (max-width: 42rem) {
   .lb-spotlight .lb-entry { grid-template-columns: minmax(0, 1fr); }
+  /* Each row takes the tallest wrapped version at this width and font size. */
+  .lb-hero-measure { display: contents; }
+  .lb-hero-with-media .lb-hero-copy :is(h1, .lb-hero-title) { grid-area: 2 / 1; align-self: center; }
+  .lb-hero-with-media .lb-hero-copy :is(h2, .lb-hero-description) { grid-area: 3 / 1; align-self: center; }
+  .lb-hero-with-media .lb-hero-copy .lb-button { grid-area: 4 / 1; }
+  .lb-hero-with-media .lb-hero-copy:not(:has(h2, .lb-hero-description)) .lb-button { grid-row: 3; }
   .lb-hero-with-media .lb-hero-copy {
     margin-top: 43cqi;
     width: 100%;

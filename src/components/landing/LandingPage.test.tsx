@@ -203,6 +203,29 @@ it("keeps the original artwork when switching hero direction and localizes both 
   expect(screen.getByRole("link", { name: "Explore" })).toHaveAttribute("href", "/flexitol");
 });
 
+it("sizes the mobile hero with localized inactive copy without loading other media or duplicating controls", () => {
+  const document = createLandingDocument();
+  const hero = document.sections.find(({ type }) => type === "hero")!;
+  document.sections = [hero];
+  hero.items = [
+    { id: "first", image: "https://example.com/one.png", title: copy("Care", "عناية"), href: "/flexitol" },
+    { id: "second", productId: catalog.product.id, description: copy("Daily routine", "الروتين اليومي") },
+    { id: "hidden", visible: false, title: copy("Hidden", "مخفي"), image: "https://example.com/three.png" },
+  ];
+  const view = render(mountLanding(document, "ar", false));
+  const measurements = () => view.container.querySelectorAll(".lb-hero-measure");
+  expect(measurements()).toHaveLength(1);
+  expect(measurements()[0]).toHaveAttribute("aria-hidden", "true");
+  expect(measurements()[0]).toHaveTextContent("بلسم الكعب");
+  expect(measurements()[0]).toHaveTextContent("الروتين اليومي");
+  expect(measurements()[0].querySelector("a, img, video, button, h1, h2")).toBeNull();
+  view.rerender(mountLanding(document, "en", false));
+  expect(measurements()[0]).toHaveTextContent("Heel Balm");
+  fireEvent.click(screen.getByRole("button", { name: "Next slide" }));
+  expect(screen.getByRole("heading", { level: 1, name: "Heel Balm" })).toBeInTheDocument();
+  expect(measurements()[0]).toHaveTextContent("Care");
+});
+
 it("preserves a media-only slide without an overlay or duplicate image", () => {
   const document = createLandingDocument();
   const hero = document.sections.find(({ type }) => type === "hero")!;
