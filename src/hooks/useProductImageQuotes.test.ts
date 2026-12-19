@@ -181,6 +181,22 @@ describe("useProductImageQuotes", () => {
     expect(view.result.current.states.r1.quote?.credits).toBe(9);
   });
 
+  it("ignores a rejection arriving after a newer quote succeeded", async () => {
+    vi.useFakeTimers();
+    let rejectOld!: (error: Error) => void;
+    const request = vi.fn<() => Promise<unknown>>()
+      .mockImplementationOnce(() => new Promise((_, reject) => { rejectOld = reject; }))
+      .mockImplementationOnce(async () => reply(8));
+    const view = renderHook(({ revision }) => useProductImageQuotes({
+      request, scope, rows: [row("r1", revision, "same")], active: true,
+    }), { initialProps: { revision: 0 } });
+    await act(async () => { await vi.advanceTimersByTimeAsync(400); });
+    view.rerender({ revision: 1 });
+    await act(async () => { await vi.advanceTimersByTimeAsync(400); });
+    await act(async () => { rejectOld(new Error("aborted")); });
+    expect(view.result.current.states.r1).toMatchObject({ phase: "ready", quote: { credits: 8 } });
+  });
+
   it("ignores a late response from the previous opening with identical input", async () => {
     vi.useFakeTimers();
     const rows = [row("r1", 0, "same")];

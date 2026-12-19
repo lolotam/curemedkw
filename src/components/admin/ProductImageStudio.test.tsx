@@ -249,6 +249,238 @@ describe("Product image studio", () => {
     expect(actions("generate_batch")).toHaveLength(0);
   });
 
+  it.each(["download", "upload"])("finishes a batch import after closing during %s", async (stage) => {
+    let release!: () => void;
+    const pending = new Promise<void>((resolve) => { release = resolve; });
+    if (stage === "download") mocks.download.mockImplementationOnce(async () => {
+      await pending;
+      return new File(["data"], "demo.png");
+    });
+    else upload.mockImplementationOnce(async () => { await pending; return newImage; });
+    renderStudio();
+    await open();
+    await generateResults();
+    expect(actions("job")).toHaveLength(0);
+    click("Add image 1 to gallery");
+    await waitFor(() => expect(stage === "download" ? mocks.download : upload).toHaveBeenCalledOnce());
+    expect(screen.getByText("1 of 1 complete")).toBeVisible();
+    expect(screen.queryByRole("button", { name: "Start a new request" })).toBeNull();
+    click("Close");
+    await act(async () => { release(); });
+    await waitFor(() => expect(onImport).toHaveBeenCalledWith(newImage));
+    await open();
+    expect(await screen.findByText("Added to gallery")).toBeVisible();
+    expect(onImport).toHaveBeenCalledOnce();
+    expect(upload).toHaveBeenCalledOnce();
+  });
+
+  it.each([3, 50.01])("rechecks the clock before activating a %s credit offer", async (credits) => {
+    const original = mocks.api.getMockImplementation();
+    const now = Date.now();
+    mocks.api.mockImplementation(async (provider, body: Action) => body.action === "quote"
+      ? { id: `q-${++quoteSequence}`, credits, adjusted: [], expiresAt: new Date(Date.now() + 60000).toISOString() }
+      : original(provider, body));
+    renderStudio();
+    await open();
+    await fillReferences();
+    fireEvent.click(screen.getByLabelText(/I agree to this transfer/));
+    const button = await screen.findByRole("button", { name: `Generate · ${credits} credits` });
+    const clock = vi.spyOn(Date, "now").mockReturnValue(now + 59000);
+    try {
+      fireEvent.click(button);
+      expect(screen.queryByRole("dialog", { name: "Confirm generation" })).toBeNull();
+      await waitFor(() => expect(actions("quote")).toHaveLength(2));
+      expect(actions("generate_batch")).toHaveLength(0);
+    } finally {
+      clock.mockRestore();
+    }
+  });
+
+  it("invalidates a 50.01 credit confirmation when transfer consent changes", async () => {
+    const original = mocks.api.getMockImplementation();
+    mocks.api.mockImplementation(async (provider, body: Action) => body.action === "quote"
+      ? { id: `q-${++quoteSequence}`, credits: 50.01, adjusted: [], expiresAt: new Date(Date.now() + 60000).toISOString() }
+      : original(provider, body));
+    const { rerender } = renderStudio();
+    await open();
+    await fillReferences();
+    fireEvent.click(screen.getByLabelText(/I agree to this transfer/));
+    fireEvent.click(await screen.findByRole("button", { name: "Generate · 50.01 credits" }));
+    expect(screen.getByRole("dialog", { name: "Confirm generation" })).toBeVisible();
+    const reordered = { ...product, mainImage: galleryImage, gallery: [mainImage] };
+    rerender(<ProductImageStudio product={reordered} upload={upload} onImport={onImport} />);
+    expect(screen.queryByRole("dialog", { name: "Confirm generation" })).toBeNull();
+    expect(screen.getByLabelText(/I agree to this transfer/)).not.toBeChecked();
+    fireEvent.click(screen.getByLabelText(/I agree to this transfer/));
+    fireEvent.click(await screen.findByRole("button", { name: "Generate · 50.01 credits" }));
+    expect(screen.getByRole("dialog", { name: "Confirm generation" })).toBeVisible();
+    expect(actions("generate_batch")).toHaveLength(0);
+  });
+
+  it("refreshes stale Atlas prices and clears the RTL confirmation when the studio closes", async () => {
+    mocks.lang = "ar";
+    mocks.defaultModel = "atlascloud:atlas-model";
+    renderStudio();
+    await open("استوديو صور المنتج");
+    await screen.findByLabelText("وصف الصورة");
+    edit("وصف الصورة", "صورة المنتج");
+    click("إضافة وصف");
+    edit("الوصف 2", "منتج آخر");
+    const main = screen.getByRole("dialog", { name: "استوديو صور المنتج" });
+    const close = within(main).getByRole("button", { name: "إغلاق" });
+    const generate = await screen.findByRole("button", { name: "توليد · السعر غير معروف" });
+    const clock = vi.spyOn(Date, "now").mockReturnValue(Date.now() + 57000);
+    try {
+      fireEvent.click(generate);
+      expect(screen.queryByRole("dialog", { name: "تأكيد التوليد" })).toBeNull();
+      await waitFor(() => expect(actions("quote")).toHaveLength(4));
+      fireEvent.click(await screen.findByRole("button", { name: "توليد · السعر غير معروف" }));
+      expect(screen.getByRole("dialog", { name: "تأكيد التوليد" })).toHaveAttribute("dir", "rtl");
+      fireEvent.click(close);
+    } finally {
+      clock.mockRestore();
+    }
+    await open("استوديو صور المنتج");
+    expect(screen.queryByRole("dialog", { name: "تأكيد التوليد" })).toBeNull();
+    expect(actions("generate_batch")).toHaveLength(0);
+  });
+
+  it("submits eight identical prompts with eight distinct IDs and no manual estimate controls", async () => {
+    renderStudio();
+    await open();
+    await fillReferences();
+    for (let i = 2; i <= 8; i++) {
+      click("Add prompt");
+      edit(`Prompt ${i}`, "A clean product photo");
+    }
+    expect(screen.queryByRole("button", { name: /Estimate cost/ })).toBeNull();
+    expect(screen.queryByRole("checkbox", { name: /approve|spend/i })).toBeNull();
+    fireEvent.click(screen.getByLabelText(/I agree to this transfer/));
+    fireEvent.click(await screen.findByRole("button", { name: "Generate · 24 credits" }));
+    await screen.findByText("8 of 8 complete");
+    expect(actions("generate_batch")).toEqual([["higgsfield", {
+      action: "generate_batch", items: Array.from({ length: 8 }, (_, i) => ({ id: `quote-${i + 1}`, credits: 3 })),
+    }]]);
+    expect(actions("job")).toHaveLength(0);
+  });
+
+  it.each(["null", "duplicate"])("blocks a %s Higgsfield price response", async (kind) => {
+    const original = mocks.api.getMockImplementation();
+    mocks.api.mockImplementation(async (provider, body: Action) => body.action === "quote"
+      ? { id: "same", credits: kind === "null" ? null : 3, adjusted: [], expiresAt: new Date(Date.now() + 60000).toISOString() }
+      : original(provider, body));
+    renderStudio();
+    await open();
+    await fillReferences();
+    if (kind === "duplicate") {
+      click("Add prompt");
+      edit("Prompt 2", "another");
+    }
+    fireEvent.click(screen.getByLabelText(/I agree to this transfer/));
+    expect(await screen.findByRole("button", { name: "Price unavailable" })).toBeDisabled();
+    expect(actions("generate_batch")).toHaveLength(0);
+  });
+
+  it("warns on failed manifest storage and keeps results in memory", async () => {
+    renderStudio();
+    await open();
+    const storage = vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => { throw new Error("blocked"); });
+    const warning = vi.spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      await generateResults();
+      expect(screen.getByText(/Keep this page open/)).toBeVisible();
+      expect(actions("generate_batch")).toHaveLength(1);
+    } finally {
+      storage.mockRestore();
+      warning.mockRestore();
+    }
+  });
+
+  it("keeps a confirmed running job active on a transient status error", async () => {
+    const original = mocks.api.getMockImplementation();
+    let attempts = 0;
+    mocks.api.mockImplementation(async (provider, body: Action) => {
+      if (body.action === "generate_batch") return { results: [{
+        id: "quote-1", outcome: "job", job: { ...job, status: "running", outputs: [] },
+      }] };
+      if (body.action === "job" && !attempts++) throw new Error("provider_unavailable");
+      return original(provider, body);
+    });
+    renderStudio();
+    await open();
+    await fillReferences();
+    fireEvent.click(screen.getByLabelText(/I agree to this transfer/));
+    fireEvent.click(await screen.findByRole("button", { name: "Generate · 3 credits" }));
+    expect(await screen.findByText("Could not check this job.")).toBeVisible();
+    expect(screen.getByText("Generating your images…")).toBeVisible();
+    expect(screen.queryByText(/Submission could not be verified/)).toBeNull();
+    expect(screen.queryByText("Dismiss results and start over")).toBeNull();
+    click("Check job status");
+    expect(await screen.findByText("1 of 1 complete")).toBeVisible();
+    expect(actions("generate_batch")).toHaveLength(1);
+  });
+
+  it("checks an early missing job again and advances a submitting poll to a final receipt", async () => {
+    const original = mocks.api.getMockImplementation();
+    let finish!: (value: unknown) => void;
+    let reads = 0;
+    mocks.api.mockImplementation(async (provider, body: Action) => {
+      if (body.action === "generate_batch") return new Promise((resolve) => { finish = resolve; });
+      if (body.action === "job") {
+        if (!reads++) throw new Error("job_not_found");
+        return { id: "quote-1", status: "submitting", outputs: [] };
+      }
+      return original(provider, body);
+    });
+    renderStudio();
+    await open();
+    await fillReferences();
+    fireEvent.click(screen.getByLabelText(/I agree to this transfer/));
+    const button = await screen.findByRole("button", { name: "Generate · 3 credits" });
+    vi.useFakeTimers({ now: Date.now() });
+    try {
+      fireEvent.click(button);
+      await act(async () => { await vi.advanceTimersByTimeAsync(3000); });
+      click("Close");
+      await act(async () => { await vi.advanceTimersByTimeAsync(1000); });
+      click("Product image studio");
+      await act(async () => { await vi.advanceTimersByTimeAsync(1100); });
+      expect(reads).toBe(1);
+      expect(screen.queryByText(/Submission could not be verified/)).toBeNull();
+      await act(async () => { await vi.advanceTimersByTimeAsync(5100); });
+      expect(reads).toBe(2);
+      await act(async () => { finish({ results: [{ id: job.id, outcome: "job", job }] }); });
+      await act(async () => { await vi.advanceTimersByTimeAsync(10000); });
+      expect(screen.getByText("1 of 1 complete")).toBeVisible();
+      expect(reads).toBe(2);
+      expect(actions("generate_batch")).toHaveLength(1);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("drops an open confirmation when a refresh replaces the quote", async () => {
+    const original = mocks.api.getMockImplementation();
+    mocks.api.mockImplementation(async (provider, body: Action) => body.action === "quote"
+      ? { id: `q-${++quoteSequence}`, credits: 50 + quoteSequence, adjusted: [], expiresAt: new Date(Date.now() + 60000).toISOString() }
+      : original(provider, body));
+    renderStudio();
+    await open();
+    await fillReferences();
+    fireEvent.click(screen.getByLabelText(/I agree to this transfer/));
+    fireEvent.click(await screen.findByRole("button", { name: "Generate · 51 credits" }));
+    expect(screen.getByRole("dialog", { name: "Confirm generation" })).toBeVisible();
+    const clock = vi.spyOn(Date, "now").mockReturnValue(Date.now() + 56000);
+    try {
+      fireEvent(document, new Event("visibilitychange"));
+      expect(await screen.findByRole("button", { name: "Generate · 52 credits" })).toBeEnabled();
+      expect(screen.queryByRole("dialog", { name: "Confirm generation" })).toBeNull();
+      expect(actions("generate_batch")).toHaveLength(0);
+    } finally {
+      clock.mockRestore();
+    }
+  });
+
   it("prices each prompt after idle and reprices only the edited row", async () => {
     renderStudio();
     await open();
@@ -555,6 +787,7 @@ describe("Product image studio", () => {
     await open();
     await generateResults();
     click("Reject image 1");
+    expect(screen.getByText("All images from this prompt were rejected.")).toBeVisible();
     click("Start a new request");
     const prompt = await screen.findByLabelText("Prompt");
     expect(prompt).toHaveValue("");

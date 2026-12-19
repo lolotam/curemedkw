@@ -1,12 +1,13 @@
 import { useCallback, useEffect, useId, useRef, useState, type FocusEvent as ReactFocusEvent, type MutableRefObject, type RefObject } from "react";
-import { useInfiniteQuery, useQuery } from "@tanstack/react-query";
+import { createPortal } from "react-dom";
+import { useInfiniteQuery, useIsMutating, useQuery } from "@tanstack/react-query";
 import { Link } from "react-router-dom";
 import { Eye, Plus, Sparkles, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
 import { Textarea } from "@/components/ui/textarea";
 import { readHiggsfieldJob, useHiggsfieldJob } from "@/hooks/useHiggsfieldJob";
-import { useProductImageBatch, readProductImageRun, type Offer, type Run, type RunRow } from "@/hooks/useProductImageBatch";
+import { offerValue, useProductImageBatch, readProductImageRun, type Offer, type Run, type RunRow } from "@/hooks/useProductImageBatch";
 import {
   compareDecimal, quoteTotals, useProductImageQuotes, type QuoteRowInput, type RowQuoteState,
 } from "@/hooks/useProductImageQuotes";
@@ -153,7 +154,8 @@ function ProviderStudio({ provider, selectProvider, preferredId, defaultError, o
     enabled: open && ready && !!modelId && !jobId && !run, retry: false,
   });
   const descriptor = model.data && model.data.id === modelId && !model.isError ? model.data : undefined;
-  const locked = batch.submitting || !!run || !!jobId || generation.isPending || attach.isPending;
+  const importing = useIsMutating({ mutationKey: ["image-import", userId, product.id] }) > 0;
+  const locked = !!confirming || batch.submitting || !!run || !!jobId || generation.isPending || attach.isPending;
   const draftActive = !run && !jobId;
   const quoting = open && draftActive && ready && !!descriptor && !model.isFetching && !connection.isFetching;
 
@@ -219,7 +221,7 @@ function ProviderStudio({ provider, selectProvider, preferredId, defaultError, o
   const rowsForQuotes: QuoteRowInput[] = rows.map(({ rowId, revision, text }) => ({
     rowId, revision, input: rowInput(text),
   }));
-  const { states: quoteStates, retry: retryQuote } = useProductImageQuotes({
+  const { states: quoteStates, retry: retryQuote, recheckExpired } = useProductImageQuotes({
     request, scope: {
       userId, productId: product.id, provider, connectionId: connection.data?.connectionId ?? null,
       modelId: descriptor?.id ?? "", binding: transferKey,
@@ -251,24 +253,37 @@ function ProviderStudio({ provider, selectProvider, preferredId, defaultError, o
     return { items: items as NonNullable<(typeof items)[number]>[], consent: transferKey, total: totals.kind === "ready" ? totals.total : null };
   }
 
+  const offer = currentOffer();
+  const confirmationValid = !!confirming && !!offer && offerValue(confirming) === offerValue(offer);
+  const { cancelConfirmation: releaseConfirmation } = batch;
+  useEffect(() => {
+    if (confirming && !confirmationValid) {
+      releaseConfirmation();
+      setConfirming(undefined);
+    }
+  }, [confirmationValid, confirming, releaseConfirmation]);
+
   // The live price lives on the Generate control; expensive or multi-unknown batches confirm first.
   function activate() {
-    if (!canGenerate) return;
-    const frozen = currentOffer();
+    if (!canGenerate || recheckExpired()) return;
+    const frozen = offer;
     if (!frozen) return;
     if (!needsConfirmation) {
-      batch.dispatch(frozen, frozen, offerTexts());
+      if (!batch.dispatch(frozen, frozen, offerTexts())) recheckExpired();
       return;
     }
     if (batch.beginConfirmation(frozen)) setConfirming(frozen);
   }
   function confirmGeneration() {
     if (!confirming) return;
-    batch.dispatch(confirming, currentOffer(), offerTexts());
+    if (!confirmationValid || recheckExpired() || !batch.dispatch(confirming, offer, offerTexts())) {
+      releaseConfirmation();
+      recheckExpired();
+    }
     setConfirming(undefined);
   }
   function cancelConfirmation() {
-    batch.cancelConfirmation();
+    releaseConfirmation();
     setConfirming(undefined);
   }
 
@@ -415,12 +430,27 @@ function ProviderStudio({ provider, selectProvider, preferredId, defaultError, o
   useEffect(() => {
     if (open) return;
     setStartedAt(undefined);
+    setDismissWarning(false);
     setPendingPromptFocus(false);
   }, [open]);
 
   const footerClass = "flex flex-col gap-2 border-t bg-background pt-3 pb-[max(0.75rem,env(safe-area-inset-bottom))]";
 
-  return <DialogContent dir={lang === "ar" ? "rtl" : "ltr"} closeLabel={text("Close", "إغلاق")}
+  // Radix unmounts dialog content on close. Keep the controllers mounted so an in-flight
+  // download or upload can still finish for this product. Only their host leaves the dialog.
+  const [resultsHost] = useState(() => document.createElement("div"));
+  const mountResults = useCallback((slot: HTMLDivElement | null) => {
+    if (slot) slot.appendChild(resultsHost);
+    else resultsHost.remove();
+  }, [resultsHost]);
+
+  return <>
+  {run && createPortal(<RunResults run={run} submitting={batch.submitting} open={open} userId={userId} productId={product.id}
+        request={request} download={(jobIdKey, index) => downloadProductImage(provider, jobIdKey, index)}
+        upload={upload} onSelect={onImport} text={text} lang={lang}
+        importedByJob={importedByJob} dismissedByJob={dismissedByJob}
+        markImported={markRunImported} onReject={rejectRunOutput} onRowStatus={onRowStatus} />, resultsHost)}
+  <DialogContent dir={lang === "ar" ? "rtl" : "ltr"} closeLabel={text("Close", "إغلاق")}
     className="grid max-h-[90dvh] w-[calc(100%_-_1.5rem)] max-w-3xl grid-rows-[auto_minmax(0,1fr)_auto] overflow-hidden p-4 sm:p-6"
     onFocusCapture={handleDialogFocusCapture}>
     <div className="space-y-2 pe-8">
@@ -444,11 +474,7 @@ function ProviderStudio({ provider, selectProvider, preferredId, defaultError, o
           {providers.map((entry) => <option key={entry} value={entry}>{providerNames[entry]}</option>)}
         </select>
       </label>
-      {run ? <RunResults run={run} submitting={batch.submitting} open={open} userId={userId} productId={product.id}
-        request={request} download={(jobIdKey, index) => downloadProductImage(provider, jobIdKey, index)}
-        upload={upload} onSelect={onImport} text={text} lang={lang}
-        importedByJob={importedByJob} dismissedByJob={dismissedByJob}
-        markImported={markRunImported} onReject={rejectRunOutput} onRowStatus={onRowStatus} />
+      {run ? <div ref={mountResults} />
       : <>
         {!jobId && <>
           {connection.isPending && <p role="status">{text("Checking connection…", "جارٍ التحقق من الاتصال…")}</p>}
@@ -524,7 +550,7 @@ function ProviderStudio({ provider, selectProvider, preferredId, defaultError, o
           }} />}
       </>}
     </div>
-    {run ? <RunFooter run={run} submitting={batch.submitting} text={text}
+    {run ? <RunFooter run={run} submitting={batch.submitting || importing} text={text}
       rowStatuses={rowStatuses}
       failedInMemory={(run.rows.filter((row) =>
         (row.state === "refused" || rowStatuses[row.quoteId] === "failed") && row.text?.trim())).length}
@@ -541,7 +567,7 @@ function ProviderStudio({ provider, selectProvider, preferredId, defaultError, o
         </Button>
       </div>
     </footer>}
-    {confirming && <ConfirmationDialog offer={confirming} promptCount={rows.length}
+    {confirmationValid && <ConfirmationDialog offer={confirming} lang={lang} promptCount={confirming.items.length}
       imagesPerPrompt={typeof batchSize === "number" && batchSize >= 1 ? batchSize : undefined}
       atlasUnknown={atlasUnknown} text={text} onConfirm={confirmGeneration} onCancel={cancelConfirmation} />}
     {dismissWarning && <Dialog open onOpenChange={(next) => { if (!next) setDismissWarning(false); }}>
@@ -560,7 +586,8 @@ function ProviderStudio({ provider, selectProvider, preferredId, defaultError, o
         </div>
       </DialogContent>
     </Dialog>}
-  </DialogContent>;
+  </DialogContent>
+  </>;
 }
 
 // Local settings state lives in ProviderStudio next to the descriptor; DraftFields stays presentational.
@@ -577,13 +604,13 @@ function generateLabel(
     : text("Complete prompts", "أكمل الأوصاف");
 }
 
-function ConfirmationDialog({ offer, promptCount, imagesPerPrompt, atlasUnknown, text, onConfirm, onCancel }: {
-  offer: Offer; promptCount: number; imagesPerPrompt?: number; atlasUnknown: boolean;
+function ConfirmationDialog({ offer, lang, promptCount, imagesPerPrompt, atlasUnknown, text, onConfirm, onCancel }: {
+  offer: Offer; lang: string; promptCount: number; imagesPerPrompt?: number; atlasUnknown: boolean;
   text: Translate; onConfirm: () => void; onCancel: () => void;
 }) {
   const cancelButton = useRef<HTMLButtonElement>(null);
   return <Dialog open onOpenChange={(next) => { if (!next) onCancel(); }}>
-    <DialogContent dir="auto" closeLabel={text("Close", "إغلاق")} className="max-w-md gap-3"
+    <DialogContent dir={lang === "ar" ? "rtl" : "ltr"} closeLabel={text("Close", "إغلاق")} className="max-w-md gap-3"
       onOpenAutoFocus={(event) => { event.preventDefault(); cancelButton.current?.focus(); }}>
       <DialogTitle>{text("Confirm generation", "تأكيد التوليد")}</DialogTitle>
       <DialogDescription>{text(
@@ -674,7 +701,7 @@ function DraftFields({ idBase, rows, quoteStates, retryQuote, descriptor, provid
                   if (index === 0) promptRef.current = element;
                 } else {
                   rowRefs.current.delete(row.rowId);
-                  if (index === 0 && promptRef.current === element) promptRef.current = null;
+                  if (index === 0) promptRef.current = null;
                 }
               }}
               onChange={(event) => editPrompt(row.rowId, event.currentTarget.value)} />
@@ -901,9 +928,10 @@ function BatchJobRow({ jobKey, row, label, number, awaiting, open, userId, produ
       setWaited(false);
       return;
     }
-    const timer = window.setTimeout(() => setWaited(true), statusReadDelayMs);
+    const delay = Math.max(0, row.startedAt + statusReadDelayMs - Date.now());
+    const timer = window.setTimeout(() => setWaited(true), delay);
     return () => window.clearTimeout(timer);
-  }, [awaiting]);
+  }, [awaiting, row.startedAt]);
   const state = useHiggsfieldJob({
     userId, productId, open: open && (!awaiting || waited), onSelect,
     options: {
@@ -914,7 +942,8 @@ function BatchJobRow({ jobKey, row, label, number, awaiting, open, userId, produ
   const { job, attach, asset, importResult } = state;
   const status = job.data?.status;
   const terminal = status === "failed" || status === "succeeded";
-  const reported = attach.isPending ? "importing" : job.isError && !terminal ? "unknown" : status;
+  const unavailable = !awaiting && unavailableJobs.has(job.error?.message ?? "");
+  const reported = !terminal && (unavailable || (!status && job.isError)) ? "unknown" : status;
   useEffect(() => { onRowStatus(row.quoteId, reported); }, [row.quoteId, reported, onRowStatus]);
 
   const grid = useRef<HTMLDivElement>(null);
@@ -926,15 +955,16 @@ function BatchJobRow({ jobKey, row, label, number, awaiting, open, userId, produ
     button?.focus();
   }, [focusTarget]);
 
-  const unavailable = !awaiting && unavailableJobs.has(job.error?.message ?? "");
+  if (!open) return null;
   const succeeded = status === "succeeded";
   const outputs = succeeded ? job.data?.outputs ?? [] : [];
-  const uncertain = !terminal && (status === "unknown" || (!awaiting && (unavailable || job.isError ||
-    (!status && row.state === "uncertain"))));
+  const uncertain = !terminal && (status === "unknown" || (!awaiting && (unavailable ||
+    (!status && (row.state === "uncertain" || job.isError)))));
   const active = !awaiting && !job.isError && (status === "submitting" || status === "running");
   const visible = outputs.map((url, index) => ({ url, index })).filter(({ index }) => !dismissed.includes(index));
 
   function reject(index: number) {
+    if (attach.isPending || job.isFetching || imported.includes(index) || dismissed.includes(index)) return;
     const remaining = visible.filter(({ index: candidate }) => candidate !== index && !imported.includes(candidate));
     const next = (remaining.find(({ index: candidate }) => candidate > index) ?? remaining[remaining.length - 1])?.index;
     onReject(jobKey, index);
@@ -946,6 +976,9 @@ function BatchJobRow({ jobKey, row, label, number, awaiting, open, userId, produ
         "Submission could not be verified. The provider may already have charged for this request.",
         "تعذّر التحقق من الطلب. قد يكون المزوّد خصم تكلفته بالفعل.",
       )
+      : succeeded && outputs.length > 0 && !visible.length ? text(
+          "All images from this prompt were rejected.", "تم رفض كل صور هذا الوصف.",
+        )
       : succeeded ? text("Choose images to add to the gallery draft.", "اختر الصور لإضافتها إلى مسودة المعرض.")
         : status === "failed" ? text("Generation failed.", "فشل التوليد.")
           : status === "running" ? text("Generating your images…", "جارٍ توليد صورك…")
@@ -960,8 +993,8 @@ function BatchJobRow({ jobKey, row, label, number, awaiting, open, userId, produ
     <p role="status">{statusText}</p>
     {((awaiting && !terminal) || active) && <JobProgress startedAt={row.startedAt} text={text}
       label={text(`Prompt ${number} progress`, `تقدّم الوصف ${number}`)} />}
-    {job.isError && !unavailable && !awaiting && <p role="alert">{text("Could not check this job.", "تعذّر التحقق من هذا الطلب.")}</p>}
-    {(job.isError || uncertain) && !awaiting && <Button type="button" variant="outline" disabled={job.isFetching}
+    {!terminal && job.isError && !unavailable && !awaiting && <p role="alert">{text("Could not check this job.", "تعذّر التحقق من هذا الطلب.")}</p>}
+    {!terminal && (job.isError || uncertain) && !awaiting && <Button type="button" variant="outline" disabled={job.isFetching}
       onClick={() => void job.refetch()}>{text("Check job status", "تحقّق من حالة الطلب")}</Button>}
     {succeeded && visible.length > 0 && <div ref={grid} className="grid grid-cols-1 gap-3 sm:grid-cols-2">
       {visible.map(({ url, index }) => <ResultTile key={index} url={url} index={index} text={text} lang={lang}

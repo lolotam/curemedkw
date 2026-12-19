@@ -1,4 +1,4 @@
-import { useRef, useState } from "react";
+import { useCallback, useRef, useState } from "react";
 import type { Action, BatchReply, Job } from "@/lib/higgsfieldLanding";
 import { stableStringify } from "./useProductImageQuotes";
 
@@ -57,7 +57,7 @@ export function readProductImageRun(userId: string, productId: string, provider:
   return readManifest(storageKey(userId, productId, provider));
 }
 
-function offerValue(offer: Offer): string {
+export function offerValue(offer: Offer): string {
   return stableStringify({ consent: offer.consent, items: offer.items, total: offer.total });
 }
 
@@ -149,9 +149,9 @@ export function useProductImageBatch({ userId, productId, provider, request }: {
     return true;
   }
 
-  function cancelConfirmation() {
+  const cancelConfirmation = useCallback(() => {
     lock.current = null;
-  }
+  }, []);
 
   function reconcile(previous: Run, reply: unknown) {
     if (!reply || typeof reply !== "object" || !Array.isArray((reply as BatchReply).results)) {

@@ -56,10 +56,13 @@ export function useHiggsfieldJob({ userId, productId, open, onSelect, options }:
   const cache = useQueryClient();
   const jobKey = [namespace ?? "curemed-higgsfield", "job", userId, productId, jobId];
   const receipt = options?.receipt;
-  const job = useQuery({
+  const terminalReceipt = receipt?.status === "succeeded" || receipt?.status === "failed";
+  const job = useQuery<Job, Error>({
+    initialData: receipt,
     queryKey: jobKey,
     queryFn: () => request<Job>({ action: "job", id: jobId }),
-    enabled: open && !!jobId && !generation.isPending && !submitting.current,
+    enabled: ({ state }) => open && !!jobId && !generation.isPending && !submitting.current &&
+      !terminalReceipt && (!options?.initialJobId || !["succeeded", "failed"].includes(state.data?.status ?? "")),
     retry: (attempt, error) => error.message === "refresh_in_progress" && attempt < 5,
     retryDelay: (attempt) => 1000 * (2 ** attempt),
     refetchInterval: ({ state }) => {
@@ -71,10 +74,16 @@ export function useHiggsfieldJob({ userId, productId, open, onSelect, options }:
   useEffect(() => {
     if (!receipt || receipt.id !== jobId) return;
     const key = [namespace ?? "curemed-higgsfield", "job", userId, productId, jobId];
-    cache.setQueryData<Job>(key, (previous) => previous ? undefined : receipt);
-  }, [cache, namespace, userId, productId, jobId, receipt]);
+    if (terminalReceipt) void cache.cancelQueries({ queryKey: key, exact: true });
+    cache.setQueryData<Job>(key, (previous) => {
+      if (!previous) return receipt;
+      if (previous.status === "succeeded" || previous.status === "failed") return;
+      if (terminalReceipt || (previous.status === "submitting" && receipt.status === "running")) return receipt;
+    });
+  }, [cache, namespace, userId, productId, jobId, receipt, terminalReceipt]);
 
   const attach = useMutation({
+    mutationKey: ["image-import", userId, productId],
     mutationFn: async (index: number) => {
       const file = await (options?.download ?? downloadHiggsfieldImage)(jobId, index);
       if (options && !mounted.current) throw new Error("import_cancelled");

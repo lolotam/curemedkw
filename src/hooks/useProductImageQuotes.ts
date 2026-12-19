@@ -232,21 +232,28 @@ export function useProductImageQuotes({ request, scope, rows, active }: {
   // Final cleanup belongs only to unmount, so Strict Mode remounts re-arm exactly once.
   useEffect(() => releaseAll, [releaseAll]);
 
-  // A quote that comes due while hidden waits for the next return to visibility.
+  // Timers can be suspended by the browser. Check the wall clock again on every spend action.
+  const recheckExpired = useCallback(() => {
+    const now = Date.now();
+    let expired = false;
+    for (const [rowId, runner] of runners.current) {
+      const state = statesRef.current[rowId];
+      if (!runner.key || state?.phase !== "ready" || !state.quote) continue;
+      if (Date.parse(state.quote.expiresAt) - refreshBeforeExpiryMs > now) continue;
+      expired = true;
+      void priceRow(rowId);
+    }
+    return expired;
+  }, [priceRow]);
+
   useEffect(() => {
     if (!active) return;
     const onVisibility = () => {
-      if (document.visibilityState !== "visible") return;
-      const now = Date.now();
-      for (const [rowId, runner] of [...runners.current]) {
-        const state = statesRef.current[rowId];
-        const expires = state?.phase === "ready" && state.quote ? Date.parse(state.quote.expiresAt) : NaN;
-        if (runner.key && Number.isFinite(expires) && expires - refreshBeforeExpiryMs <= now) void priceRow(rowId);
-      }
+      if (document.visibilityState === "visible") recheckExpired();
     };
     document.addEventListener("visibilitychange", onVisibility);
     return () => document.removeEventListener("visibilitychange", onVisibility);
-  }, [active, priceRow]);
+  }, [active, recheckExpired]);
 
   // Explicit retry reprices only the failed row; there is no automatic error retry.
   function retry(rowId: string) {
@@ -263,7 +270,7 @@ export function useProductImageQuotes({ request, scope, rows, active }: {
     const state = states[row.rowId];
     if (state && state.revision === row.revision && state.key === keys[index]) visible[row.rowId] = state;
   });
-  return { states: visible, retry };
+  return { states: visible, retry, recheckExpired };
 }
 
 // Aggregates row price states into the footer total. Higgsfield null prices block generation;
