@@ -3,6 +3,16 @@ import { useI18n } from "./i18n";
 // Keys are UI copy only. Never pass order data, stored templates or customer messages.
 const arabic: Readonly<Record<string, string>> = {
   "Flags": "خيارات الموقع",
+  "Style": "الستايل",
+  "Default": "الافتراضي",
+  "Set style…": "تعيين الستايل…",
+  "Set style for selected products": "تعيين الستايل للمنتجات المحددة",
+  "Style updated": "تم تحديث الستايل",
+  "Style reset to Default — it isn't available for this brand.": "أُعيد الستايل إلى الافتراضي — غير متاح لهذه العلامة.",
+  "Failed to update style": "تعذّر تحديث الستايل",
+  "Brand updated — style reset to Default": "تم تحديث العلامة — أُعيد الستايل إلى الافتراضي",
+  "Mixed brands selected — pick products from one brand to change style": "علامات مختلفة محددة — اختر منتجات من علامة واحدة لتغيير الستايل",
+  "this saved style isn't available for this brand, so the product shows the default page. Saving resets it to Default.": "هذا الستايل المحفوظ غير متاح لهذه العلامة، لذلك يُعرض المنتج بالصفحة الافتراضية. الحفظ يعيده إلى الافتراضي.",
   "Landing editor": "محرر صفحات الهبوط",
   "Landing": "صفحات الهبوط",
   "Automation": "الأتمتة",

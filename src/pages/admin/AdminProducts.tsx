@@ -11,8 +11,18 @@ import { Card } from "@/components/ui/card";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
-import { useProducts, useDeleteProduct, useBulkDeleteProducts, useUpdateProduct, useCategories, type Category, type Product, type BrandKey } from "@/lib/db";
+import { useProducts, useDeleteProduct, useBulkDeleteProducts, useUpdateProduct, useBulkUpdateLandingTheme, useCategories, type Category, type Product, type ProductInput, type BrandKey } from "@/lib/db";
 import { BRAND_LIST, BRANDS } from "@/lib/brands";
+import {
+  DEFAULT_LANDING_THEME_OPTION,
+  NO_LANDING_THEME,
+  findLandingTheme,
+  findProductLandingTheme,
+  isLandingThemeAllowedForBrand,
+  landingThemeLabel,
+  landingThemeOptionsForBrand,
+  normalizeLandingThemeForBrand,
+} from "@/lib/landingThemes";
 import { toast } from "sonner";
 import { cn } from "@/lib/utils";
 import { useI18n } from "@/lib/i18n";
@@ -63,7 +73,7 @@ function readStoredFilters(): Partial<StoredFilters> {
 
 export default function AdminProducts() {
   const tr = useAdminText();
-  const { dir } = useI18n();
+  const { dir, lang } = useI18n();
   const [searchParams, setSearchParams] = useSearchParams();
   const [stored] = useState(readStoredFilters);
   const [q, setQ] = useState(stored.q ?? "");
@@ -71,6 +81,7 @@ export default function AdminProducts() {
   const { data: categories = [] } = useCategories();
   const del = useDeleteProduct();
   const bulkDel = useBulkDeleteProducts();
+  const bulkStyle = useBulkUpdateLandingTheme();
   const updateProduct = useUpdateProduct();
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const brandFilter = searchParams.get("brand") || "all";
@@ -210,6 +221,54 @@ export default function AdminProducts() {
     });
   };
 
+  // Bulk style change works on one brand at a time, so the write can be
+  // filtered to that brand and every selected product gets the same choices.
+  const selectedProducts = list.filter((p) => selected.has(p.id));
+  const selectedBrands = Array.from(new Set(selectedProducts.map((p) => p.brand)));
+  const bulkStyleBrand = selectedBrands.length === 1 ? selectedBrands[0] : null;
+  const bulkStyleOptions = bulkStyleBrand ? landingThemeOptionsForBrand(bulkStyleBrand) : [];
+
+  const applyBulkStyle = (option: string) => {
+    const theme = option === DEFAULT_LANDING_THEME_OPTION ? NO_LANDING_THEME : option;
+    const products = list.filter((p) => selected.has(p.id));
+    const brands = Array.from(new Set(products.map((p) => p.brand)));
+    if (!products.length) return;
+    if (brands.length !== 1) {
+      toast.error(dir === "rtl"
+        ? "تغيير الستايل الجماعي يحتاج منتجات من علامة واحدة فقط."
+        : "Bulk style change needs products from a single brand.");
+      return;
+    }
+    const brand = brands[0];
+    if (!isLandingThemeAllowedForBrand(theme, brand)) {
+      toast.error(dir === "rtl" ? "هذا الستايل غير متاح لهذه العلامة." : "That style is not available for this brand.");
+      return;
+    }
+    const label = theme === NO_LANDING_THEME ? tr("Default") : landingThemeLabel(findLandingTheme(theme)!, lang);
+    const brandName = BRANDS[brand]?.name || brand;
+    const count = products.length;
+    const message = dir === "rtl"
+      ? `تطبيق «${label}» على ${count} من منتجات ${brandName}؟`
+      : `Apply "${label}" to ${count} ${brandName} product${count === 1 ? "" : "s"}?`;
+    if (!confirm(message)) return;
+    const ids = products.map((p) => p.id);
+    bulkStyle.mutate({ ids, brand, theme }, {
+      onSuccess: (result) => {
+        if (result.updated !== result.requested) {
+          toast.error(dir === "rtl"
+            ? `تم تحديث ${result.updated} من ${result.requested} منتج فقط. تم تحديث القائمة — راجعها وحاول مرة أخرى.`
+            : `Only ${result.updated} of ${result.requested} products were updated. The list was refreshed — review it and try again.`);
+          return;
+        }
+        toast.success(dir === "rtl"
+          ? `تم تطبيق «${label}» على ${count} منتج`
+          : `Applied "${label}" to ${count} product${count === 1 ? "" : "s"}`);
+        setSelected(new Set());
+      },
+      onError: (e) => toast.error(e.message),
+    });
+  };
+
   const hasExtraFilters =
     catFilter.size > 0 ||
     priceMin.trim() !== "" ||
@@ -269,9 +328,28 @@ export default function AdminProducts() {
             })}
           </div>
           {selectedIds.length > 0 && (
-            <Button variant="destructive" size="sm" onClick={bulkRemove} className="gap-1.5">
-              <Trash2 className="h-3.5 w-3.5" /> {tr("Delete")} {selectedIds.length}
-            </Button>
+            <>
+              {bulkStyleBrand ? (
+                <Select dir={dir} value="" onValueChange={applyBulkStyle} disabled={bulkStyle.isPending}>
+                  <SelectTrigger aria-label={tr("Set style for selected products")} className="h-8 w-[11rem] max-w-full px-2 text-sm">
+                    <SelectValue placeholder={tr("Set style…")} />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value={DEFAULT_LANDING_THEME_OPTION}>{tr("Default")}</SelectItem>
+                    {bulkStyleOptions.map((option) => (
+                      <SelectItem key={option.id} value={option.id}>{landingThemeLabel(option, lang)}</SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              ) : (
+                <span className="text-xs text-muted-foreground">
+                  {tr("Mixed brands selected — pick products from one brand to change style")}
+                </span>
+              )}
+              <Button variant="destructive" size="sm" onClick={bulkRemove} className="gap-1.5">
+                <Trash2 className="h-3.5 w-3.5" /> {tr("Delete")} {selectedIds.length}
+              </Button>
+            </>
           )}
         </div>
 
@@ -368,6 +446,7 @@ export default function AdminProducts() {
               {SORT_COLUMNS.map(({ key, label, width }) => (
                 <SortTH key={key} label={tr(label)} sortKey={key} sort={sort} onClick={cycleSort} width={width} />
               ))}
+              <th scope="col" className="w-40 px-2 py-3 text-start">{tr("Style")}</th>
               <th scope="col" className="w-[8.5rem] px-2 py-3 text-end">{tr("Actions")}</th>
             </tr>
           </thead>
@@ -424,6 +503,10 @@ export default function AdminProducts() {
                 </td>
                 <td role="cell" className="px-2 py-3"><ResultLabel>{tr("Stock")}</ResultLabel><StockPill status={p.stockStatus} /></td>
                 <td role="cell" className="px-2 py-3"><ResultLabel>{tr("Featured")}</ResultLabel><FeaturedToggleCell id={p.id} featured={p.featured} /></td>
+                <td role="cell" className="admin-result-style px-2 py-3">
+                  <ResultLabel>{tr("Style")}</ResultLabel>
+                  <InlineStyleCell product={p} dir={dir} />
+                </td>
                 <td role="cell" className="admin-result-actions px-2 py-3 text-end"><div className="inline-flex flex-wrap justify-end gap-1">
                   <Button asChild variant="ghost" size="icon" className="h-9 w-9" title={tr("View product page")} aria-label={tr("View product page")}>
                     <Link to={`/${BRANDS[p.brand].slug}/product/${p.slug}`}>
@@ -435,7 +518,7 @@ export default function AdminProducts() {
                 </div></td>
               </tr>
             ))}
-            {list.length === 0 && <tr role="row"><td role="cell" colSpan={9} className="admin-result-message text-center py-12 text-muted-foreground">{tr("No products found.")}</td></tr>}
+            {list.length === 0 && <tr role="row"><td role="cell" colSpan={10} className="admin-result-message text-center py-12 text-muted-foreground">{tr("No products found.")}</td></tr>}
           </tbody>
         </table>
         <AdminResultsPagination {...paging.pagination} />
@@ -785,16 +868,60 @@ function StockPill({ status }: { status: string }) {
   return <span className={cn("px-2 py-0.5 text-xs font-medium rounded-full", m.cls)}>{m.label}</span>;
 }
 
+function InlineStyleCell({ product, dir }: { product: Product; dir: "ltr" | "rtl" }) {
+  const tr = useAdminText();
+  const { lang } = useI18n();
+  const updateProduct = useUpdateProduct();
+  const [busy, setBusy] = useState(false);
+  const options = landingThemeOptionsForBrand(product.brand);
+  const selected = findProductLandingTheme(product.landingTheme, product.brand);
+  const current = selected ? landingThemeLabel(selected, lang) : tr("Default");
+  const onChange = async (option: string) => {
+    const theme = option === DEFAULT_LANDING_THEME_OPTION ? NO_LANDING_THEME : option;
+    if (theme === (product.landingTheme ?? NO_LANDING_THEME)) return;
+    setBusy(true);
+    try {
+      await updateProduct.mutateAsync({ id: product.id, patch: { landingTheme: theme } });
+      toast.success(tr("Style updated"));
+    } catch (err) {
+      toast.error((err as Error | null)?.message || tr("Failed to update style"));
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <div className="inline-flex w-full min-w-0 items-center gap-1" onClick={(e) => e.stopPropagation()}>
+      <Select dir={dir} value={selected ? selected.id : DEFAULT_LANDING_THEME_OPTION} onValueChange={onChange} disabled={busy}>
+        <SelectTrigger aria-label={`${tr("Style")}: ${current}`} className="h-8 min-w-0 px-2 text-sm [&>svg]:shrink-0">
+          <SelectValue />
+        </SelectTrigger>
+        <SelectContent>
+          <SelectItem value={DEFAULT_LANDING_THEME_OPTION}>{tr("Default")}</SelectItem>
+          {options.map((option) => (
+            <SelectItem key={option.id} value={option.id}>{landingThemeLabel(option, lang)}</SelectItem>
+          ))}
+        </SelectContent>
+      </Select>
+      {busy && <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin text-muted-foreground" />}
+    </div>
+  );
+}
+
 function InlineBrandCell({ product, dir }: { product: Product; dir: "ltr" | "rtl" }) {
   const tr = useAdminText();
   const updateProduct = useUpdateProduct();
   const [busy, setBusy] = useState(false);
   const onChange = async (next: string) => {
     if (next === product.brand) return;
+    const brand = next as BrandKey;
+    // The new brand must not inherit a style it cannot use.
+    const landingTheme = normalizeLandingThemeForBrand(product.landingTheme, brand);
+    const reset = landingTheme !== (product.landingTheme ?? NO_LANDING_THEME);
+    const patch: Partial<ProductInput> = reset ? { brand, landingTheme } : { brand };
     setBusy(true);
     try {
-      await updateProduct.mutateAsync({ id: product.id, patch: { brand: next as BrandKey } });
-      toast.success(tr("Brand updated"));
+      await updateProduct.mutateAsync({ id: product.id, patch });
+      toast.success(reset ? tr("Brand updated — style reset to Default") : tr("Brand updated"));
     } catch (err) {
       toast.error((err as Error | null)?.message || "Failed to update brand");
     } finally {

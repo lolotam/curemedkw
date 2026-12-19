@@ -1,23 +1,57 @@
-import { render, screen } from "@testing-library/react";
+import { act, fireEvent, render, screen } from "@testing-library/react";
+import { describe, expect, it, vi } from "vitest";
 import { LandingThemeCard } from "@/components/admin/LandingThemeCard";
-import { LANDING_THEMES } from "@/lib/landingThemes";
+import { LANDING_THEMES, type LandingAssets } from "@/lib/landingThemes";
 
 const GOLD = LANDING_THEMES[0];
+const AQUA = LANDING_THEMES.find((theme) => theme.id === "flexitol_aqua")!;
+const UPLOADS: LandingAssets = { benefits: ["/b.png"], highlights: ["/h.png"] };
 
-function renderCard(theme: string) {
-  return render(
+function renderCard(theme: string, brand: "flexitol" | "kapiva" = "kapiva") {
+  const onThemeChange = vi.fn();
+  const onAssetsChange = vi.fn();
+  render(
     <LandingThemeCard
       theme={theme}
-      assets={{}}
-      brand="kapiva"
+      assets={UPLOADS}
+      brand={brand}
       productSlug="a-product"
-      onThemeChange={() => {}}
-      onAssetsChange={() => {}}
+      onThemeChange={onThemeChange}
+      onAssetsChange={onAssetsChange}
     />,
   );
+  return { onThemeChange, onAssetsChange };
+}
+
+function openLayout() {
+  fireEvent.keyDown(screen.getByRole("combobox", { name: "Page layout" }), { key: "Enter" });
+}
+
+function optionNames() {
+  openLayout();
+  return screen.getAllByRole("option").map((option) => option.textContent);
+}
+
+async function choose(name: string) {
+  openLayout();
+  await act(async () => {
+    fireEvent.click(screen.getByRole("option", { name }));
+  });
 }
 
 describe("LandingThemeCard", () => {
+  it("shows the saved Heel Balm product's supplied artwork and permits individual removals", () => {
+    const onAssetsChange = vi.fn();
+    const { container } = render(
+      <LandingThemeCard theme={AQUA.id} assets={{}} brand="flexitol"
+        productSlug="edited-display-name" savedSlug="heel-balm"
+        onThemeChange={vi.fn()} onAssetsChange={onAssetsChange} />,
+    );
+    expect(container.querySelectorAll('img[src^="/landing/flexitol-heel-balm/"]')).toHaveLength(6);
+    fireEvent.click(screen.getAllByTitle("Remove")[0]);
+    expect(onAssetsChange).toHaveBeenCalledWith({ highlights: [] });
+  });
+
   // The upload fields are the whole point of the card, and the requirement is
   // that they appear only once a theme is chosen.
   it("shows an upload field for every section once a theme is selected", () => {
@@ -33,5 +67,51 @@ describe("LandingThemeCard", () => {
       expect(screen.queryByText(section.label)).not.toBeInTheDocument();
     }
     expect(screen.getByText("Default product page")).toBeInTheDocument();
+  });
+
+  it("offers a Flexitol product exactly four choices", () => {
+    renderCard("", "flexitol");
+    expect(optionNames()).toEqual([
+      "Default product page",
+      "Aqua",
+      "Care routine",
+      "Quick shop",
+    ]);
+  });
+
+  it("keeps the existing choices for another brand and adds no Flexitol style", () => {
+    renderCard("", "kapiva");
+    expect(optionNames()).toEqual(["Default product page", "Gold landing page"]);
+  });
+
+  it("shows the upload fields for a Flexitol style", () => {
+    renderCard(AQUA.id, "flexitol");
+    for (const section of AQUA.sections) {
+      expect(screen.getByText(section.label)).toBeInTheDocument();
+    }
+  });
+
+  // Switching styles must never drop uploads: the admin can go back to a
+  // style, or to the default page, without re-uploading anything.
+  it.each([
+    ["Care routine", "flexitol_routine"],
+    ["Default product page", ""],
+  ])("keeps every uploaded image when switching to %s", async (option, stored) => {
+    const { onThemeChange, onAssetsChange } = renderCard(AQUA.id, "flexitol");
+    await choose(option);
+    expect(onThemeChange).toHaveBeenCalledWith(stored);
+    expect(onAssetsChange).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["Gold landing page", GOLD.id, "flexitol"],
+    ["Aqua", AQUA.id, "kapiva"],
+  ])("shows the default page and says why when %s is saved on the wrong brand", (label, theme, brand) => {
+    renderCard(theme, brand as "flexitol" | "kapiva");
+    for (const section of GOLD.sections) {
+      expect(screen.queryByText(section.label)).not.toBeInTheDocument();
+    }
+    expect(screen.getByText("Default product page")).toBeInTheDocument();
+    expect(screen.getByText(new RegExp(`^${label} — this saved style isn't available`))).toBeInTheDocument();
   });
 });

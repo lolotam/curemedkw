@@ -827,6 +827,8 @@ export type Database = {
           id: string
           ingredients: string[]
           ingredients_ar: string[]
+          landing_assets: Json
+          landing_theme: string
           long_description: string
           long_description_ar: string
           main_image: string
@@ -859,6 +861,8 @@ export type Database = {
           id?: string
           ingredients?: string[]
           ingredients_ar?: string[]
+          landing_assets?: Json
+          landing_theme?: string
           long_description?: string
           long_description_ar?: string
           main_image?: string
@@ -891,6 +895,8 @@ export type Database = {
           id?: string
           ingredients?: string[]
           ingredients_ar?: string[]
+          landing_assets?: Json
+          landing_theme?: string
           long_description?: string
           long_description_ar?: string
           main_image?: string

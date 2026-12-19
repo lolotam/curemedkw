@@ -7,7 +7,7 @@ import {
   resolveEcommerceMode,
   type EcommerceGates,
 } from "@/lib/ecommerceMode";
-import type { LandingAssets } from "@/lib/landingThemes";
+import { NO_LANDING_THEME, isLandingThemeAllowedForBrand, type LandingAssets } from "@/lib/landingThemes";
 import { resolvePriceVisibility, type PriceVisibility } from "./priceVisibility";
 export type { PriceVisibility } from "./priceVisibility";
 
@@ -337,10 +337,17 @@ export function useProduct(slugOrId: string | undefined) {
 }
 
 
+const landingThemeNotAllowed = (theme: string, brand: string) =>
+  new Error(`Landing style "${theme}" is not available for brand "${brand}".`);
+
 export function useCreateProduct() {
   const qc = useQueryClient();
   return useMutation({
     mutationFn: async (input: ProductInput) => {
+      // A style is only ever stored for a brand that may use it.
+      if (input.landingTheme !== undefined && !isLandingThemeAllowedForBrand(input.landingTheme, input.brand)) {
+        throw landingThemeNotAllowed(input.landingTheme, input.brand);
+      }
       const ids = input.categoryIds ?? [];
       // Keep legacy primary category_id in sync (first selected, or existing value)
       const primary = ids[0] ?? input.categoryId ?? null;
@@ -398,8 +405,46 @@ export function useUpdateProduct() {
         ids !== undefined
           ? { ...patch, categoryId: patch.categoryIds[0] ?? null }
           : patch;
-      const { data, error } = await supabase
-        .from("products").update(productToRow(patchToWrite) as any).eq("id", id).select("*").single();
+      // Landing style guard: the row must never end up with a style its brand
+      // cannot use. With both fields in the patch the pair is checked as it
+      // will be written; otherwise the stored row decides.
+      const hasTheme = patch.landingTheme !== undefined;
+      const hasBrand = patch.brand !== undefined;
+      let write = patchToWrite;
+      let brandFilter: BrandKey | undefined;
+      let themeFilter: string | undefined;
+      if (hasTheme || hasBrand) {
+        let stored: { brand: BrandKey; landing_theme: string | null } | null = null;
+        if (!hasTheme || !hasBrand) {
+          const { data: row, error: readError } = await supabase
+            .from("products").select("brand, landing_theme").eq("id", id).maybeSingle();
+          if (readError) throw readError;
+          if (!row) throw new Error("Product not found");
+          stored = row;
+        }
+        const nextBrand = hasBrand ? patch.brand! : stored!.brand;
+        if (hasTheme) {
+          if (!isLandingThemeAllowedForBrand(patch.landingTheme, nextBrand)) {
+            throw landingThemeNotAllowed(String(patch.landingTheme), nextBrand);
+          }
+          // The row could have changed brand since the read; matching the
+          // brand keeps the write from landing on a product that can no
+          // longer use the style.
+          if (!hasBrand) brandFilter = stored!.brand;
+        } else {
+          // A concurrent bulk edit must not transfer a newly assigned style
+          // to a different brand or be silently overwritten by the reset.
+          themeFilter = stored!.landing_theme ?? NO_LANDING_THEME;
+          if (!isLandingThemeAllowedForBrand(themeFilter, nextBrand)) {
+            write = { ...write, landingTheme: NO_LANDING_THEME };
+          }
+        }
+      }
+      let update = supabase
+        .from("products").update(productToRow(write)).eq("id", id);
+      if (brandFilter !== undefined) update = update.eq("brand", brandFilter);
+      if (themeFilter !== undefined) update = update.eq("landing_theme", themeFilter);
+      const { data, error } = await update.select("*").single();
       if (error) throw error;
       const product = rowToProduct(data as ProductRow);
       if (ids !== undefined) await syncProductCategories(id, ids);
@@ -452,6 +497,48 @@ export function useBulkDeleteProducts() {
     },
     onError: (err, ids) => {
       logOperation({ category: "admin", operation: "products_bulk_deleted", status: "failed", errorMessage: (err as Error).message, metadata: { count: ids.length } });
+    },
+  });
+}
+
+/**
+ * Applies one landing style to an explicit list of products in a single
+ * statement, restricted to one brand.
+ *
+ * Only the listed ids are written — never the whole brand — and the brand
+ * filter keeps the write off any listed id that has since moved to another
+ * brand. The number of rows the database reports back is returned so the
+ * caller can tell a complete update from a partial one.
+ */
+export function useBulkUpdateLandingTheme() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async ({ ids, brand, theme }: { ids: string[]; brand: BrandKey; theme: string }) => {
+      const uniqueIds = Array.from(new Set(ids));
+      if (!uniqueIds.length) throw new Error("No products selected.");
+      if (!isLandingThemeAllowedForBrand(theme, brand)) throw landingThemeNotAllowed(theme, brand);
+      const { data, error } = await supabase
+        .from("products")
+        .update({ landing_theme: theme })
+        .eq("brand", brand)
+        .in("id", uniqueIds)
+        .select("id");
+      if (error) throw error;
+      const updated = ((data ?? []) as { id: string }[]).length;
+      return { requested: uniqueIds.length, updated };
+    },
+    onSettled: (result, error, vars) => {
+      // Re-read the products even after a failure: a transport error can hide
+      // a committed write, so the table must never keep a stale style.
+      qc.invalidateQueries({ queryKey: qk.products });
+      qc.invalidateQueries({ queryKey: qk.productsFeatured });
+      logOperation({
+        category: "admin",
+        operation: "products_bulk_style_updated",
+        status: error ? "failed" : "success",
+        errorMessage: error ? (error as Error).message : undefined,
+        metadata: { brand: vars.brand, theme: vars.theme, requested: result?.requested ?? vars.ids.length, updated: result?.updated ?? 0 },
+      });
     },
   });
 }

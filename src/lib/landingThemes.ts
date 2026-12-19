@@ -12,6 +12,12 @@
 
 export const NO_LANDING_THEME = "";
 
+/**
+ * Radix rejects an empty-string SelectItem value, so admin dropdowns show
+ * "no theme" through this sentinel and map it back to the stored empty string.
+ */
+export const DEFAULT_LANDING_THEME_OPTION = "__default__";
+
 export type LandingAspect = "16/9" | "1/1";
 
 export interface LandingSection {
@@ -27,11 +33,27 @@ export interface LandingSection {
 export interface LandingTheme {
   id: string;
   label: string;
+  /** Arabic admin-facing name; falls back to `label` when absent. */
+  labelAr?: string;
   description: string;
+  /** Arabic description; falls back to `description` when absent. */
+  descriptionAr?: string;
+  /**
+   * Brands allowed to use this theme. Absent means every brand.
+   *
+   * A product's stored theme must be allowed for the product's brand, so the
+   * admin only ever offers styles the brand can render and the storefront only
+   * renders styles that belong to the brand.
+   */
+  brands?: readonly string[];
+  /** Brands that may not use this theme, applied on top of `brands`. */
+  excludedBrands?: readonly string[];
   sections: LandingSection[];
 }
 
-const GOLD_SECTIONS: LandingSection[] = [
+// Every theme uses the same section keys, so switching a product's style keeps
+// all of its uploaded images — including when it goes back to the default page.
+const LANDING_SECTIONS: LandingSection[] = [
   {
     id: "highlights",
     label: "What makes it different",
@@ -69,19 +91,114 @@ const GOLD_SECTIONS: LandingSection[] = [
   },
 ];
 
+const FLEXITOL_ONLY = ["flexitol"] as const;
+
 export const LANDING_THEMES: LandingTheme[] = [
   {
     id: "gold_landing",
     label: "Gold landing page",
     description:
       "Full-width landing page with a sticky nav, highlight band, benefits carousel, numbered steps and a closing call to action.",
-    sections: GOLD_SECTIONS,
+    // The legacy layout stays on every brand that could already pick it.
+    // Flexitol products choose between their own three styles instead.
+    excludedBrands: FLEXITOL_ONLY,
+    sections: LANDING_SECTIONS,
+  },
+  {
+    id: "flexitol_aqua",
+    label: "Aqua",
+    labelAr: "واجهة مائية",
+    description:
+      "A blue, water-inspired product gallery with illustrated benefits and links to each section.",
+    descriptionAr:
+      "معرض صور بخلفية مائية زرقاء، وبطاقات مصوّرة للفوائد وروابط لأقسام المنتج.",
+    brands: FLEXITOL_ONLY,
+    sections: LANDING_SECTIONS,
+  },
+  {
+    id: "flexitol_routine",
+    label: "Care routine",
+    labelAr: "روتين العناية",
+    description:
+      "Start with how to use the product, then present the benefits alongside large photos.",
+    descriptionAr:
+      "تظهر طريقة الاستخدام أولًا، ثم الفوائد بجوار صور كبيرة.",
+    brands: FLEXITOL_ONLY,
+    sections: LANDING_SECTIONS,
+  },
+  {
+    id: "flexitol_quick",
+    label: "Quick shop",
+    labelAr: "تسوّق سريع",
+    description:
+      "A compact shopping view with a gallery and expandable product details.",
+    descriptionAr:
+      "واجهة مختصرة للتسوّق مع معرض صور وتفاصيل يمكن فتحها حسب الحاجة.",
+    brands: FLEXITOL_ONLY,
+    sections: LANDING_SECTIONS,
   },
 ];
 
+/**
+ * Looks a theme up by id alone, ignoring the brand.
+ *
+ * Kept for callers that have no product context. Anything resolving a
+ * product's own theme must use `findProductLandingTheme` so a style stored
+ * for another brand never renders.
+ */
 export function findLandingTheme(id: unknown): LandingTheme | null {
   if (typeof id !== "string" || !id) return null;
   return LANDING_THEMES.find((theme) => theme.id === id) ?? null;
+}
+
+/**
+ * Whether a stored theme id may be used by a brand.
+ *
+ * The default layout (empty string) is always allowed. Any other value must
+ * name a known theme that is not restricted away from the brand, so unknown
+ * ids and another brand's styles are both refused.
+ */
+export function isLandingThemeAllowedForBrand(id: unknown, brand: string): boolean {
+  if (id === NO_LANDING_THEME) return true;
+  const theme = findLandingTheme(id);
+  if (!theme) return false;
+  if (theme.brands && !theme.brands.includes(brand)) return false;
+  if (theme.excludedBrands?.includes(brand)) return false;
+  return true;
+}
+
+/**
+ * Resolves the landing theme a product should render, given its brand.
+ *
+ * Returns null for the default product page: no theme selected, an unknown
+ * id, or a style that does not belong to the product's brand.
+ */
+export function findProductLandingTheme(id: unknown, brand: string): LandingTheme | null {
+  return isLandingThemeAllowedForBrand(id, brand) ? findLandingTheme(id) : null;
+}
+
+/** Themes a brand may be given, in registry order. */
+export function landingThemeOptionsForBrand(brand: string): LandingTheme[] {
+  return LANDING_THEMES.filter((theme) => isLandingThemeAllowedForBrand(theme.id, brand));
+}
+
+/**
+ * The id to store for a brand: the given one when the brand may use it,
+ * otherwise the default layout. Used wherever a brand change or a stale value
+ * must not leave a style the brand cannot render.
+ */
+export function normalizeLandingThemeForBrand(id: unknown, brand: string): string {
+  return typeof id === "string" && isLandingThemeAllowedForBrand(id, brand) ? id : NO_LANDING_THEME;
+}
+
+/** Admin-facing theme name in the active language. */
+export function landingThemeLabel(theme: LandingTheme, lang: string): string {
+  return lang === "ar" && theme.labelAr ? theme.labelAr : theme.label;
+}
+
+/** Admin-facing theme description in the active language. */
+export function landingThemeDescription(theme: LandingTheme, lang: string): string {
+  return lang === "ar" && theme.descriptionAr ? theme.descriptionAr : theme.description;
 }
 
 export type LandingAssets = Record<string, string[]>;

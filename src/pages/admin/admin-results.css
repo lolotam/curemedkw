@@ -7,7 +7,9 @@
   display: none;
 }
 
-@container admin-results (width < 64rem) {
+/* Fixed columns including Style occupy 64.5rem. Keep room for the product
+   thumbnail, selection control and a readable name before using table rows. */
+@container admin-results (width < 78rem) {
   .admin-products-table,
   .admin-products-table > tbody {
     display: block;
@@ -39,6 +41,7 @@
   }
 
   .admin-products-table .admin-result-product,
+  .admin-products-table .admin-result-style,
   .admin-products-table .admin-result-actions,
   .admin-products-table .admin-result-message {
     grid-column: 1 / -1;
@@ -56,7 +59,7 @@
   }
 }
 
-@container admin-results (width >= 39rem) and (width < 64rem) {
+@container admin-results (width >= 39rem) and (width < 78rem) {
   .admin-products-table > tbody > tr {
     grid-template-columns: repeat(3, minmax(0, 1fr));
   }

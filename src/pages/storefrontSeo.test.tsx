@@ -1,5 +1,5 @@
 import type { ReactNode } from "react";
-import { render, screen, waitFor } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { HelmetProvider } from "react-helmet-async";
 import { MemoryRouter, Route, Routes, useLocation } from "react-router-dom";
 import ProductDetail from "@/pages/ProductDetail";
@@ -21,7 +21,9 @@ vi.mock("@/components/site/SiteLayout", () => ({
 }));
 vi.mock("@/components/site/ProductReviews", () => ({ ProductReviews: () => null }));
 vi.mock("@/components/site/AddToCartButton", () => ({ AddToCartButton: () => null }));
-vi.mock("@/components/site/ImageZoom", () => ({ ImageZoom: () => null }));
+vi.mock("@/components/site/ImageZoom", () => ({
+  ImageZoom: ({ src, alt }: { src: string; alt: string }) => <img src={src} alt={alt} />,
+}));
 vi.mock("@/components/site/ProductCard", () => ({ ProductCard: () => null }));
 vi.mock("@/components/site/SubcategoryCarousel", () => ({ SubcategoryCarousel: () => null }));
 vi.mock("@/lib/admin", () => ({ useAdminSession: () => ({ isAdmin: false }) }));
@@ -29,6 +31,7 @@ vi.mock("@/lib/db", () => ({
   useProduct: () => state.product,
   useProductsByBrand: () => ({ data: [] }),
   usePriceVisibility: () => state.visibility,
+  useEcommerceGates: () => ({ canAddToCart: true }),
   useSiteSetting: () => state.ecommerce,
   useCategoryBySlug: () => state.category,
   useProductsByCategory: () => ({ data: [baseProduct], isSuccess: true }),
@@ -96,6 +99,76 @@ beforeEach(() => {
 });
 
 describe("ProductDetail SEO", () => {
+  it.each(["flexitol_aqua", "flexitol_routine", "flexitol_quick"])(
+    "includes the six Heel Balm assets with the packshot in %s",
+    (landingTheme) => {
+      state.product = ok({
+        ...baseProduct, slug: "heel-balm", brand: "flexitol", landingTheme, landingAssets: {},
+        usage: "", gallery: [baseProduct.mainImage],
+      });
+      const { container } = renderAt("/flexitol/product/heel-balm", <ProductDetail />, PRODUCT_ROUTE);
+      const thumbs = screen.getByRole("group", { name: "Product images" }).querySelectorAll("button");
+      expect(thumbs).toHaveLength(7);
+      expect(container.querySelector("#usage img")).toHaveAttribute("src", "/landing/flexitol-heel-balm/howToUse.jpg");
+      fireEvent.click(thumbs[6]);
+      expect(thumbs[6]).toHaveAttribute("aria-pressed", "true");
+      expect(container.querySelector(".fx-art img")).toHaveAttribute("src", "/landing/flexitol-heel-balm/ingredients.jpg");
+    },
+  );
+
+  it.each(["flexitol_aqua", "flexitol_routine", "flexitol_quick"])(
+    "keeps the product canonical and suppresses hidden prices for %s",
+    async (landingTheme) => {
+      state.product = ok({
+        ...baseProduct, brand: "flexitol", landingTheme, landingAssets: {},
+        usage: "", shortDescription: "", longDescription: "## Overview\n- **Skin care**",
+      });
+      state.visibility = { data: { global: false, brands: { flexitol: true } } };
+      const { container } = renderAt("/flexitol/product/rich-cream", <ProductDetail />, PRODUCT_ROUTE);
+      await waitFor(() => expect(head().canonical).toBe("https://curemedkw.com/flexitol/product/rich-cream"));
+      expect(JSON.parse(head().ld).description).toBe("Overview Skin care");
+      expect(JSON.parse(head().ld)).not.toHaveProperty("offers");
+      expect(container.textContent).not.toContain("4.50");
+      expect(container.querySelectorAll("h1")).toHaveLength(1);
+      expect(container.querySelector("li strong")).toHaveTextContent("Skin care");
+    },
+  );
+
+  it("falls back to the classic page for a misplaced Flexitol style on another brand", () => {
+    state.product = ok({ ...baseProduct, landingTheme: "flexitol_aqua", usage: "" });
+    visit("rich-cream");
+    expect(screen.getByText(baseProduct.sku)).toBeInTheDocument();
+    expect(screen.getByText(baseProduct.longDescription)).toBeInTheDocument();
+  });
+
+  it.each(["flexitol_aqua", "flexitol_routine", "flexitol_quick"])(
+    "uses only the current product's artwork in %s after switching products",
+    (landingTheme) => {
+      const product = {
+        ...baseProduct, brand: "flexitol", usage: "", landingTheme,
+        mainImage: "/first/pack.webp", gallery: ["/first/side.webp"],
+        landingAssets: { highlights: ["/first/banner.webp"] },
+      };
+      const page = () => (
+        <HelmetProvider>
+          <MemoryRouter initialEntries={["/flexitol/product/rich-cream"]}>
+            <Routes><Route path={PRODUCT_ROUTE} element={<ProductDetail />} /></Routes>
+          </MemoryRouter>
+        </HelmetProvider>
+      );
+      state.product = ok(product);
+      const { container, rerender } = render(page());
+      expect(container.querySelector('img[src="/first/pack.webp"]')).toBeInTheDocument();
+      expect(container.innerHTML).toContain("/first/banner.webp");
+      state.product = ok({
+        ...product, id: "second", mainImage: "/second/pack.webp", gallery: [], landingAssets: {},
+      });
+      rerender(page());
+      expect(container.innerHTML).not.toContain("/first/");
+      expect(container.querySelector('img[src="/second/pack.webp"]')).toBeInTheDocument();
+    },
+  );
+
   it("serves a UUID URL in place, canonical is the slug URL on the production origin", async () => {
     visit(UUID);
     await waitFor(() => expect(head().canonical).toBe("https://curemedkw.com/kapiva/product/rich-cream"));
@@ -121,8 +194,8 @@ describe("ProductDetail SEO", () => {
     visit("rich-cream");
     expect(await screen.findByRole("alert")).toBeInTheDocument();
     expect(screen.queryByTestId("where")).toBeNull();
+    await waitFor(() => expect(head().canonical).toBe("https://curemedkw.com/kapiva/product/rich-cream"));
     expect(head().robots).toBeUndefined();
-    expect(head().canonical).toBe("https://curemedkw.com/kapiva/product/rich-cream");
   });
 
   it("shows a missing product in place when the lookup succeeded and found nothing", async () => {
