@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
-import { useMutation, useQuery } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { uploadLandingMedia } from "@/lib/landingStore";
 import { downloadHiggsfieldImage, higgsfield, type Job, type Quote } from "@/lib/higgsfieldLanding";
 
@@ -21,6 +21,10 @@ type JobOptions = {
   request: typeof higgsfield;
   download: typeof downloadHiggsfieldImage;
   upload: (file: File) => Promise<string>;
+  /** Mounts a batch result row directly with a known job ID instead of reading legacy storage. */
+  initialJobId?: string;
+  receipt?: Job;
+  awaitingBatch?: boolean;
 };
 
 export function useHiggsfieldJob({ userId, productId, open, onSelect, options }: {
@@ -33,7 +37,7 @@ export function useHiggsfieldJob({ userId, productId, open, onSelect, options }:
   const namespace = options?.namespace;
   const request = options?.request ?? higgsfield;
   const storageKey = higgsfieldJobStorageKey(userId, productId, namespace);
-  const [jobId, setJobId] = useState(() => readHiggsfieldJob(userId, productId, namespace));
+  const [jobId, setJobId] = useState(() => options?.initialJobId ?? readHiggsfieldJob(userId, productId, namespace));
   const [asset, setAsset] = useState<string>();
   const mounted = useRef(false);
   const submitting = useRef(false);
@@ -49,14 +53,27 @@ export function useHiggsfieldJob({ userId, productId, open, onSelect, options }:
     mutationFn: (quote: Quote) => request<Job>({ action: "generate", id: quote.id, credits: quote.credits }),
     retry: false,
   });
+  const cache = useQueryClient();
+  const jobKey = [namespace ?? "curemed-higgsfield", "job", userId, productId, jobId];
+  const receipt = options?.receipt;
   const job = useQuery({
-    queryKey: [namespace ?? "curemed-higgsfield", "job", userId, productId, jobId],
+    queryKey: jobKey,
     queryFn: () => request<Job>({ action: "job", id: jobId }),
     enabled: open && !!jobId && !generation.isPending && !submitting.current,
     retry: (attempt, error) => error.message === "refresh_in_progress" && attempt < 5,
     retryDelay: (attempt) => 1000 * (2 ** attempt),
-    refetchInterval: ({ state }) => state.status === "success" && ["submitting", "running"].includes(state.data.status) ? 5000 : false,
+    refetchInterval: ({ state }) => {
+      if (state.status === "error" && options?.awaitingBatch && state.error.message === "job_not_found") return 5000;
+      return state.status === "success" && ["submitting", "running"].includes(state.data.status) ? 5000 : false;
+    },
   });
+  // Status reads may finish before the aggregate receipt. Keep the newer status in that case.
+  useEffect(() => {
+    if (!receipt || receipt.id !== jobId) return;
+    const key = [namespace ?? "curemed-higgsfield", "job", userId, productId, jobId];
+    cache.setQueryData<Job>(key, (previous) => previous ? undefined : receipt);
+  }, [cache, namespace, userId, productId, jobId, receipt]);
+
   const attach = useMutation({
     mutationFn: async (index: number) => {
       const file = await (options?.download ?? downloadHiggsfieldImage)(jobId, index);

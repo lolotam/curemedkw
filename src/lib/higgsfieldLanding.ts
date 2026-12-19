@@ -14,6 +14,12 @@ export type QuoteInput = {
   productId?: string;
   role?: ReferenceRole["role"];
 };
+export type BatchItem = { id: string; credits: number | null };
+export type BatchResult =
+  | { id: string; outcome: "job"; job: Job }
+  | { id: string; outcome: "refused"; code: string }
+  | { id: string; outcome: "uncertain" };
+export type BatchReply = { results: BatchResult[] };
 export type Action =
   | { action: "connection" }
   | { action: "connect" | "disconnect"; expectedConnectionId: string | null; expectedGeneration: string }
@@ -22,13 +28,14 @@ export type Action =
   | { action: "model"; model: string }
   | ({ action: "quote" } & QuoteInput)
   | { action: "generate"; id: string; credits: number | null }
+  | { action: "generate_batch"; items: BatchItem[] }
   | { action: "job"; id: string }
   | { action: "download"; id: string; index: number };
 
 type ImageFunctionName = "curemed-higgsfield" | "product-atlas";
 
 /** @internal Shared browser transport for the image Edge functions. */
-export async function invokeImageFunction<T>(name: ImageFunctionName, body: Action) {
+export async function invokeImageFunction<T>(name: ImageFunctionName, body: Action, signal?: AbortSignal) {
   if (body.action === "quote") {
     // JSON.stringify would silently turn a non-finite number into null.
     JSON.stringify(body.settings, (_key, value) => {
@@ -36,7 +43,7 @@ export async function invokeImageFunction<T>(name: ImageFunctionName, body: Acti
       return value;
     });
   }
-  const result = await supabase.functions.invoke<T>(name, { body });
+  const result = await supabase.functions.invoke<T>(name, { body, ...(body.action === "quote" && signal ? { signal } : {}) });
   if (result.error) {
     const detail = result.response && await result.response.json().catch(() => null);
     throw new Error(typeof detail?.error === "string" ? detail.error : "provider_unavailable");
@@ -45,8 +52,8 @@ export async function invokeImageFunction<T>(name: ImageFunctionName, body: Acti
   return { data: result.data, response: result.response };
 }
 
-export async function higgsfield<T>(body: Action): Promise<T> {
-  return (await invokeImageFunction<T>("curemed-higgsfield", body)).data;
+export async function higgsfield<T>(body: Action, signal?: AbortSignal): Promise<T> {
+  return (await invokeImageFunction<T>("curemed-higgsfield", body, signal)).data;
 }
 
 const extensions: Record<string, string> = {
