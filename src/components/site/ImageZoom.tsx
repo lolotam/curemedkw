@@ -8,8 +8,16 @@ interface ImageZoomProps {
   src: string;
   alt: string;
   className?: string;
-  badgeSide?: "start" | "end";
+  badgePosition?: "start" | "end" | "circle" | "default";
 }
+
+const badgePositions = {
+  default: "bottom-3 right-3",
+  start: "bottom-3 start-3",
+  end: "bottom-3 end-3",
+  // Keep the target inside the square inscribed in a circular crop.
+  circle: "bottom-[15%] right-[15%]",
+};
 
 const MIN_SCALE = 1;
 const MAX_SCALE = 5;
@@ -31,7 +39,7 @@ const noSave = {
  * Product image with click-to-open zoom lightbox.
  * Includes basic anti-save protections (right-click, drag, selection disabled).
  */
-export function ImageZoom({ src, alt, className, badgeSide }: ImageZoomProps) {
+export function ImageZoom({ src, alt, className, badgePosition = "default" }: ImageZoomProps) {
   const [open, setOpen] = useState(false);
   const [scale, setScale] = useState(1);
   const [offset, setOffset] = useState({ x: 0, y: 0 });
@@ -119,8 +127,8 @@ export function ImageZoom({ src, alt, className, badgeSide }: ImageZoomProps) {
         <div
           aria-hidden
           className={cn(
-            "absolute bottom-3 flex h-9 w-9 items-center justify-center rounded-full bg-background/80 text-foreground shadow-md backdrop-blur transition-transform group-hover:scale-110",
-            badgeSide === "start" ? "start-3" : badgeSide === "end" ? "end-3" : "right-3",
+            "absolute flex h-9 w-9 items-center justify-center rounded-full bg-background/80 text-foreground shadow-md backdrop-blur transition-transform group-hover:scale-110",
+            badgePositions[badgePosition],
           )}
         >
           <Maximize2 className="h-4 w-4" />
