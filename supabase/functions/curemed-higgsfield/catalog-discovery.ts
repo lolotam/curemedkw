@@ -1,4 +1,17 @@
-import { isDeepStrictEqual } from "node:util";
+// This module is also bundled into the admin app through schema.ts, so it must not
+// import Node built-ins. The values compared here are parsed JSON.
+export function sameJson(left: unknown, right: unknown): boolean {
+  if (Object.is(left, right)) return true;
+  if (Array.isArray(left) || Array.isArray(right)) {
+    return Array.isArray(left) && Array.isArray(right) && left.length === right.length &&
+      left.every((value, index) => sameJson(value, right[index]));
+  }
+  if (!left || !right || typeof left !== "object" || typeof right !== "object") return false;
+  const leftKeys = Object.keys(left);
+  const rightRecord = right as Record<string, unknown>;
+  return leftKeys.length === Object.keys(right).length && leftKeys.every((key) =>
+    Object.prototype.hasOwnProperty.call(right, key) && sameJson((left as Record<string, unknown>)[key], rightRecord[key]));
+}
 
 type Arguments = Record<string, unknown>;
 type InputValue = string | number;
@@ -146,7 +159,7 @@ function compatibleArguments(tool: CatalogTool, name: string, inputSchema: unkno
 }
 
 function attemptedRequest(request: ToolRequest, attempted: ReadonlyArray<ToolRequest>) {
-  return attempted.some((entry) => entry.name === request.name && isDeepStrictEqual(entry.arguments, request.arguments));
+  return attempted.some((entry) => entry.name === request.name && sameJson(entry.arguments, request.arguments));
 }
 
 export function catalogRetry(
@@ -163,7 +176,7 @@ export function catalogRetry(
     const args = compatibleArguments(tool, name, schemas.get(name), original);
     if (!args) continue;
     const request = { name, arguments: args };
-    if ((name === tool && isDeepStrictEqual(args, original)) || attemptedRequest(request, attempted)) {
+    if ((name === tool && sameJson(args, original)) || attemptedRequest(request, attempted)) {
       skipped = true;
       continue;
     }
@@ -233,6 +246,6 @@ export function findCatalogModel(items: unknown[], modelId: string):
     if (item && item.id === modelId) matches.push(item);
   }
   if (!matches.length) return { status: "missing" };
-  if (matches.some((match) => !isDeepStrictEqual(match, matches[0]))) return { status: "conflict" };
+  if (matches.some((match) => !sameJson(match, matches[0]))) return { status: "conflict" };
   return { status: "found", item: matches[0] };
 }

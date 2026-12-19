@@ -8,6 +8,7 @@ import {
   findCatalogModel,
   modelsExploreListArgs,
   normalizeExplorePage,
+  sameJson,
 } from "./catalog-discovery.ts";
 
 type Row = Record<string, unknown>;
@@ -21,6 +22,17 @@ function objectSchema(properties: Row, required: string[] = [], extra: Row = {})
     ...extra,
   };
 }
+
+Deno.test("sameJson compares parsed JSON structurally, ignoring key order", () => {
+  assert(sameJson({ a: 1, b: { c: [1, "x", null] } }, { b: { c: [1, "x", null] }, a: 1 }));
+  assert(sameJson([], []));
+  assert(!sameJson([1, 2], [2, 1]));
+  assert(!sameJson({ a: 1 }, { a: 1, b: undefined }));
+  assert(!sameJson({ a: "1" }, { a: 1 }));
+  assert(!sameJson(null, {}));
+  assert(!sameJson([], {}));
+  assert(!sameJson({ a: { b: 1 } }, { a: { b: 2 } }));
+});
 
 Deno.test("models_explore list fallback uses the exact read-only catalog arguments", () => {
   assertEquals(modelsExploreListArgs, { action: "list", type: "image", limit: 100 });
