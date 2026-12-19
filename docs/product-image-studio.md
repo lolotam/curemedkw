@@ -2,6 +2,8 @@
 
 Owner routing exception: Astra 6.3 Medium plan and specification, Sol 6.2 Medium implementation and fixes, Gemini 4 Carbon High with Waleed General Reviewer independent review. No Claude or Astra 6.2. Branch feat/product-image-studio starts from PR 57 f4d7471 and must integrate its corrected connector before delivery. No deployment, real generation, upload, quotation or provider account changes.
 
+For the current live pricing flow, follow the [browser-agent journey in English and Arabic](product-image-studio-browser-agent.md). The manual estimate flow below describes the original design.
+
 ## Design decision
 Reuse the authenticated Higgsfield model, setting, quote and job contracts. The existing editor handles product uploads and promotes a gallery image while preserving the prior main image. Avoid a second image persistence path. Supplying a remote reference to an estimate can import media, so preview the selected saved images and disclose this transfer before explicit estimation. Do not send unsaved URLs. The local catalog snapshot contains metadata only and is a test input, never a runtime authority.
 
