@@ -1,6 +1,7 @@
 import type { SupabaseClient } from "npm:@supabase/supabase-js@2";
 import { adminCallerId } from "../_shared/caller-auth.ts";
 import { corsHeaders, isAllowedOrigin } from "../_shared/cors.ts";
+import { dispatchBatch, hasBatchFields, itemOutcome, parseBatchItems } from "../_shared/productImageBatch.ts";
 import { CatalogResponseError, clerkToken, type Connection, type OAuthClient, exchange, https, mcp, ProfileResponseError, providerFailures, randomString, readClerkSubject, record, startOAuth, uuid, vault } from "./provider.ts";
 import {
   InvalidModel, isQuotableModelId, jobOutcome, modelPage, modelSpec, quoteDetails, submittedIds, svgRejectsReferences, validatedFolderId, validatedSettings,
@@ -432,6 +433,47 @@ export function createHandler(db: SupabaseClient, configuration: () => Config, f
     }
   }
 
+  // One studio click maps to one independent generation per quote. The reservation arbitrates
+  // concurrent replays per ID, so a replay can recover a job but never resubmits a reserved quote.
+  async function generation(id: string, credits: unknown, owner: string, config: Config) {
+    const previous = await getJob(id, owner);
+    if (previous) return publicJob(previous);
+    const quote = read(await db.from(tables.quotes).select("*").eq("id", id).eq("owner_id", owner)
+      .gt("expires_at", since()).maybeSingle());
+    if (!quote) throw new Refusal("quote_expired");
+    if (credits !== quote.credits) throw new Refusal("quote_changed");
+    const provider = await client(config, quote.connection_id);
+    try {
+      await provider.initialize();
+    } catch {
+      const existing = await getJob(id, owner);
+      if (existing) return publicJob(existing);
+      throw new Refusal("generation_setup_failed");
+    }
+    const reserved = read(await db.rpc("curemed_higgsfield_reserve_job", {
+      p_id: id, p_owner_id: owner, p_connection_id: provider.id, p_generation: provider.generation,
+    }));
+    if (reserved === "existing") {
+      const existing = await getJob(id, owner);
+      if (!existing) throw new Error("Generation reservation failed");
+      return publicJob(existing);
+    }
+    if (reserved !== "reserved") throw new Refusal(reserved);
+
+    let update: Partial<Job> = { status: "unknown" };
+    try {
+      const result = await provider.call("generate_image", { params: { ref: quote.params.ref } });
+      const providerIds = submittedIds(result);
+      if (result.submitted === false) update = { status: "failed" };
+      else if (providerIds.length) update = { status: "running", provider_ids: providerIds };
+    } catch {
+      // A paid tool call can fail after the provider has accepted it.
+    }
+    // Only a definite failure points at bad media; an unknown outcome may still be an accepted job.
+    if (update.status === "failed") forgetBindingMedia(provider);
+    return await saveSubmission(id, owner, update);
+  }
+
   async function handle(req: Request, owner: string, headers: Record<string, string>) {
     const body = record(await req.json().catch(() => null));
     if (body.action === "finish") return finishOAuth(body, owner);
@@ -475,43 +517,22 @@ export function createHandler(db: SupabaseClient, configuration: () => Config, f
       case "quote":
         return modelRequest(config, body, owner);
       case "generate": {
-        const id = requireId(body.id);
-        const previous = await getJob(id, owner);
-        if (previous) return publicJob(previous);
-        const quote = read(await db.from(tables.quotes).select("*").eq("id", id).eq("owner_id", owner)
-          .gt("expires_at", since()).maybeSingle());
-        if (!quote) throw new Refusal("quote_expired");
-        if (body.credits !== quote.credits) throw new Refusal("quote_changed");
-        const provider = await client(config, quote.connection_id);
+        if (hasBatchFields(body)) throw new Refusal("invalid_request");
+        return await generation(requireId(body.id), body.credits, owner, config);
+      }
+      case "generate_batch": {
+        let items;
         try {
-          await provider.initialize();
+          items = parseBatchItems(body, "higgsfield");
         } catch {
-          const existing = await getJob(id, owner);
-          if (existing) return publicJob(existing);
-          throw new Refusal("generation_setup_failed");
+          throw new Refusal("invalid_request");
         }
-        const reserved = read(await db.rpc("curemed_higgsfield_reserve_job", {
-          p_id: id, p_owner_id: owner, p_connection_id: provider.id, p_generation: provider.generation,
-        }));
-        if (reserved === "existing") {
-          const existing = await getJob(id, owner);
-          if (!existing) throw new Error("Generation reservation failed");
-          return publicJob(existing);
-        }
-        if (reserved !== "reserved") throw new Refusal(reserved);
-
-        let update: Partial<Job> = { status: "unknown" };
-        try {
-          const result = await provider.call("generate_image", { params: { ref: quote.params.ref } });
-          const providerIds = submittedIds(result);
-          if (result.submitted === false) update = { status: "failed" };
-          else if (providerIds.length) update = { status: "running", provider_ids: providerIds };
-        } catch {
-          // A paid tool call can fail after the provider has accepted it.
-        }
-        // Only a definite failure points at bad media; an unknown outcome may still be an accepted job.
-        if (update.status === "failed") forgetBindingMedia(provider);
-        return await saveSubmission(id, owner, update);
+        return await dispatchBatch(items, ({ id, credits }) => itemOutcome(id,
+          () => generation(id, credits, owner, config),
+          async () => {
+            const job = await getJob(id, owner);
+            return job ? publicJob(job) : null;
+          }));
       }
       case "download": {
         const job = await getJob(requireId(body.id), owner);

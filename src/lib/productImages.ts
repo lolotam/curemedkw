@@ -2,10 +2,10 @@ import { type Action, downloadHiggsfieldImage, downloadImageOutput, higgsfield, 
 
 type Provider = "higgsfield" | "atlascloud";
 
-export async function productImages<T>(provider: Provider, body: Action): Promise<T> {
-  if (provider === "higgsfield") return higgsfield<T>(body);
+export async function productImages<T>(provider: Provider, body: Action, signal?: AbortSignal): Promise<T> {
+  if (provider === "higgsfield") return higgsfield<T>(body, signal);
   if (provider !== "atlascloud") throw new Error("invalid_provider");
-  return (await invokeImageFunction<T>("product-atlas", body)).data;
+  return (await invokeImageFunction<T>("product-atlas", body, signal)).data;
 }
 
 export async function downloadProductImage(provider: Provider, id: string, index: number): Promise<File> {

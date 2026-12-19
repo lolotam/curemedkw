@@ -37,6 +37,19 @@ describe.each(providers)("$provider product images SDK boundary", ({ provider, e
     expect(invoke.mock.calls).toEqual([[edge, { body: quote }]]);
   });
 
+  it("passes cancellation through for quotes only and preserves the paid envelope", async () => {
+    const controller = new AbortController();
+    const { signal } = controller;
+    const batch: Action = {
+      action: "generate_batch", items: [{ id: "quote-1", credits: provider === "higgsfield" ? 0 : null }],
+    };
+    invoke.mockResolvedValue({ data: {}, error: null });
+    await productImages(provider, quote, signal);
+    controller.abort();
+    await productImages(provider, batch, signal);
+    expect(invoke.mock.calls).toEqual([[edge, { body: quote, signal }], [edge, { body: batch }]]);
+  });
+
   it("rejects nested non-finite settings before invoking the SDK", async () => {
     await expect(productImages(provider, { ...quote, settings: { sizes: [Infinity] } })).rejects.toThrow("invalid_settings");
     expect(invoke).not.toHaveBeenCalled();
