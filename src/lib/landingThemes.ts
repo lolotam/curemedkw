@@ -141,8 +141,8 @@ export const LANDING_THEMES: LandingTheme[] = [
     id: "abc_botanical",
     label: "Botanical Pure",
     labelAr: "النقاء النباتي",
-    description: "A green botanical landing with a zoomable gallery, benefit cards and section links.",
-    descriptionAr: "واجهة خضراء بمعرض صور قابل للتكبير وبطاقات للفوائد وروابط لأقسام المنتج.",
+    description: "Colors matched to the pack, with a zoomable gallery, benefit cards and section links.",
+    descriptionAr: "واجهة بألوان العبوة ومعرض صور قابل للتكبير وبطاقات للفوائد وروابط لأقسام المنتج.",
     brands: ["abc"],
     sections: [
       { id: "hero", label: "Gallery cover", hint: "Use a square image with the product centered. The original pack stays in the gallery.", aspect: "1/1", max: 1 },

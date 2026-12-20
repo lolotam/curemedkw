@@ -1,4 +1,5 @@
 import { resolveLandingAssets, type LandingAssets, type LandingTheme } from "./landingThemes";
+import { botanicalCampaign } from "./abcCampaigns";
 
 const heelBalm = "/landing/flexitol-heel-balm";
 const heelBalmAssets: LandingAssets = {
@@ -24,9 +25,16 @@ export function productLandingAssets(
   slug: string,
   saved: LandingAssets,
 ) {
-  if (theme?.id === "abc_botanical" && brand === "abc" &&
-    slug === "australian-body-care-tea-tree-oil-body-wash-500ml") {
-    return resolveLandingAssets(theme, { ...bodyWashAssets, ...saved });
+  if (theme?.id === "abc_botanical" && brand === "abc") {
+    const campaign = botanicalCampaign(slug);
+    if (campaign) {
+      // One download supplies both the square gallery crop and wider closing
+      // composition. The original wash has a separate, left-aligned banner.
+      const defaults = campaign.image === bodyWashAssets.hero[0]
+        ? bodyWashAssets
+        : { hero: [campaign.image], closing: [campaign.image] };
+      return resolveLandingAssets(theme, { ...defaults, ...saved });
+    }
   }
   const usePack = brand === "flexitol" && slug === "heel-balm" && theme?.id.startsWith("flexitol_");
   return resolveLandingAssets(theme, usePack ? { ...heelBalmAssets, ...saved } : saved);

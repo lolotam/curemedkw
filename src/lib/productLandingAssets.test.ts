@@ -2,6 +2,7 @@ import { existsSync } from "node:fs";
 import { expect, it } from "vitest";
 import { findProductLandingTheme } from "./landingThemes";
 import { productLandingAssets } from "./productLandingAssets";
+import { ABC_PACKS, botanicalCampaign } from "./abcCampaigns";
 
 it.each(["flexitol_aqua", "flexitol_routine", "flexitol_quick"])(
   "scopes the supplied Heel Balm artwork to its product in %s",
@@ -37,6 +38,31 @@ const BOTANICAL_EMPTY_SECTIONS = {
   reviews: [],
   closing: [],
 };
+
+it("assigns unique artwork to every reviewed ABC pack, including similar sizes and scents", () => {
+  const theme = findProductLandingTheme("abc_botanical", "abc");
+  const covers = new Set<string>();
+  for (const slug of ABC_PACKS.keys()) {
+    const assets = productLandingAssets(theme, "abc", slug, {});
+    expect(assets.hero).toHaveLength(1);
+    expect(assets.closing).toHaveLength(1);
+    for (const url of Object.values(assets).flat()) expect(existsSync(`public${url}`)).toBe(true);
+    covers.add(assets.hero[0]);
+    if (slug !== TEA_TREE_SLUG) {
+      expect(assets.hero).toEqual([`/landing/abc-botanical/${slug}.webp`]);
+      expect(assets.closing).toEqual(assets.hero);
+      expect(assets.benefits).toEqual([]);
+    }
+    expect(productLandingAssets(theme, "abc", slug, { hero: [], closing: [] }).hero).toEqual([]);
+    expect(productLandingAssets(theme, "abc", slug, { closing: ["/custom.jpg"] }).closing).toEqual(["/custom.jpg"]);
+  }
+  expect(covers.size).toBe(43);
+  expect(botanicalCampaign(TEA_TREE_SLUG)?.tone).toBe("leaf");
+  expect(botanicalCampaign(TEA_TREE_SLUG.replace("500ml", "mint-500ml"))?.tone).toBe("lagoon");
+  expect(botanicalCampaign(TEA_TREE_SLUG.replace("500ml", "lem-myrtle-500ml"))?.tone).toBe("citron");
+  expect(botanicalCampaign(TEA_TREE_SLUG + "-copy")).toBeNull();
+  expect(botanicalCampaign("constructor")).toBeNull();
+});
 
 it("supplies the Tea Tree Body Wash pack only for its ABC botanical product", () => {
   const theme = findProductLandingTheme("abc_botanical", "abc");

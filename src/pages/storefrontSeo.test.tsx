@@ -99,6 +99,20 @@ beforeEach(() => {
 });
 
 describe("ProductDetail SEO", () => {
+  it("uses the serum campaign in both crops and retains the original image on selection", () => {
+    const slug = "australian-body-care-squalane-serum-30ml";
+    state.product = ok({ ...baseProduct, brand: "abc", slug, landingTheme: "abc_botanical", landingAssets: {} });
+    const { container } = renderAt(`/australian-bodycare/product/${slug}`, <ProductDetail />, PRODUCT_ROUTE);
+    const shop = container.querySelector(".fx-shop--botanical")!;
+    expect(shop).toHaveAttribute("data-abc-tone", "copper");
+    const shot = `/landing/abc-botanical/${slug}.webp`;
+    expect(shop.querySelector(".fx-cover img")).toHaveAttribute("src", shot);
+    expect(shop.querySelector(".abc-closing img")).toHaveAttribute("src", shot);
+    fireEvent.click(screen.getByRole("button", { name: "Next image" }));
+    expect(shop.querySelector(".fx-art img")).toHaveAttribute("src", baseProduct.mainImage);
+    expect(shop.querySelector(".fx-cover")).toBeNull();
+  });
+
   it("shows the ABC wash cover first, preserves the real pack in the gallery and keeps SEO product-specific", async () => {
     const slug = "australian-body-care-tea-tree-oil-body-wash-500ml";
     state.product = ok({

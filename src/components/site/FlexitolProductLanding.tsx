@@ -20,6 +20,7 @@ import { useI18n } from "@/lib/i18n";
 import type { Product } from "@/lib/db";
 import type { BrandMeta } from "@/lib/brands";
 import type { LandingAssets } from "@/lib/landingThemes";
+import { botanicalCampaign } from "@/lib/abcCampaigns";
 import "./FlexitolProductLanding.css";
 import "./BotanicalLanding.css";
 
@@ -517,7 +518,8 @@ function ClosingBand({ view, banner }: { view: View; banner?: string }) {
   const { product, meta, priceHidden, soldOut } = view;
   return (
     <section className={banner ? "fx-end abc-closing" : "fx-end"}>
-      {banner && <img src={banner} alt="" loading="lazy" />}
+      {banner && <img className={banner.startsWith("/landing/abc-botanical/") ? "abc-campaign" : undefined}
+        src={banner} alt="" loading="lazy" />}
       <div className="fx-inner fx-end-grid">
         <div className="fx-end-copy">
           <h2>{t("landing.cta.title")}</h2>
@@ -618,6 +620,7 @@ export function FlexitolProductLanding({
   const { t, lang } = useI18n();
   const [quantity, setQuantity] = useState(1);
   const botanical = style === "botanical";
+  const campaign = botanical ? botanicalCampaign(product.slug) : null;
   const variant: FlexitolVariant = style === "botanical" ? "aqua" : style;
   const isAr = lang === "ar";
   const isAqua = variant === "aqua";
@@ -696,7 +699,8 @@ export function FlexitolProductLanding({
     : [];
 
   return (
-    <div className={`fx-shop fx-shop--${style}`}>
+    <div className={`fx-shop fx-shop--${style}`} data-abc-tone={campaign?.tone}
+      data-wide-pack={campaign?.wide || undefined}>
       <section className="fx-hero">
         <div className="fx-inner fx-hero-grid">
           <div className="fx-hero-copy">
@@ -727,7 +731,7 @@ export function FlexitolProductLanding({
             botanical={botanical}
             cover={assets.hero?.[0]}
             seal={
-              isAqua && size && (!botanical || size.length <= 9)
+              isAqua && size && !campaign?.wide && (!botanical || size.length <= 9)
                 ? { value: size, label: t("product.size") }
                 : null
             }
