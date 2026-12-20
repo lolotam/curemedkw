@@ -5,6 +5,7 @@ import {
   absoluteUrl,
   buildProductJsonLd,
   productCanonicalPath,
+  productTitle,
   serializeJsonLd,
 } from "./siteSeo";
 
@@ -59,6 +60,31 @@ describe("productCanonicalPath", () => {
     expect(productCanonicalPath("kapiva", { slug: "cream", id: "u" })).toBe("/kapiva/product/cream");
     expect(productCanonicalPath("kapiva", { slug: "", id: "0b1c" })).toBe("/kapiva/product/0b1c");
     expect(productCanonicalPath("kapiva", { slug: null, id: "0b1c" })).toBe("/kapiva/product/0b1c");
+  });
+});
+
+describe("productTitle", () => {
+  it.each([
+    ["Facial Wash 100Ml", "100ml"],
+    ["Lotion 200 ML (Black)", "200ml"],
+    ["Cream 30G", " 30 gm "],
+    ["Lip Balm 10gm-Sensitive", "10 g"],
+    ["Serum 2.5\u00a0mL", "2.5ml"],
+    ["Femigel 5x7ml", "5 × 7 ml"],
+    ["لوشن 250 مل", "250 مل"],
+    ["Body Wash", "  "],
+  ])("keeps the original name for %s", (name, size) => {
+    expect(productTitle(name, "Brand", size)).toBe(name + " — Brand | Curemed Kuwait");
+  });
+
+  it.each([
+    ["Serum", "30ml"],
+    ["Wash 150ml", "50ml"],
+    ["Oil 2.5ml", "5ml"],
+    ["Cream 50mg", "50g"],
+    ["Balm 28g", "28g, 56g, 112g"],
+  ])("keeps a distinct size for %s", (name, size) => {
+    expect(productTitle(name, "Brand", size)).toBe(name + " (" + size + ") — Brand | Curemed Kuwait");
   });
 });
 

@@ -84,9 +84,18 @@ export function productCanonicalPath(brandSlug: string, product: { slug?: string
   return `/${brandSlug}/product/${encodeURIComponent(productPathSegment(product))}`;
 }
 
+// Match whole amounts and units regardless of spacing, without treating 50ml as part of 150ml.
+function sizeTokens(text: string) {
+  const tokens = text.toLowerCase().match(/\d+(?:\.\d+)?|\p{L}+|\S/gu) ?? [];
+  return tokens.map(token => token === "gm" ? "g" : token === "×" ? "x" : token);
+}
+
 export function productTitle(name: string, brand: string, size?: string) {
   const variant = size?.trim();
-  return name + (variant && !name.includes(variant) ? " (" + variant + ")" : "") + " — " + brand + " | Curemed Kuwait";
+  const words = sizeTokens(name);
+  const pack = sizeTokens(variant || "");
+  const hasSize = words.some((_, start) => pack.every((token, i) => words[start + i] === token));
+  return name + (variant && !hasSize ? " (" + variant + ")" : "") + " — " + brand + " | Curemed Kuwait";
 }
 
 export interface ProductJsonLdInput {
