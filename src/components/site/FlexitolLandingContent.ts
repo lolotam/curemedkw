@@ -11,6 +11,25 @@ export const FLEXITOL_BRAND = "flexitol";
 
 export type FlexitolVariant = "aqua" | "routine" | "quick";
 
+const arabicUnits: Record<string, string> = { ml: "مل", g: "جم", gm: "جم", oz: "أونصة" };
+
+/** Translate known pack formats without changing the stored variant or guessing sizes. */
+export function landingSize(value: string, lang: string): string {
+  if (lang !== "ar" || !value) return value;
+  const size = value.trim();
+  const kit = /^(\d+)-piece kit$/i.exec(size);
+  if (kit) return "مجموعة من " + kit[1] + " قطع";
+  const pack = /^(\d+)\s*pcs\.?(?:\s*\((\d+)\s*ml each\))?$/i.exec(size);
+  if (pack) return pack[2] ? pack[1] + " × " + pack[2] + " مل" : pack[1] + " قطعة";
+  const sizes = size.split(/\s*,\s*/);
+  const parts = sizes.map(item => /^(?:(\d+)\s*[x×]\s*)?(\d+(?:\.\d+)?)\s*(ml|gm?|oz)$/i.exec(item));
+  if (parts.some(part => !part)) return value;
+  return parts.map(part => {
+    const [, count, amount, unit] = part!;
+    return (count ? count + " × " : "") + amount + " " + arabicUnits[unit.toLowerCase()];
+  }).join("، ");
+}
+
 /** Plain copy for metadata, without the description editor's formatting. */
 export function descriptionSnippet(text: string) {
   return text

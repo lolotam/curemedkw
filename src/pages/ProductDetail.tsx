@@ -23,6 +23,7 @@ import {
   descriptionSnippet,
   galleryImages,
   isFlexitolThemeId,
+  landingSize,
   resolveFlexitolVariant,
 } from "@/components/site/FlexitolLandingContent";
 import { findProductLandingTheme, resolveLandingAssets } from "@/lib/landingThemes";
@@ -110,7 +111,7 @@ export default function ProductDetail() {
   const description = variant ? descriptionSnippet(copy) : copy;
   const seo = (
     <Seo
-      title={productTitle(name, meta.name, product.size)}
+      title={productTitle(name, meta.name, variant ? landingSize(product.size, lang) : product.size)}
       description={(description || `${name} by ${meta.name}, available at Curemed Kuwait.`).replace(/\s+/g, " ").slice(0, 160)}
       path={canonicalPath}
       image={product.mainImage}

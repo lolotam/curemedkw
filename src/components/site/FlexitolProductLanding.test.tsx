@@ -4,6 +4,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { FlexitolProductLanding } from "@/components/site/FlexitolProductLanding";
 import {
   galleryImages,
+  landingSize,
   type FlexitolVariant,
 } from "@/components/site/FlexitolLandingContent";
 import { BRANDS } from "@/lib/brands";
@@ -132,6 +133,28 @@ function renderLanding(o: Opts) {
 }
 
 const textOf = (container: HTMLElement) => container.textContent ?? "";
+
+it.each([
+  ["3-piece kit", "مجموعة من 3 قطع"],
+  ["24 pcs.", "24 قطعة"],
+  ["3 pcs. (75 ml each)", "3 × 75 مل"],
+  ["5x7ml", "5 × 7 مل"],
+  ["2oz, 3oz, 4oz", "2 أونصة، 3 أونصة، 4 أونصة"],
+  ["28g, 56g, 112g", "28 جم، 56 جم، 112 جم"],
+  ["10gm", "10 جم"],
+  ["Special 15ml edition", "Special 15ml edition"],
+])("localises the displayed pack size %s only in Arabic", (value, label) => {
+  expect(landingSize(value, "ar")).toBe(label);
+  expect(landingSize(value, "en")).toBe(value);
+});
+
+it("uses the Arabic category and pack size in the ABC gallery and details", () => {
+  const product = { ...base, brand: "abc" as const, landingTheme: "abc_botanical" };
+  const { container } = renderLanding({ variant: "botanical", product, lang: "ar" });
+  expect(container.querySelector(".fx-facts")).toHaveTextContent("30 مل");
+  expect(container.querySelector(".fx-seal")).toHaveTextContent("30 مل");
+  expect(container.querySelector(".fx-hero-copy")).not.toHaveTextContent("Foot Care");
+});
 
 beforeEach(() => {
   state.canAddToCart = true;
@@ -340,7 +363,8 @@ describe.each(VARIANTS)("Flexitol %s landing", (variant) => {
 
     expect(screen.getByRole("heading", { level: 1, name: "بلسم تجريبي" })).toBeInTheDocument();
     expect(text).toContain("فليكسيتول / العناية بالقدم");
-    expect(text).toContain("Flexitol / Foot Care");
+    expect(text).not.toContain("Flexitol / Foot Care");
+    expect(container.querySelector(".fx-facts")).toHaveTextContent("30 مل");
     expect(text).toContain("سطر قصير للتجربة.");
 
     expect(screen.getByRole("heading", { name: "نظرة عامة" })).toBeInTheDocument();

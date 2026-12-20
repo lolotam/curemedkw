@@ -12,6 +12,7 @@ import {
   type FlexitolGalleryMode,
 } from "@/components/site/FlexitolGallery";
 import {
+  landingSize,
   splitLead,
   usageSteps,
   type FlexitolVariant,
@@ -643,7 +644,7 @@ export function FlexitolProductLanding({
   // Several ABC pack sizes are part of the name only. Never infer a size for a kit.
   const labelledSize = botanical && !/\b(set|kit|pack)\b|\+/i.test(product.name)
     ? product.name.match(/\b\d+(?:[.,]\d+)?\s?(?:ml|g)\b/gi) : null;
-  const size = product.size || (labelledSize?.length === 1 ? labelledSize[0] : "");
+  const size = landingSize(product.size || (labelledSize?.length === 1 ? labelledSize[0] : ""), lang);
 
   const highlightBanner = assets?.highlights?.[0] ?? "";
   const benefitImages = assets?.benefits ?? [];
@@ -709,7 +710,7 @@ export function FlexitolProductLanding({
               {category ? ` / ${category}` : ""}
             </p>
             <h1>{name}</h1>
-            {isAr && (
+            {isAr && !product.categoryAr && product.category && (
               <p className="fx-latin">
                 {meta.name}
                 {product.category ? ` / ${product.category}` : ""}
@@ -721,7 +722,7 @@ export function FlexitolProductLanding({
               </div>
             )}
             <BuyBlock view={view} full={isQuick} setQuantity={botanical && salesOpen ? setQuantity : undefined} />
-            <Facts size={product.size} sku={product.sku} />
+            <Facts size={product.size ? size : ""} sku={product.sku} />
           </div>
           <FlexitolGallery
             images={images}
