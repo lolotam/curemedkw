@@ -27,6 +27,12 @@ function fixture(products = [item]) {
 afterEach(() => vi.unstubAllGlobals());
 
 describe("Public HTML before JavaScript", () => {
+  it("keeps the accessible startup indicator and crawlable links in the same removable preview", async () => {
+    const { body } = await render(shell, "/curemed", fixture());
+    expect(body).toMatch(/<main id="store-preview"[^>]*><div id="store-start" role="status">Curemed<\/div>/);
+    expect(body).toContain('href="/kapiva"');
+    expect(body).toContain('application/ld+json');
+  });
   it("renders every sitemap entry with a single canonical, H1 and real content", async () => {
     const store = fixture();
     const xml = (await render(shell, "/sitemap.xml", store)).body;

@@ -84,7 +84,7 @@ describe("Style column", () => {
   it("keeps the existing choices for another brand and adds no Flexitol style", () => {
     renderProducts();
     open(row("kap-1").getByLabelText("Style: Gold landing page"));
-    expect(optionNames()).toEqual(["Default", "Gold landing page"]);
+    expect(optionNames()).toEqual(["Default", "Gold landing page", "Gold Peaks"]);
   });
 
   it("shows a Flexitol product its current style", () => {
@@ -137,7 +137,7 @@ describe("bulk style change", () => {
     renderProducts();
     select("kap-1");
     open(screen.getByLabelText("Set style for selected products"));
-    expect(optionNames()).toEqual(["Default", "Gold landing page"]);
+    expect(optionNames()).toEqual(["Default", "Gold landing page", "Gold Peaks"]);
   });
 
   it("confirms the count, then applies the style to the selected ids only", async () => {

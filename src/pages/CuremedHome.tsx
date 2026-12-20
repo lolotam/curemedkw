@@ -34,6 +34,7 @@ export default function CuremedHome() {
     queryKey: PUBLISHED_LANDING_QUERY,
     queryFn: getPublished,
     retry: false,
+    staleTime: 10_000,
   });
   const document = useMemo(() => readLandingDocument(published), [published]);
   return <>

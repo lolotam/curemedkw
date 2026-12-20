@@ -84,7 +84,7 @@ const assets: LandingAssets = {
 const VARIANTS: FlexitolVariant[] = ["aqua", "routine", "quick"];
 
 interface Opts {
-  variant: FlexitolVariant | "botanical";
+  variant: FlexitolVariant | "botanical" | "peaks";
   product?: Product;
   assets?: LandingAssets;
   priceHidden?: boolean;
@@ -163,6 +163,30 @@ it("uses the Arabic category and pack size in the ABC gallery and details", () =
 beforeEach(() => {
   state.canAddToCart = true;
   state.add.mockClear();
+});
+
+describe("Kapiva Gold Peaks", () => {
+  const product: Product = { ...base, brand: "kapiva", landingTheme: "kapiva_peaks", gallery: ["/a", "/b", "/c"] };
+  it("expands the image grid, skips an unavailable selection and keeps the cart quantity", () => {
+    const { container } = renderLanding({ variant: "peaks", product, assets });
+    fireEvent.click(screen.getByRole("button", { name: "Show all images" }));
+    expect(container.querySelectorAll(".kp-rail button")).toHaveLength(4);
+    const main = () => container.querySelector(".kp-main img")!;
+    expect(main()).toHaveAttribute("src", "/b");
+    fireEvent.error(main());
+    expect(main()).toHaveAttribute("src", "/pack.webp");
+    fireEvent.click(screen.getByRole("button", { name: "Increase quantity" }));
+    for (const button of screen.getAllByRole("button", { name: "Add to cart" })) fireEvent.click(button);
+    expect(state.add.mock.calls).toEqual([[product, 2], [product, 2]]);
+  });
+
+  it("uses Arabic content and keeps hidden prices off the page", () => {
+    const { container } = renderLanding({ variant: "peaks", product, assets, priceHidden: true, lang: "ar" });
+    expect(container.querySelector("h1")).toHaveTextContent(product.nameAr!);
+    expect(container.querySelector("#ingredients")).toHaveTextContent("جلسرين");
+    expect(container.querySelector("#usage")).toHaveTextContent("اغسل");
+    expect(container.querySelector(".fx-cost, .abc-quantity, .fx-mobile-price")).toBeNull();
+  });
 });
 
 describe("Australian Bodycare Botanical Pure", () => {

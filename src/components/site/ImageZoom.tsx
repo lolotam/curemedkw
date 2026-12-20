@@ -111,6 +111,15 @@ export function ImageZoom({ src, alt, className, badgePosition = "default" }: Im
     <>
       <div
         className={cn("relative h-full w-full cursor-zoom-in group", className)}
+        role="button"
+        tabIndex={0}
+        aria-label={alt || "Zoom"}
+        onKeyDown={(event) => {
+          if (event.key === "Enter" || event.key === " ") {
+            event.preventDefault();
+            setOpen(true);
+          }
+        }}
         onClick={() => setOpen(true)}
         onContextMenu={(e) => e.preventDefault()}
       >

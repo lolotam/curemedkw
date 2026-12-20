@@ -150,6 +150,22 @@ export const LANDING_THEMES: LandingTheme[] = [
       { id: "closing", label: "Closing banner", hint: "Keep the product on the left and space for text on the right.", aspect: "16/9", max: 1 },
     ],
   },
+  {
+    id: "kapiva_peaks",
+    label: "Gold Peaks",
+    labelAr: "القمم الذهبية",
+    description: "Mountain cover, tiled product gallery, illustrated benefits and usage guide.",
+    descriptionAr: "غلاف جبلي ومعرض صور شبكي وفوائد مصوّرة ودليل الاستخدام.",
+    brands: ["kapiva"],
+    sections: [
+      { id: "hero", label: "Gallery cover", hint: "Square campaign image. Keep the full pack in view.", aspect: "1/1", max: 1 },
+      ...LANDING_SECTIONS.map((section): LandingSection => section.aspect === "1/1" ? section : {
+        ...section,
+        aspect: "1/1",
+        hint: section.id === "highlights" ? "Square pack photo alongside the highlights." : "Square ingredient photo.",
+      }),
+    ],
+  },
 ];
 
 /**
