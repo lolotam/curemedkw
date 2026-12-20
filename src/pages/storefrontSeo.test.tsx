@@ -99,6 +99,50 @@ beforeEach(() => {
 });
 
 describe("ProductDetail SEO", () => {
+  it("uses the serum campaign in both crops and retains the original image on selection", () => {
+    const slug = "australian-body-care-squalane-serum-30ml";
+    state.product = ok({ ...baseProduct, brand: "abc", slug, landingTheme: "abc_botanical", landingAssets: {} });
+    const { container } = renderAt(`/australian-bodycare/product/${slug}`, <ProductDetail />, PRODUCT_ROUTE);
+    const shop = container.querySelector(".fx-shop--botanical")!;
+    expect(shop).toHaveAttribute("data-abc-tone", "copper");
+    const shot = `/landing/abc-botanical/${slug}.webp`;
+    expect(shop.querySelector(".fx-cover img")).toHaveAttribute("src", shot);
+    expect(shop.querySelector(".abc-closing img")).toHaveAttribute("src", shot);
+    fireEvent.click(screen.getByRole("button", { name: "Next image" }));
+    expect(shop.querySelector(".fx-art img")).toHaveAttribute("src", baseProduct.mainImage);
+    expect(shop.querySelector(".fx-cover")).toBeNull();
+  });
+
+  it("shows the ABC wash cover first, preserves the real pack in the gallery and keeps SEO product-specific", async () => {
+    const slug = "australian-body-care-tea-tree-oil-body-wash-500ml";
+    state.product = ok({
+      ...baseProduct, slug, brand: "abc", landingTheme: "abc_botanical", landingAssets: {},
+      name: "Body Wash 500ml", size: "", gallery: [baseProduct.mainImage, "/back.jpg"],
+    });
+    const path = `/australian-bodycare/product/${slug}`;
+    const { container } = renderAt(path, <ProductDetail />, PRODUCT_ROUTE);
+    const root = container.querySelector(".fx-shop--botanical")!;
+    expect(root.querySelector(".fx-art img")).toHaveAttribute("src", "/landing/abc-body-wash-500ml/botanical.jpg");
+    expect(root.querySelector(".fx-seal")).toHaveTextContent("500ml");
+    expect(root.querySelectorAll(".fx-thumb")).toHaveLength(6);
+    fireEvent.click(screen.getByRole("button", { name: "Next image" }));
+    expect(root.querySelector(".fx-art img")).toHaveAttribute("src", baseProduct.mainImage);
+    fireEvent.click(screen.getByRole("button", { name: "Image 3" }));
+    expect(root.querySelector(".fx-art img")).toHaveAttribute("src", "/back.jpg");
+    expect(root.querySelector(".abc-closing img")).toHaveAttribute("src", "/landing/abc-body-wash-500ml/closing.jpg");
+    await waitFor(() => expect(head().canonical).toBe("https://curemedkw.com" + path));
+    expect(head().ld).not.toContain("/landing/abc-body-wash");
+  });
+
+  it("omits unavailable gallery controls and price on an ABC item with one photo and a hidden price", () => {
+    state.product = ok({ ...baseProduct, brand: "abc", landingTheme: "abc_botanical", landingAssets: {} });
+    state.visibility = { data: { global: false, brands: { abc: true } } };
+    const { container } = renderAt("/australian-bodycare/product/rich-cream", <ProductDetail />, PRODUCT_ROUTE);
+    expect(container.querySelector(".fx-shop--botanical .fx-art img")).toHaveAttribute("src", baseProduct.mainImage);
+    expect(container.querySelector(".fx-thumbs, .abc-next, .abc-quantity, .abc-closing, #usage, #benefits")).toBeNull();
+    expect(container.textContent).not.toContain("4.50");
+  });
+
   it.each(["flexitol_aqua", "flexitol_routine", "flexitol_quick"])(
     "includes the six Heel Balm assets with the packshot in %s",
     (landingTheme) => {

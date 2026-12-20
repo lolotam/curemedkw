@@ -1,4 +1,4 @@
-import { useEffect, useRef, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Link } from "react-router-dom";
 import { ArrowRight, Droplets, Leaf, MessageCircle, Sun } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -20,10 +20,13 @@ import { useI18n } from "@/lib/i18n";
 import type { Product } from "@/lib/db";
 import type { BrandMeta } from "@/lib/brands";
 import type { LandingAssets } from "@/lib/landingThemes";
+import { botanicalCampaign } from "@/lib/abcCampaigns";
 import "./FlexitolProductLanding.css";
+import "./BotanicalLanding.css";
 
 interface Props {
-  variant: FlexitolVariant;
+  variant: FlexitolVariant | "botanical";
+  salesOpen?: boolean;
   product: Product;
   meta: BrandMeta;
   images: string[];
@@ -45,6 +48,7 @@ interface View {
   stockCls: string;
   hasDiscount: boolean;
   discountPct: number;
+  quantity?: number;
 }
 
 interface Card {
@@ -81,9 +85,13 @@ function StockTag({ view }: { view: View }) {
  * offers an enquiry, the second an inquiry link. While ordering is on hold
  * the shared cart button turns itself into an enquiry.
  */
-function BuyBlock({ view, full }: { view: View; full?: boolean }) {
-  const { t } = useI18n();
-  const { product, meta, priceHidden, soldOut } = view;
+function BuyBlock({ view, full, setQuantity }: {
+  view: View;
+  full?: boolean;
+  setQuantity?: (quantity: number) => void;
+}) {
+  const { t, lang } = useI18n();
+  const { product, meta, priceHidden, soldOut, quantity = 1 } = view;
   if (priceHidden) {
     return (
       <div className="fx-buy">
@@ -109,6 +117,16 @@ function BuyBlock({ view, full }: { view: View; full?: boolean }) {
           </>
         )}
       </p>
+      {!soldOut && setQuantity && (
+        <div className="abc-quantity" dir="ltr">
+          <button type="button" disabled={quantity === 1}
+            aria-label={lang === "ar" ? "تقليل الكمية" : "Decrease quantity"}
+            onClick={() => setQuantity(quantity - 1)}>−</button>
+          <output>{quantity}</output>
+          <button type="button" aria-label={lang === "ar" ? "زيادة الكمية" : "Increase quantity"}
+            onClick={() => setQuantity(quantity + 1)}>+</button>
+        </div>
+      )}
       {soldOut ? (
         <Button asChild size="lg" className="fx-cta fx-cta--outline">
           <a href={`/${meta.slug}#contact`}>{t("product.inquire")}</a>
@@ -116,6 +134,7 @@ function BuyBlock({ view, full }: { view: View; full?: boolean }) {
       ) : (
         <AddToCartButton
           product={product}
+          qty={view.quantity}
           size="lg"
           className="fx-cta"
           fullWidth={full}
@@ -262,15 +281,16 @@ function Highlights({
   );
 }
 
-function Benefits({ variant, cards }: { variant: FlexitolVariant; cards: Card[] }) {
+function Benefits({ variant, cards }: { variant: Props["variant"]; cards: Card[] }) {
   const { t } = useI18n();
+  const numbered = variant === "aqua" || variant === "botanical";
   const title =
-    variant === "quick" ? t("product.benefits") : t("landing.benefits.title");
+    variant === "quick" || variant === "botanical" ? t("product.benefits") : t("landing.benefits.title");
   return (
     <section id="benefits" className="fx-block fx-benefits">
       <div className="fx-inner">
         <Heading
-          center={variant === "aqua"}
+          center={numbered}
           kicker={
             variant === "quick"
               ? t("landing.nav.overview")
@@ -294,7 +314,7 @@ function Benefits({ variant, cards }: { variant: FlexitolVariant; cards: Card[] 
                 ) : (
                   <BenefitGraphic index={i} />
                 )}
-                {variant === "aqua" && <span className="fx-num">{pad(i + 1)}</span>}
+                {numbered && <span className="fx-num">{pad(i + 1)}</span>}
               </div>
               <div className="fx-tile-text">
                 {variant === "routine" && (
@@ -493,11 +513,13 @@ function ReviewsBlock({
   );
 }
 
-function ClosingBand({ view }: { view: View }) {
+function ClosingBand({ view, banner }: { view: View; banner?: string }) {
   const { t } = useI18n();
   const { product, meta, priceHidden, soldOut } = view;
   return (
-    <section className="fx-end">
+    <section className={banner ? "fx-end abc-closing" : "fx-end"}>
+      {banner && <img className={banner.startsWith("/landing/abc-botanical/") ? "abc-campaign" : undefined}
+        src={banner} alt="" loading="lazy" />}
       <div className="fx-inner fx-end-grid">
         <div className="fx-end-copy">
           <h2>{t("landing.cta.title")}</h2>
@@ -516,7 +538,7 @@ function ClosingBand({ view }: { view: View }) {
         ) : (
           <div className="fx-end-buy">
             <span className="fx-end-price">KD {view.price.toFixed(2)}</span>
-            <AddToCartButton product={product} size="lg" className="fx-cta fx-cta--light" />
+            <AddToCartButton product={product} qty={view.quantity} size="lg" className="fx-cta fx-cta--light" />
           </div>
         )}
       </div>
@@ -567,7 +589,7 @@ function MobileBar({ view }: { view: View }) {
             <span>KD {view.price.toFixed(2)}</span>
           </div>
           <div className="fx-mobile-cta">
-            <AddToCartButton product={product} className="fx-cta" fullWidth />
+            <AddToCartButton product={product} qty={view.quantity} className="fx-cta" fullWidth />
           </div>
         </>
       )}
@@ -586,7 +608,8 @@ function MobileBar({ view }: { view: View }) {
  * section images; sections without data are left out rather than filled in.
  */
 export function FlexitolProductLanding({
-  variant,
+  variant: style,
+  salesOpen,
   product,
   meta,
   images,
@@ -595,6 +618,10 @@ export function FlexitolProductLanding({
   assets,
 }: Props) {
   const { t, lang } = useI18n();
+  const [quantity, setQuantity] = useState(1);
+  const botanical = style === "botanical";
+  const campaign = botanical ? botanicalCampaign(product.slug) : null;
+  const variant: FlexitolVariant = style === "botanical" ? "aqua" : style;
   const isAr = lang === "ar";
   const isAqua = variant === "aqua";
   const isQuick = variant === "quick";
@@ -613,6 +640,10 @@ export function FlexitolProductLanding({
     isAr && product.ingredientsAr?.length ? product.ingredientsAr : product.ingredients ?? []
   ).filter(Boolean);
   const brandName = isAr ? meta.nameAr : meta.name;
+  // Several ABC pack sizes are part of the name only. Never infer a size for a kit.
+  const labelledSize = botanical && !/\b(set|kit|pack)\b|\+/i.test(product.name)
+    ? product.name.match(/\b\d+(?:[.,]\d+)?\s?(?:ml|g)\b/gi) : null;
+  const size = product.size || (labelledSize?.length === 1 ? labelledSize[0] : "");
 
   const highlightBanner = assets?.highlights?.[0] ?? "";
   const benefitImages = assets?.benefits ?? [];
@@ -629,7 +660,9 @@ export function FlexitolProductLanding({
   );
   const hasBenefits = cards.length > 0;
   const hasIngredients = ingredientBanner !== "" || ingredients.length > 0;
-  const hasUsage = steps.length > 0 || stepImages.length > 0;
+  // The gallery already shows the routine photo. Avoid an empty instructions
+  // column when that language has no directions for this product.
+  const hasUsage = steps.length > 0 || (!botanical && stepImages.length > 0);
   const hasDescription = longDesc.trim() !== "";
 
   const price = typeof product.price === "number" ? product.price : 0;
@@ -640,6 +673,7 @@ export function FlexitolProductLanding({
   const stock = STOCK[product.stockStatus] ?? STOCK.in_stock;
   const view: View = {
     product,
+    quantity: botanical && salesOpen ? quantity : undefined,
     meta,
     price,
     originalPrice,
@@ -665,7 +699,8 @@ export function FlexitolProductLanding({
     : [];
 
   return (
-    <div className={`fx-shop fx-shop--${variant}`}>
+    <div className={`fx-shop fx-shop--${style}`} data-abc-tone={campaign?.tone}
+      data-wide-pack={campaign?.wide || undefined}>
       <section className="fx-hero">
         <div className="fx-inner fx-hero-grid">
           <div className="fx-hero-copy">
@@ -685,17 +720,19 @@ export function FlexitolProductLanding({
                 <ProductDescription text={shortDesc} />
               </div>
             )}
-            <BuyBlock view={view} full={isQuick} />
+            <BuyBlock view={view} full={isQuick} setQuantity={botanical && salesOpen ? setQuantity : undefined} />
             <Facts size={product.size} sku={product.sku} />
           </div>
           <FlexitolGallery
             images={images}
             alt={name}
             productId={product.id}
-            mode={GALLERY_MODE[variant]}
+            mode={botanical ? "card" : GALLERY_MODE[variant]}
+            botanical={botanical}
+            cover={assets.hero?.[0]}
             seal={
-              isAqua && product.size
-                ? { value: product.size, label: t("product.size") }
+              isAqua && size && !campaign?.wide && (!botanical || size.length <= 9)
+                ? { value: size, label: t("product.size") }
                 : null
             }
           />
@@ -713,7 +750,7 @@ export function FlexitolProductLanding({
 
       {variant === "routine" && hasUsage && <UsageBlock steps={steps} images={stepImages} />}
       {highlightBanner && <Highlights variant={variant} banner={highlightBanner} />}
-      {hasBenefits && <Benefits variant={variant} cards={cards} />}
+      {hasBenefits && <Benefits variant={style} cards={cards} />}
 
       {!isQuick && hasDescription && (
         <DescriptionBlock variant={variant} text={longDesc} />
@@ -752,7 +789,7 @@ export function FlexitolProductLanding({
       )}
 
       <ReviewsBlock productId={product.id} images={reviewImages} />
-      <ClosingBand view={view} />
+      <ClosingBand view={view} banner={botanical ? assets.closing?.[0] : undefined} />
       {related.length > 0 && <Related meta={meta} related={related} />}
       <MobileBar view={view} />
     </div>

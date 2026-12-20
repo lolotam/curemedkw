@@ -59,8 +59,7 @@ export function LandingThemeCard({
     onAssetsChange({ ...assets, [sectionId]: urls });
 
   const selectTheme = (next: string) => {
-    // Uploads are kept on every switch, including back to the default page:
-    // all styles share the same section keys, so nothing becomes orphaned.
+    // Keep all uploads, even sections hidden by the next style.
     onThemeChange(next === DEFAULT_LANDING_THEME_OPTION ? NO_LANDING_THEME : next);
   };
 

@@ -14,6 +14,8 @@ import {
 
 const GOLD = LANDING_THEMES[0];
 const FLEXITOL_STYLES = ["flexitol_aqua", "flexitol_routine", "flexitol_quick"] as const;
+const BOTANICAL_ID = "abc_botanical";
+const BOTANICAL = LANDING_THEMES.find((theme) => theme.id === BOTANICAL_ID)!;
 const OTHER_BRANDS = [
   "kapiva",
   "nada",
@@ -23,6 +25,7 @@ const OTHER_BRANDS = [
   "phytophar",
   "hualunhongli",
 ] as const;
+const NON_ABC_BRANDS = OTHER_BRANDS.filter((brand) => brand !== "abc");
 const SECTION_KEYS = ["highlights", "benefits", "ingredients", "howToUse", "reviews"];
 
 describe("findLandingTheme", () => {
@@ -43,23 +46,45 @@ describe("findLandingTheme", () => {
 });
 
 describe("theme registry", () => {
-  it("keeps Gold first and adds exactly the three Flexitol styles", () => {
-    expect(LANDING_THEMES.map((theme) => theme.id)).toEqual(["gold_landing", ...FLEXITOL_STYLES]);
+  it("keeps Gold first, the three Flexitol styles next, and appends the ABC botanical style", () => {
+    expect(LANDING_THEMES.map((theme) => theme.id)).toEqual([
+      "gold_landing",
+      ...FLEXITOL_STYLES,
+      BOTANICAL_ID,
+    ]);
   });
 
   it("names the Flexitol styles in English and Arabic", () => {
-    expect(LANDING_THEMES.slice(1).map((theme) => [theme.label, theme.labelAr])).toEqual([
+    expect(LANDING_THEMES.slice(1, 4).map((theme) => [theme.label, theme.labelAr])).toEqual([
       ["Aqua", "واجهة مائية"],
       ["Care routine", "روتين العناية"],
       ["Quick shop", "تسوّق سريع"],
     ]);
   });
 
+  it("names the ABC botanical style Botanical Pure in English and Arabic", () => {
+    expect([BOTANICAL.label, BOTANICAL.labelAr]).toEqual(["Botanical Pure", "النقاء النباتي"]);
+  });
+
   // The storefront layouts read images by section key, and switching styles
-  // must not orphan uploads, so every style shares Gold's keys.
-  it("gives every style the same section keys as Gold", () => {
+  // must not orphan uploads, so the shared styles keep Gold's keys. The ABC
+  // botanical style adds hero and closing bookends on top of the same keys.
+  it("gives every non-ABC style the same section keys as Gold", () => {
     for (const theme of LANDING_THEMES) {
+      if (theme.id === BOTANICAL_ID) continue;
       expect(theme.sections.map((section) => section.id)).toEqual(SECTION_KEYS);
+    }
+  });
+
+  it("adds hero and closing sections on the ABC botanical style only", () => {
+    const ids = BOTANICAL.sections.map((section) => section.id);
+    expect([...ids].sort()).toEqual([...SECTION_KEYS, "hero", "closing"].sort());
+    expect(ids.filter((id) => (SECTION_KEYS as string[]).includes(id))).toEqual(SECTION_KEYS);
+    expect(ids.indexOf("hero")).toBeLessThan(ids.indexOf("closing"));
+    for (const theme of LANDING_THEMES) {
+      if (theme.id === BOTANICAL_ID) continue;
+      expect(theme.sections.some((section) => section.id === "hero")).toBe(false);
+      expect(theme.sections.some((section) => section.id === "closing")).toBe(false);
     }
   });
 
@@ -82,6 +107,14 @@ describe("isLandingThemeAllowedForBrand", () => {
     expect(isLandingThemeAllowedForBrand(id, "flexitol")).toBe(true);
     for (const brand of OTHER_BRANDS) {
       expect(isLandingThemeAllowedForBrand(id, brand)).toBe(false);
+    }
+  });
+
+  it("allows the ABC botanical style on ABC only", () => {
+    expect(isLandingThemeAllowedForBrand(BOTANICAL_ID, "abc")).toBe(true);
+    expect(isLandingThemeAllowedForBrand(BOTANICAL_ID, "flexitol")).toBe(false);
+    for (const brand of NON_ABC_BRANDS) {
+      expect(isLandingThemeAllowedForBrand(BOTANICAL_ID, brand)).toBe(false);
     }
   });
 
@@ -128,6 +161,13 @@ describe("findProductLandingTheme", () => {
     expect(findProductLandingTheme(GOLD.id, "flexitol")).toBeNull();
   });
 
+  it("resolves the ABC botanical style for an ABC product and no other brand", () => {
+    expect(findProductLandingTheme(BOTANICAL_ID, "abc")).toBe(BOTANICAL);
+    for (const brand of ["flexitol", ...NON_ABC_BRANDS]) {
+      expect(findProductLandingTheme(BOTANICAL_ID, brand)).toBeNull();
+    }
+  });
+
   it.each([
     ["empty string", ""],
     ["unknown id", "not_a_theme"],
@@ -148,10 +188,17 @@ describe("landingThemeOptionsForBrand", () => {
     ]);
   });
 
-  it("offers every other brand the existing Gold choice only", () => {
-    for (const brand of OTHER_BRANDS) {
+  it("offers every non-ABC brand the existing Gold choice only", () => {
+    for (const brand of NON_ABC_BRANDS) {
       expect(landingThemeOptionsForBrand(brand)).toEqual([GOLD]);
     }
+  });
+
+  it("offers ABC Gold plus its own botanical style", () => {
+    expect(landingThemeOptionsForBrand("abc").map((theme) => theme.id)).toEqual([
+      GOLD.id,
+      BOTANICAL_ID,
+    ]);
   });
 });
 
@@ -160,6 +207,7 @@ describe("normalizeLandingThemeForBrand", () => {
     expect(normalizeLandingThemeForBrand("flexitol_aqua", "flexitol")).toBe("flexitol_aqua");
     expect(normalizeLandingThemeForBrand(GOLD.id, "kapiva")).toBe(GOLD.id);
     expect(normalizeLandingThemeForBrand(NO_LANDING_THEME, "flexitol")).toBe(NO_LANDING_THEME);
+    expect(normalizeLandingThemeForBrand(BOTANICAL_ID, "abc")).toBe(BOTANICAL_ID);
   });
 
   it("falls back to the default layout for anything the brand may not use", () => {
@@ -168,6 +216,7 @@ describe("normalizeLandingThemeForBrand", () => {
     expect(normalizeLandingThemeForBrand("not_a_theme", "flexitol")).toBe(NO_LANDING_THEME);
     expect(normalizeLandingThemeForBrand(undefined, "flexitol")).toBe(NO_LANDING_THEME);
     expect(normalizeLandingThemeForBrand(null, "kapiva")).toBe(NO_LANDING_THEME);
+    expect(normalizeLandingThemeForBrand(BOTANICAL_ID, "kapiva")).toBe(NO_LANDING_THEME);
   });
 });
 
@@ -176,6 +225,8 @@ describe("landingThemeLabel", () => {
     const aqua = findLandingTheme("flexitol_aqua")!;
     expect(landingThemeLabel(aqua, "ar")).toBe("واجهة مائية");
     expect(landingThemeLabel(aqua, "en")).toBe("Aqua");
+    expect(landingThemeLabel(BOTANICAL, "ar")).toBe("النقاء النباتي");
+    expect(landingThemeLabel(BOTANICAL, "en")).toBe("Botanical Pure");
   });
 
   it("falls back to the English name when a theme has no Arabic one", () => {
@@ -233,9 +284,10 @@ describe("resolveLandingAssets", () => {
     );
   });
 
-  it("resolves the same uploads for every style", () => {
+  it("resolves the same uploads for every non-ABC style", () => {
     const raw = { highlights: ["/h.png"], benefits: ["/b.png"] };
     for (const theme of LANDING_THEMES) {
+      if (theme.id === BOTANICAL_ID) continue;
       expect(resolveLandingAssets(theme, raw)).toEqual({
         highlights: ["/h.png"],
         benefits: ["/b.png"],
@@ -244,5 +296,18 @@ describe("resolveLandingAssets", () => {
         reviews: [],
       });
     }
+  });
+
+  it("resolves the ABC botanical style's uploads across its hero and closing sections too", () => {
+    const raw = { highlights: ["/h.png"], benefits: ["/b.png"] };
+    expect(resolveLandingAssets(BOTANICAL, raw)).toEqual({
+      hero: [],
+      highlights: ["/h.png"],
+      benefits: ["/b.png"],
+      ingredients: [],
+      howToUse: [],
+      reviews: [],
+      closing: [],
+    });
   });
 });

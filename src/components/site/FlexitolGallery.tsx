@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { ChevronRight } from "lucide-react";
 import { ImageZoom } from "@/components/site/ImageZoom";
 import { Bubbles } from "@/components/site/FlexitolDecor";
 import { useI18n } from "@/lib/i18n";
@@ -17,6 +18,8 @@ interface Props {
    * card: the image sits in a square product card (Quick shop).
    */
   mode: FlexitolGalleryMode;
+  botanical?: boolean;
+  cover?: string;
   seal?: { value: string; label: string } | null;
 }
 
@@ -26,7 +29,7 @@ interface Props {
  * The picked image belongs to the product it was picked on: switching
  * products starts again from that product's own opening image.
  */
-export function FlexitolGallery({ images, alt, productId, mode, seal }: Props) {
+export function FlexitolGallery({ images, alt, productId, mode, seal, botanical, cover }: Props) {
   const { lang } = useI18n();
   const isAr = lang === "ar";
   const list = Array.from(
@@ -62,8 +65,8 @@ export function FlexitolGallery({ images, alt, productId, mode, seal }: Props) {
           </div>
         )}
         {!withMedallion && src && (
-          <div className={active === 0 ? "fx-art-media fx-main-pack" : "fx-art-media"}>
-            <ImageZoom src={src} alt={alt} className="fx-zoom" badgePosition={withSeal ? "start" : undefined} />
+          <div className={`fx-art-media${active === 0 ? " fx-main-pack" : ""}${src === cover ? " fx-cover" : ""}`}>
+            <ImageZoom src={src} alt={alt} className="fx-zoom" badgePosition={withSeal || botanical ? "start" : undefined} />
           </div>
         )}
         {withMedallion && list[0] && (
@@ -76,6 +79,16 @@ export function FlexitolGallery({ images, alt, productId, mode, seal }: Props) {
             <bdi>{seal.value}</bdi>
             <span>{seal.label}</span>
           </p>
+        )}
+        {botanical && list.length > 1 && (
+          <button
+            type="button"
+            className="abc-next"
+            aria-label={isAr ? "الصورة التالية" : "Next image"}
+            onClick={() => setSelection({ productId, index: (active + 1) % list.length })}
+          >
+            <ChevronRight className="rtl:rotate-180" aria-hidden />
+          </button>
         )}
       </div>
       {list.length > 1 && (

@@ -83,7 +83,7 @@ const assets: LandingAssets = {
 const VARIANTS: FlexitolVariant[] = ["aqua", "routine", "quick"];
 
 interface Opts {
-  variant: FlexitolVariant;
+  variant: FlexitolVariant | "botanical";
   product?: Product;
   assets?: LandingAssets;
   priceHidden?: boolean;
@@ -110,7 +110,8 @@ function page(o: Opts) {
               <FlexitolProductLanding
                 variant={o.variant}
                 product={product}
-                meta={BRANDS.flexitol}
+                meta={BRANDS[product.brand]}
+                salesOpen={o.canAddToCart ?? true}
                 images={galleryImages(product.mainImage, product.gallery)}
                 priceHidden={o.priceHidden ?? false}
                 related={o.related ?? []}
@@ -135,6 +136,37 @@ const textOf = (container: HTMLElement) => container.textContent ?? "";
 beforeEach(() => {
   state.canAddToCart = true;
   state.add.mockClear();
+});
+
+describe("Australian Bodycare Botanical Pure", () => {
+  const product: Product = { ...base, brand: "abc", landingTheme: "abc_botanical" };
+
+  it("keeps the chosen quantity across the three cart actions", () => {
+    renderLanding({ variant: "botanical", product });
+    expect(screen.getByRole("button", { name: "Decrease quantity" })).toBeDisabled();
+    fireEvent.click(screen.getByRole("button", { name: "Increase quantity" }));
+    const actions = screen.getAllByRole("button", { name: "Add to cart" });
+    expect(actions).toHaveLength(3);
+    for (const action of actions) fireEvent.click(action);
+    expect(state.add.mock.calls).toEqual([[product, 2], [product, 2], [product, 2]]);
+  });
+
+  it.each([
+    { priceHidden: true },
+    { canAddToCart: false },
+    { product: { ...product, stockStatus: "out_of_stock" as const } },
+  ])("omits the quantity selector when ordering is unavailable (%o)", (opts) => {
+    renderLanding({ variant: "botanical", product, ...opts });
+    expect(screen.queryByRole("button", { name: "Increase quantity" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Add to cart" })).toBeNull();
+  });
+
+  it("hides navigation for a single image and skips directions with no text", () => {
+    const { container } = renderLanding({
+      variant: "botanical", product: { ...product, gallery: [], usage: "" }, assets,
+    });
+    expect(container.querySelector(".abc-next, .fx-thumbs, #usage, a[href='#usage']")).toBeNull();
+  });
 });
 
 describe.each(VARIANTS)("Flexitol %s landing", (variant) => {
