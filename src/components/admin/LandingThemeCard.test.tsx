@@ -81,7 +81,7 @@ describe("LandingThemeCard", () => {
 
   it("keeps the existing choices for another brand and adds no Flexitol style", () => {
     renderCard("", "kapiva");
-    expect(optionNames()).toEqual(["Default product page", "Gold landing page"]);
+    expect(optionNames()).toEqual(["Default product page", "Gold landing page", "Gold Peaks"]);
   });
 
   it("offers an ABC product Gold plus its Botanical Pure style", () => {

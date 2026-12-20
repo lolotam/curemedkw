@@ -15,6 +15,7 @@ import {
 const GOLD = LANDING_THEMES[0];
 const FLEXITOL_STYLES = ["flexitol_aqua", "flexitol_routine", "flexitol_quick"] as const;
 const BOTANICAL_ID = "abc_botanical";
+const PEAKS_ID = "kapiva_peaks";
 const BOTANICAL = LANDING_THEMES.find((theme) => theme.id === BOTANICAL_ID)!;
 const OTHER_BRANDS = [
   "kapiva",
@@ -46,11 +47,12 @@ describe("findLandingTheme", () => {
 });
 
 describe("theme registry", () => {
-  it("keeps Gold first, the three Flexitol styles next, and appends the ABC botanical style", () => {
+  it("keeps existing style order and appends Gold Peaks", () => {
     expect(LANDING_THEMES.map((theme) => theme.id)).toEqual([
       "gold_landing",
       ...FLEXITOL_STYLES,
       BOTANICAL_ID,
+      PEAKS_ID,
     ]);
   });
 
@@ -69,21 +71,20 @@ describe("theme registry", () => {
   // The storefront layouts read images by section key, and switching styles
   // must not orphan uploads, so the shared styles keep Gold's keys. The ABC
   // botanical style adds hero and closing bookends on top of the same keys.
-  it("gives every non-ABC style the same section keys as Gold", () => {
+  it("keeps Gold's sections in every style, including the two with covers", () => {
     for (const theme of LANDING_THEMES) {
-      if (theme.id === BOTANICAL_ID) continue;
-      expect(theme.sections.map((section) => section.id)).toEqual(SECTION_KEYS);
+      expect(theme.sections.map(section => section.id).filter(id => !["hero", "closing"].includes(id))).toEqual(SECTION_KEYS);
     }
   });
 
-  it("adds hero and closing sections on the ABC botanical style only", () => {
+  it("offers covers for ABC and Kapiva, with a closing banner only for ABC", () => {
     const ids = BOTANICAL.sections.map((section) => section.id);
     expect([...ids].sort()).toEqual([...SECTION_KEYS, "hero", "closing"].sort());
     expect(ids.filter((id) => (SECTION_KEYS as string[]).includes(id))).toEqual(SECTION_KEYS);
     expect(ids.indexOf("hero")).toBeLessThan(ids.indexOf("closing"));
     for (const theme of LANDING_THEMES) {
       if (theme.id === BOTANICAL_ID) continue;
-      expect(theme.sections.some((section) => section.id === "hero")).toBe(false);
+      expect(theme.sections.some((section) => section.id === "hero")).toBe(theme.id === PEAKS_ID);
       expect(theme.sections.some((section) => section.id === "closing")).toBe(false);
     }
   });
@@ -188,9 +189,10 @@ describe("landingThemeOptionsForBrand", () => {
     ]);
   });
 
-  it("offers every non-ABC brand the existing Gold choice only", () => {
+  it("limits Gold Peaks to Kapiva and preserves the legacy choices", () => {
     for (const brand of NON_ABC_BRANDS) {
-      expect(landingThemeOptionsForBrand(brand)).toEqual([GOLD]);
+      expect(landingThemeOptionsForBrand(brand).map(theme => theme.id))
+        .toEqual(brand === "kapiva" ? [GOLD.id, PEAKS_ID] : [GOLD.id]);
     }
   });
 
@@ -289,6 +291,7 @@ describe("resolveLandingAssets", () => {
     for (const theme of LANDING_THEMES) {
       if (theme.id === BOTANICAL_ID) continue;
       expect(resolveLandingAssets(theme, raw)).toEqual({
+        ...(theme.id === PEAKS_ID ? { hero: [] } : {}),
         highlights: ["/h.png"],
         benefits: ["/b.png"],
         ingredients: [],

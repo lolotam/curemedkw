@@ -104,7 +104,8 @@ export default function ProductDetail() {
     isAr && product.longDescriptionAr ? product.longDescriptionAr : product.longDescription;
 
   const landingTheme = findProductLandingTheme(product.landingTheme, product.brand);
-  const variant = landingTheme?.id === "abc_botanical" && product.brand === "abc"
+  const variant = landingTheme?.id === "kapiva_peaks" ? "peaks"
+    : landingTheme?.id === "abc_botanical" && product.brand === "abc"
     ? "botanical"
     : resolveFlexitolVariant(landingTheme?.id, product.brand);
   const copy = (shortDesc || longDesc || "").toString();
@@ -126,9 +127,9 @@ export default function ProductDetail() {
   // and is never handed to the legacy layout.
   if (landingTheme && variant) {
     const assets = productLandingAssets(landingTheme, product.brand, product.slug, product.landingAssets);
-    const gallery = galleryImages(assets.hero?.[0] || product.mainImage, [
-      ...images, ...assets.howToUse, ...assets.benefits, ...assets.highlights, ...assets.ingredients, ...assets.reviews,
-    ]);
+    const gallery = galleryImages(assets.hero?.[0] || product.mainImage, variant === "peaks"
+      ? [product.mainImage, ...assets.howToUse, ...images, ...assets.reviews, ...assets.benefits, ...assets.highlights, ...assets.ingredients]
+      : [...images, ...assets.howToUse, ...assets.benefits, ...assets.highlights, ...assets.ingredients, ...assets.reviews]);
     return (
       <SiteLayout brand={meta.themeAttr}>
         {seo}

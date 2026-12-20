@@ -24,9 +24,10 @@ import type { LandingAssets } from "@/lib/landingThemes";
 import { botanicalCampaign } from "@/lib/abcCampaigns";
 import "./FlexitolProductLanding.css";
 import "./BotanicalLanding.css";
+import { KapivaPeaks } from "./KapivaPeaks";
 
 interface Props {
-  variant: FlexitolVariant | "botanical";
+  variant: FlexitolVariant | "botanical" | "peaks";
   salesOpen?: boolean;
   product: Product;
   meta: BrandMeta;
@@ -622,7 +623,8 @@ export function FlexitolProductLanding({
   const [quantity, setQuantity] = useState(1);
   const botanical = style === "botanical";
   const campaign = botanical ? botanicalCampaign(product.slug) : null;
-  const variant: FlexitolVariant = style === "botanical" ? "aqua" : style;
+  const variant: FlexitolVariant = style === "botanical" || style === "peaks" ? "aqua" : style;
+  const allowQuantity = (botanical || style === "peaks") && salesOpen;
   const isAr = lang === "ar";
   const isAqua = variant === "aqua";
   const isQuick = variant === "quick";
@@ -674,7 +676,7 @@ export function FlexitolProductLanding({
   const stock = STOCK[product.stockStatus] ?? STOCK.in_stock;
   const view: View = {
     product,
-    quantity: botanical && salesOpen ? quantity : undefined,
+    quantity: allowQuantity ? quantity : undefined,
     meta,
     price,
     originalPrice,
@@ -688,6 +690,22 @@ export function FlexitolProductLanding({
         ? Math.round((1 - price / originalPrice) * 100)
         : 0,
   };
+
+  const buy = <BuyBlock view={view} full={isQuick} setQuantity={allowQuantity ? setQuantity : undefined} />;
+  if (style === "peaks") {
+    return (
+      <div className="fx-shop fx-shop--peaks">
+        <KapivaPeaks
+          name={name} brand={brandName} size={size} sku={product.sku} category={category}
+          shortDesc={shortDesc} longDesc={longDesc} usage={usage} ingredients={ingredients}
+          benefits={benefits} images={images} assets={assets} buy={buy}
+        />
+        <ReviewsBlock productId={product.id} images={reviewImages} />
+        {related.length > 0 && <Related meta={meta} related={related} />}
+        <MobileBar view={view} />
+      </div>
+    );
+  }
 
   const navItems = isAqua
     ? [
@@ -721,7 +739,7 @@ export function FlexitolProductLanding({
                 <ProductDescription text={shortDesc} />
               </div>
             )}
-            <BuyBlock view={view} full={isQuick} setQuantity={botanical && salesOpen ? setQuantity : undefined} />
+            {buy}
             <Facts size={product.size ? size : ""} sku={product.sku} />
           </div>
           <FlexitolGallery
