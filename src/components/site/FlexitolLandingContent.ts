@@ -11,22 +11,32 @@ export const FLEXITOL_BRAND = "flexitol";
 
 export type FlexitolVariant = "aqua" | "routine" | "quick";
 
-const arabicUnits: Record<string, string> = { ml: "مل", g: "جم", gm: "جم", oz: "أونصة" };
+const arabicUnits: Record<string, string> = { ml: "مل", g: "جم", gm: "جم" };
+
+function arabicCount(amount: string, singular: string, dual: string, plural: string) {
+  const n = Number(amount);
+  if (n === 2) return dual;
+  const few = Number.isInteger(n) && n % 100 >= 3 && n % 100 <= 10;
+  return amount + " " + (few ? plural : singular);
+}
 
 /** Translate known pack formats without changing the stored variant or guessing sizes. */
 export function landingSize(value: string, lang: string): string {
   if (lang !== "ar" || !value) return value;
   const size = value.trim();
   const kit = /^(\d+)-piece kit$/i.exec(size);
-  if (kit) return "مجموعة من " + kit[1] + " قطع";
+  if (kit) return "مجموعة من " + arabicCount(kit[1], "قطعة", "قطعتين", "قطع");
   const pack = /^(\d+)\s*pcs\.?(?:\s*\((\d+)\s*ml each\))?$/i.exec(size);
-  if (pack) return pack[2] ? pack[1] + " × " + pack[2] + " مل" : pack[1] + " قطعة";
+  if (pack) return pack[2] ? pack[1] + " × " + pack[2] + " مل" : arabicCount(pack[1], "قطعة", "قطعتان", "قطع");
   const sizes = size.split(/\s*,\s*/);
   const parts = sizes.map(item => /^(?:(\d+)\s*[x×]\s*)?(\d+(?:\.\d+)?)\s*(ml|gm?|oz)$/i.exec(item));
   if (parts.some(part => !part)) return value;
   return parts.map(part => {
     const [, count, amount, unit] = part!;
-    return (count ? count + " × " : "") + amount + " " + arabicUnits[unit.toLowerCase()];
+    const quantity = unit.toLowerCase() === "oz"
+      ? arabicCount(amount, "أونصة", "أونصتان", "أونصات")
+      : amount + " " + arabicUnits[unit.toLowerCase()];
+    return (count ? count + " × " : "") + quantity;
   }).join("، ");
 }
 

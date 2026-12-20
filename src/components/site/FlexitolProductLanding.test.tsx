@@ -136,10 +136,14 @@ const textOf = (container: HTMLElement) => container.textContent ?? "";
 
 it.each([
   ["3-piece kit", "مجموعة من 3 قطع"],
+  ["2-piece kit", "مجموعة من قطعتين"],
+  ["3 pcs.", "3 قطع"],
+  ["2 pcs.", "قطعتان"],
   ["24 pcs.", "24 قطعة"],
   ["3 pcs. (75 ml each)", "3 × 75 مل"],
   ["5x7ml", "5 × 7 مل"],
-  ["2oz, 3oz, 4oz", "2 أونصة، 3 أونصة، 4 أونصة"],
+  ["2oz, 3oz, 4oz", "أونصتان، 3 أونصات، 4 أونصات"],
+  ["1.5 oz", "1.5 أونصة"],
   ["28g, 56g, 112g", "28 جم، 56 جم، 112 جم"],
   ["10gm", "10 جم"],
   ["Special 15ml edition", "Special 15ml edition"],
