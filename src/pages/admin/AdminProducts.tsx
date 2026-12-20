@@ -35,13 +35,13 @@ type StockFilter = "all" | "in_stock" | "low_stock" | "out_of_stock";
 
 const STOCK_ORDER: Record<string, number> = { in_stock: 0, low_stock: 1, out_of_stock: 2 };
 const SORT_COLUMNS = [
-  { key: "name", label: "Product" },
-  { key: "brand", label: "Brand", width: "w-36" },
+  { key: "name", label: "Product", width: "w-[18rem]" },
+  { key: "brand", label: "Brand", width: "w-32" },
   { key: "category", label: "Category", width: "w-36" },
-  { key: "price", label: "Price", width: "w-28" },
-  { key: "originalPrice", label: "Original price", width: "w-[7.5rem]" },
-  { key: "stock", label: "Stock", width: "w-20" },
-  { key: "featured", label: "Featured", width: "w-24" },
+  { key: "price", label: "Price", width: "w-[6.5rem]" },
+  { key: "originalPrice", label: "Original price", width: "w-[8rem]" },
+  { key: "stock", label: "Stock", width: "w-24" },
+  { key: "featured", label: "Featured", width: "w-20" },
 ] satisfies { key: SortKey; label: string; width?: string }[];
 const SORT_OPTIONS = SORT_COLUMNS.flatMap(({ key, label }) => ([
   { key, dir: "asc" as const, value: `${key}:asc`, label: `${label} (ascending)` },
@@ -439,108 +439,101 @@ export default function AdminProducts() {
             </select>
           </label>
         </div>
-        <table role="table" aria-label={tr("Products")} className="admin-products-table w-full table-fixed text-sm">
-          <thead role="rowgroup" className="bg-muted/50 text-xs uppercase tracking-wider text-muted-foreground">
-            <tr role="row">
-              <th scope="col" className="w-10 px-2 py-3 text-start">#</th>
-              {SORT_COLUMNS.map(({ key, label, width }) => (
-                <SortTH key={key} label={tr(label)} sortKey={key} sort={sort} onClick={cycleSort} width={width} />
-              ))}
-              <th scope="col" className="w-40 px-2 py-3 text-start">{tr("Style")}</th>
-              <th scope="col" className="w-[8.5rem] px-2 py-3 text-end">{tr("Actions")}</th>
-            </tr>
-          </thead>
-          <tbody role="rowgroup">
-            {paging.rows.map((p, i) => (
-              <tr role="row" key={p.id} className="border-t border-border hover:bg-muted/30">
-                <td role="cell" className="admin-result-index px-2 py-3 font-mono text-xs text-muted-foreground tabular-nums">{paging.pagination.start + i + 1}</td>
-                <td role="cell" className="admin-result-product px-2 py-3">
-                  <div className="flex min-w-0 items-center gap-2">
-                    <Checkbox className="shrink-0" aria-label={`${tr("Select")} ${p.name}`} checked={selected.has(p.id)} onCheckedChange={() => toggleOne(p.id)} />
-                    <Link to={`/admin/products/${p.slug || p.id}`} className="flex min-w-0 items-center gap-2">
-                      <img src={p.mainImage} alt="" className="h-9 w-9 rounded-md object-cover shrink-0" />
-                      <div className="min-w-0 [overflow-wrap:anywhere]">
-                        <p className="font-medium" dir="auto">{p.name}</p>
-                        <p className="text-xs text-muted-foreground" dir="auto">{p.sku}</p>
-                      </div>
-                    </Link>
-                  </div>
-                </td>
-                <td role="cell" className="px-2 py-3">
-                  <ResultLabel>{tr("Brand")}</ResultLabel>
-                  <InlineBrandCell product={p} dir={dir} />
-                </td>
-                <td role="cell" className="px-2 py-3">
-                  <ResultLabel>{tr("Category")}</ResultLabel>
-                  <InlineCategoriesCell product={p} categories={categories} />
-                </td>
-                <td role="cell" className="px-2 py-3">
-                  <ResultLabel>{tr("Price")}</ResultLabel>
-                  <InlinePriceCell
-                    label={tr("Price")}
-                    value={p.price}
-                    saving={updateProduct.isPending}
-                    onSave={(v) =>
-                      updateProduct.mutateAsync({ id: p.id, patch: { price: v ?? 0 } })
-                        .then(() => toast.success(tr("Price updated")))
-                        .catch((e) => toast.error(e.message))
-                    }
-                  />
-                </td>
-                <td role="cell" className="px-2 py-3">
-                  <ResultLabel>{tr("Original price")}</ResultLabel>
-                  <InlinePriceCell
-                    label={tr("Original price")}
-                    value={p.originalPrice}
-                    allowEmpty
-                    saving={updateProduct.isPending}
-                    onSave={(v) =>
-                      updateProduct.mutateAsync({ id: p.id, patch: { originalPrice: v } })
-                        .then(() => toast.success(tr("Original price updated")))
-                        .catch((e) => toast.error(e.message))
-                    }
-                  />
-                </td>
-                <td role="cell" className="px-2 py-3"><ResultLabel>{tr("Stock")}</ResultLabel><StockPill status={p.stockStatus} /></td>
-                <td role="cell" className="px-2 py-3"><ResultLabel>{tr("Featured")}</ResultLabel><FeaturedToggleCell id={p.id} featured={p.featured} /></td>
-                <td role="cell" className="admin-result-style px-2 py-3">
-                  <ResultLabel>{tr("Style")}</ResultLabel>
-                  <InlineStyleCell product={p} dir={dir} />
-                </td>
-                <td role="cell" className="admin-result-actions px-2 py-3 text-end"><div className="inline-flex flex-wrap justify-end gap-1">
-                  <Button asChild variant="ghost" size="icon" className="h-9 w-9" title={tr("View product page")} aria-label={tr("View product page")}>
-                    <Link to={`/${BRANDS[p.brand].slug}/product/${p.slug}`}>
-                      <ExternalLink className="h-3.5 w-3.5" />
-                    </Link>
-                  </Button>
-                  <Button asChild variant="ghost" size="icon" className="h-9 w-9" title={tr("Edit product")} aria-label={tr("Edit product")}><Link to={`/admin/products/${p.slug || p.id}`}><Pencil className="h-3.5 w-3.5" /></Link></Button>
-                  <Button variant="ghost" size="icon" onClick={() => remove(p.id, p.name)} className="h-9 w-9 text-destructive hover:text-destructive" title={tr("Delete product")} aria-label={tr("Delete product")}><Trash2 className="h-3.5 w-3.5" /></Button>
-                </div></td>
+        <div className="w-full overflow-x-auto">
+          <table role="table" aria-label={tr("Products")} className="admin-products-table w-full min-w-[79.5rem] table-fixed text-sm">
+            <thead role="rowgroup" className="bg-muted/50 text-xs uppercase tracking-wider text-muted-foreground">
+              <tr role="row">
+                <th scope="col" className="w-10 px-2 py-3 text-start whitespace-nowrap">#</th>
+                {SORT_COLUMNS.map(({ key, label, width }) => (
+                  <SortTH key={key} label={tr(label)} sortKey={key} sort={sort} onClick={cycleSort} width={width} />
+                ))}
+                <th scope="col" className="w-36 px-2 py-3 text-start whitespace-nowrap">{tr("Style")}</th>
+                <th scope="col" className="w-[7.5rem] px-2 py-3 text-end whitespace-nowrap">{tr("Actions")}</th>
               </tr>
-            ))}
-            {list.length === 0 && <tr role="row"><td role="cell" colSpan={10} className="admin-result-message text-center py-12 text-muted-foreground">{tr("No products found.")}</td></tr>}
-          </tbody>
-        </table>
+            </thead>
+            <tbody role="rowgroup">
+              {paging.rows.map((p, i) => (
+                <tr role="row" key={p.id} className="border-t border-border hover:bg-muted/30">
+                  <td role="cell" className="admin-result-index px-2 py-2.5 align-middle font-mono text-xs text-muted-foreground tabular-nums whitespace-nowrap">{paging.pagination.start + i + 1}</td>
+                  <td role="cell" className="admin-result-product px-2 py-2.5 align-middle">
+                    <div className="flex min-w-0 items-center gap-2">
+                      <Checkbox className="shrink-0" aria-label={`${tr("Select")} ${p.name}`} checked={selected.has(p.id)} onCheckedChange={() => toggleOne(p.id)} />
+                      <Link to={`/admin/products/${p.slug || p.id}`} className="flex min-w-0 flex-1 items-center gap-2">
+                        <img src={p.mainImage} alt="" className="h-9 w-9 rounded-md object-cover shrink-0" />
+                        <div className="min-w-0 flex-1">
+                          <p className="truncate font-medium" title={p.name} dir="auto">{p.name}</p>
+                          <p className="truncate text-xs text-muted-foreground" title={p.sku} dir="auto">{p.sku}</p>
+                        </div>
+                      </Link>
+                    </div>
+                  </td>
+                  <td role="cell" className="px-2 py-2.5 align-middle">
+                    <InlineBrandCell product={p} dir={dir} />
+                  </td>
+                  <td role="cell" className="px-2 py-2.5 align-middle">
+                    <InlineCategoriesCell product={p} categories={categories} />
+                  </td>
+                  <td role="cell" className="px-2 py-2.5 align-middle whitespace-nowrap">
+                    <InlinePriceCell
+                      label={tr("Price")}
+                      value={p.price}
+                      saving={updateProduct.isPending}
+                      onSave={(v) =>
+                        updateProduct.mutateAsync({ id: p.id, patch: { price: v ?? 0 } })
+                          .then(() => toast.success(tr("Price updated")))
+                          .catch((e) => toast.error(e.message))
+                      }
+                    />
+                  </td>
+                  <td role="cell" className="px-2 py-2.5 align-middle whitespace-nowrap">
+                    <InlinePriceCell
+                      label={tr("Original price")}
+                      value={p.originalPrice}
+                      allowEmpty
+                      saving={updateProduct.isPending}
+                      onSave={(v) =>
+                        updateProduct.mutateAsync({ id: p.id, patch: { originalPrice: v } })
+                          .then(() => toast.success(tr("Original price updated")))
+                          .catch((e) => toast.error(e.message))
+                      }
+                    />
+                  </td>
+                  <td role="cell" className="px-2 py-2.5 align-middle whitespace-nowrap"><StockPill status={p.stockStatus} /></td>
+                  <td role="cell" className="px-2 py-2.5 align-middle whitespace-nowrap"><FeaturedToggleCell id={p.id} featured={p.featured} /></td>
+                  <td role="cell" className="admin-result-style px-2 py-2.5 align-middle">
+                    <InlineStyleCell product={p} dir={dir} />
+                  </td>
+                  <td role="cell" className="admin-result-actions px-2 py-2.5 align-middle text-end whitespace-nowrap"><div className="inline-flex flex-nowrap justify-end gap-0.5">
+                    <Button asChild variant="ghost" size="icon" className="h-9 w-9" title={tr("View product page")} aria-label={tr("View product page")}>
+                      <Link to={`/${BRANDS[p.brand].slug}/product/${p.slug}`}>
+                        <ExternalLink className="h-3.5 w-3.5" />
+                      </Link>
+                    </Button>
+                    <Button asChild variant="ghost" size="icon" className="h-9 w-9" title={tr("Edit product")} aria-label={tr("Edit product")}><Link to={`/admin/products/${p.slug || p.id}`}><Pencil className="h-3.5 w-3.5" /></Link></Button>
+                    <Button variant="ghost" size="icon" onClick={() => remove(p.id, p.name)} className="h-9 w-9 text-destructive hover:text-destructive" title={tr("Delete product")} aria-label={tr("Delete product")}><Trash2 className="h-3.5 w-3.5" /></Button>
+                  </div></td>
+                </tr>
+              ))}
+              {list.length === 0 && <tr role="row"><td role="cell" colSpan={10} className="admin-result-message text-center py-12 text-muted-foreground">{tr("No products found.")}</td></tr>}
+            </tbody>
+          </table>
+        </div>
         <AdminResultsPagination {...paging.pagination} />
       </Card>
     </div>
   );
 }
 
-function ResultLabel({ children }: { children: string }) {
-  return <span className="admin-results-label mb-1 text-xs text-muted-foreground">{children}</span>;
-}
-
 function SortTH({ label, sortKey, sort, onClick, width }: { label: string; sortKey: SortKey; sort: { key: SortKey; dir: SortDir } | null; onClick: (k: SortKey) => void; width?: string }) {
   const active = sort?.key === sortKey;
   const Icon = !active ? ArrowUpDown : sort!.dir === "asc" ? ArrowUp : ArrowDown;
   return (
-    <th scope="col" className={cn("text-start px-2 py-3", width)} aria-sort={active ? (sort.dir === "asc" ? "ascending" : "descending") : undefined}>
+    <th scope="col" className={cn("text-start px-2 py-3 whitespace-nowrap", width)} aria-sort={active ? (sort.dir === "asc" ? "ascending" : "descending") : undefined}>
       <button
         type="button"
         onClick={() => onClick(sortKey)}
         className={cn(
-          "inline-flex items-center gap-1 text-start uppercase tracking-wider text-xs font-medium hover:text-foreground transition-colors",
+          "inline-flex items-center gap-1 text-start uppercase tracking-wider text-xs font-medium whitespace-nowrap hover:text-foreground transition-colors",
           active ? "text-foreground" : "text-muted-foreground",
         )}
       >
@@ -760,10 +753,10 @@ function InlinePriceCell({
       <button
         type="button"
         onClick={() => setEditing(true)}
-        className="inline-flex min-h-8 max-w-full items-center gap-1 rounded-md px-1 hover:bg-muted/60 transition-colors"
+        className="inline-flex min-h-8 max-w-full items-center gap-1 whitespace-nowrap rounded-md px-1 hover:bg-muted/60 transition-colors"
         aria-label={`Edit ${label.toLowerCase()}: ${value === null ? "empty" : `KD ${value.toFixed(2)}`}`}
       >
-        <span className={cn("min-w-0 font-medium tabular-nums [overflow-wrap:anywhere]", value === null && "text-muted-foreground")} dir="ltr">
+        <span className={cn("min-w-0 font-medium tabular-nums whitespace-nowrap", value === null && "text-muted-foreground")} dir="ltr">
           {value === null ? "—" : `KD ${value.toFixed(2)}`}
         </span>
         <Pencil className="h-3 w-3 shrink-0 text-muted-foreground" />
@@ -865,7 +858,7 @@ function StockPill({ status }: { status: string }) {
     out_of_stock: { label: tr("Out"), cls: "bg-red-500/10 text-red-700 dark:text-red-400" },
   };
   const m = map[status] || map.in_stock;
-  return <span className={cn("px-2 py-0.5 text-xs font-medium rounded-full", m.cls)}>{m.label}</span>;
+  return <span className={cn("inline-flex whitespace-nowrap px-2 py-0.5 text-xs font-medium rounded-full", m.cls)}>{m.label}</span>;
 }
 
 function InlineStyleCell({ product, dir }: { product: Product; dir: "ltr" | "rtl" }) {
