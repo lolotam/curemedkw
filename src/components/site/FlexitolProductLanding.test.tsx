@@ -167,6 +167,21 @@ describe("Australian Bodycare Botanical Pure", () => {
     });
     expect(container.querySelector(".abc-next, .fx-thumbs, #usage, a[href='#usage']")).toBeNull();
   });
+
+  it("skips unavailable supplier images without losing the selected image or modifying the catalog", () => {
+    const { container } = renderLanding({ variant: "botanical", product });
+    const active = () => container.querySelector(".fx-art img")!;
+    fireEvent.click(screen.getByRole("button", { name: "Image 3" }));
+    fireEvent.error(container.querySelector(".fx-thumb img[src='/side.webp']")!);
+    expect(active()).toHaveAttribute("src", "/lifestyle.webp");
+    expect(container.querySelectorAll(".fx-thumb")).toHaveLength(2);
+    fireEvent.click(screen.getByRole("button", { name: "Next image" }));
+    expect(active()).toHaveAttribute("src", "/pack.webp");
+    fireEvent.error(active());
+    expect(active()).toHaveAttribute("src", "/lifestyle.webp");
+    expect(container.querySelector(".abc-next, .fx-thumbs")).toBeNull();
+    expect(product.gallery).toEqual(["/side.webp", "/lifestyle.webp"]);
+  });
 });
 
 describe.each(VARIANTS)("Flexitol %s landing", (variant) => {

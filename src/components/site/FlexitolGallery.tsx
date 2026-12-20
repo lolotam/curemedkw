@@ -32,26 +32,42 @@ interface Props {
 export function FlexitolGallery({ images, alt, productId, mode, seal, botanical, cover }: Props) {
   const { lang } = useI18n();
   const isAr = lang === "ar";
-  const list = Array.from(
+  const sources = Array.from(
     new Set(
       images.filter((src): src is string => typeof src === "string" && src !== ""),
     ),
   );
   // Care routine opens on the first lifestyle shot, with the pack in the
   // medallion; the other styles open on the pack itself.
-  const first = mode === "photo" && list.length > 1 ? 1 : 0;
+  const first = mode === "photo" && sources.length > 1 ? 1 : 0;
   const [selection, setSelection] = useState(() => ({ productId, index: first }));
+  const [failed, setFailed] = useState<ReadonlySet<string>>(() => new Set());
   if (selection.productId !== productId) {
     setSelection({ productId, index: first });
+    setFailed(new Set());
   }
 
-  const active = Math.min(selection.index, list.length - 1);
+  // Keep the source index so a failed thumbnail before the selection
+  // never changes the photo the shopper is looking at.
+  const list = botanical ? sources.filter(url => !failed.has(url)) : sources;
+  const active = botanical
+    ? Math.max(0, list.indexOf(sources[selection.index]))
+    : Math.min(selection.index, list.length - 1);
+  const pick = (index: number) => setSelection({ productId, index: sources.indexOf(list[index]) });
   const src = list[active] ?? "";
   const withMedallion = mode === "photo" && active > 0;
   const withSeal = !!seal && active === 0;
 
   return (
-    <div className="fx-hero-art">
+    <div
+      className="fx-hero-art"
+      onErrorCapture={botanical ? event => {
+        const url = event.target instanceof HTMLImageElement && event.target.getAttribute("src");
+        if (url && sources.includes(url)) {
+          setFailed(prev => prev.has(url) ? prev : new Set(prev).add(url));
+        }
+      } : undefined}
+    >
       <div className={`fx-art ${withMedallion ? "fx-art--photo" : "fx-art--pack"}`}>
         {mode === "pack" && (
           <>
@@ -85,7 +101,7 @@ export function FlexitolGallery({ images, alt, productId, mode, seal, botanical,
             type="button"
             className="abc-next"
             aria-label={isAr ? "الصورة التالية" : "Next image"}
-            onClick={() => setSelection({ productId, index: (active + 1) % list.length })}
+            onClick={() => pick((active + 1) % list.length)}
           >
             <ChevronRight className="rtl:rotate-180" aria-hidden />
           </button>
@@ -99,12 +115,12 @@ export function FlexitolGallery({ images, alt, productId, mode, seal, botanical,
         >
           {list.map((image, index) => (
             <button
-              key={`${image}-${index}`}
+              key={image}
               type="button"
               className="fx-thumb"
               aria-pressed={index === active}
               aria-label={isAr ? `صورة ${index + 1}` : `Image ${index + 1}`}
-              onClick={() => setSelection({ productId, index })}
+              onClick={() => pick(index)}
             >
               <img src={image} alt="" loading="lazy" />
             </button>
