@@ -1,0 +1,160 @@
+/* Australian Bodycare shares the landing sections and shop controls with Aqua. */
+.fx-shop--botanical {
+  --fx-ink: #103e31;
+  --fx-blue: #13563b;
+  --fx-blue-deep: #0c392c;
+  --fx-sky: #29845b;
+  --fx-ice: #edf8f0;
+  --fx-line: #c6dfcf;
+  --fx-soft: #456454;
+  --fx-copy: #385648;
+  --brand-primary: 156 64% 21%;
+  --brand-secondary: 151 43% 34%;
+  --brand-bg: 138 42% 95%;
+  --brand-bg-deep: 141 35% 89%;
+  --brand-ink: 161 59% 15%;
+}
+
+.fx-shop--botanical .fx-hero {
+  background: radial-gradient(ellipse at 50% 30%, #f9fff8, #e0f3e6);
+}
+
+.fx-shop--botanical .fx-hero h1 {
+  font-size: clamp(26px, 3.6vw, 48px);
+  line-height: 1.3;
+}
+
+.fx-shop--botanical .fx-hero-art { padding-block: clamp(20px, 3vw, 38px); }
+.fx-shop--botanical .fx-art {
+  min-height: 0;
+  aspect-ratio: 1;
+  overflow: hidden;
+  border-radius: 24px;
+  background: #fff;
+  box-shadow: 0 15px 36px #184c3414;
+}
+
+.fx-shop--botanical .fx-art-media { inset: 0; }
+.fx-shop--botanical .fx-art-media.fx-cover img { object-fit: cover; }
+.fx-shop--botanical .fx-seal {
+  top: 5%;
+  bottom: auto;
+  inset-inline-end: 5%;
+  width: clamp(64px, 7vw, 90px);
+  outline-color: var(--fx-line);
+}
+.fx-shop--botanical .fx-seal bdi {
+  font-family: inherit;
+  font-size: clamp(12px, 1.25vw, 17px);
+  white-space: nowrap;
+}
+.fx-shop--botanical .fx-seal--long bdi { font-size: clamp(10px, 1vw, 13px); }
+.fx-shop--botanical .fx-thumbs {
+  justify-content: safe center;
+  flex-wrap: nowrap;
+  overflow-x: auto;
+  padding: 5px;
+  scrollbar-width: thin;
+}
+.fx-shop--botanical .fx-thumb {
+  flex: none;
+  width: clamp(48px, 6vw, 72px);
+  height: auto;
+  aspect-ratio: 1;
+  border-radius: 12px;
+}
+.fx-shop--botanical .fx-thumb img { object-fit: contain; }
+.fx-shop--botanical .fx-thumb[aria-pressed="true"] { border-color: var(--fx-blue); }
+.fx-shop--botanical .abc-next {
+  position: absolute;
+  bottom: 12px;
+  inset-inline-end: 12px;
+  display: grid;
+  place-items: center;
+  width: 40px;
+  height: 40px;
+  background: #fff;
+  border-radius: 50%;
+  box-shadow: 0 2px 10px #173d2e29;
+}
+.fx-shop--botanical .abc-next:hover { background: var(--fx-ice); }
+.fx-shop--botanical .fx-lead { color: var(--fx-copy); }
+.fx-shop--botanical .fx-cost { flex-basis: 100%; flex-wrap: wrap; }
+.fx-shop--botanical .fx-buy .fx-cta { flex: 1 1 auto; }
+.fx-shop--botanical .fx-buy .fx-cta:not(.fx-cta--outline):hover { background: var(--fx-blue-deep); }
+.fx-shop--botanical .abc-quantity {
+  display: flex;
+  align-items: center;
+  border-radius: 30px;
+  border: 1px solid var(--fx-line);
+  background: white;
+  font-weight: 700;
+}
+.abc-quantity button { width: 40px; height: 44px; font-size: 21px; }
+.abc-quantity output { min-width: 1.4em; text-align: center; }
+.abc-quantity button:disabled { opacity: .4; }
+.fx-shop--botanical .fx-band-item svg { color: #b8f2c9; }
+.fx-shop--botanical .fx-num { color: var(--fx-ink); }
+.fx-shop--botanical .fx-formula,
+.fx-shop--botanical .fx-frame,
+.fx-shop--botanical .fx-banner { background: var(--fx-ice); }
+.fx-shop--botanical .fx-chip { max-width: 100%; overflow-wrap: anywhere; border-color: var(--fx-line); }
+.fx-shop--botanical .fx-graphic,
+.fx-shop--botanical .fx-chem {
+  background: radial-gradient(ellipse at 35% 25%, #f5fff6, #b8e4c8);
+  color: var(--fx-blue);
+}
+.fx-shop--botanical .fx-graphic .fx-bubble,
+.fx-shop--botanical .fx-chem .fx-bubble { display: none; }
+.fx-shop--botanical .fx-graphic > svg { width: 36%; height: auto; }
+.fx-shop--botanical .fx-graphic { display: flex; }
+.fx-shop--botanical .fx-tile:not(:has(img)) .fx-frame { aspect-ratio: 2; }
+.fx-shop--botanical .fx-tile-text,
+.fx-shop--botanical .fx-facts,
+.fx-shop--botanical .fx-lead { overflow-wrap: anywhere; }
+.fx-shop--botanical .fx-step-num { color: white; background: var(--fx-blue); }
+.fx-shop--botanical .abc-closing {
+  position: relative;
+  isolation: isolate;
+  display: grid;
+  min-height: clamp(220px, 34vw, 480px);
+  align-items: center;
+  overflow: hidden;
+}
+.abc-closing > img {
+  position: absolute;
+  top: 0;
+  left: 0;
+  height: 100%;
+  width: 100%;
+  object-fit: contain;
+  object-position: left center;
+  z-index: -1;
+  mask-image: linear-gradient(to right, black 35%, transparent 70%);
+}
+.abc-closing .fx-end-grid {
+  flex-direction: column;
+  text-align: center;
+  padding-left: 46%;
+  padding-right: var(--fx-pad);
+}
+.abc-closing .fx-end-buy { justify-content: center; }
+
+@media (max-width: 639px) {
+  .fx-shop--botanical .fx-hero-art { padding: 14px 0 0; }
+  .fx-shop--botanical .fx-art { height: auto; border-radius: 18px; }
+  .fx-shop--botanical .fx-hero-copy { padding-top: 12px; }
+  .fx-shop--botanical .fx-cards { display: grid; grid-template-columns: 1fr; gap: 16px; }
+  .fx-shop--botanical .fx-tile {
+    display: grid;
+    grid-template-columns: 32% 1fr;
+    gap: 14px;
+    align-items: center;
+  }
+  .fx-shop--botanical .fx-tile:not(:has(img)) .fx-frame { aspect-ratio: 1; }
+  .fx-shop--botanical .fx-tile h3 { margin-top: 0; }
+  .fx-shop--botanical .fx-num { top: 5px; inset-inline-start: 5px; height: 21px; width: 21px; font-size: 11px; }
+  .fx-shop--botanical .abc-closing > img { width: 80%; object-fit: cover; object-position: 12% center; }
+  .abc-closing .fx-end-grid { padding-left: 45%; }
+  .abc-closing .fx-end-buy { gap: 5px; }
+}

@@ -137,6 +137,19 @@ export const LANDING_THEMES: LandingTheme[] = [
     brands: FLEXITOL_ONLY,
     sections: LANDING_SECTIONS,
   },
+  {
+    id: "abc_botanical",
+    label: "Botanical Pure",
+    labelAr: "النقاء النباتي",
+    description: "A green botanical landing with a zoomable gallery, benefit cards and section links.",
+    descriptionAr: "واجهة خضراء بمعرض صور قابل للتكبير وبطاقات للفوائد وروابط لأقسام المنتج.",
+    brands: ["abc"],
+    sections: [
+      { id: "hero", label: "Gallery cover", hint: "Use a square image with the product centered. The original pack stays in the gallery.", aspect: "1/1", max: 1 },
+      ...LANDING_SECTIONS,
+      { id: "closing", label: "Closing banner", hint: "Keep the product on the left and space for text on the right.", aspect: "16/9", max: 1 },
+    ],
+  },
 ];
 
 /**

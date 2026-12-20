@@ -103,9 +103,11 @@ export default function ProductDetail() {
     isAr && product.longDescriptionAr ? product.longDescriptionAr : product.longDescription;
 
   const landingTheme = findProductLandingTheme(product.landingTheme, product.brand);
-  const flexitolVariant = resolveFlexitolVariant(landingTheme?.id, product.brand);
+  const variant = landingTheme?.id === "abc_botanical" && product.brand === "abc"
+    ? "botanical"
+    : resolveFlexitolVariant(landingTheme?.id, product.brand);
   const copy = (shortDesc || longDesc || "").toString();
-  const description = flexitolVariant ? descriptionSnippet(copy) : copy;
+  const description = variant ? descriptionSnippet(copy) : copy;
   const seo = (
     <Seo
       title={productTitle(name, meta.name, product.size)}
@@ -121,9 +123,9 @@ export default function ProductDetail() {
   // The resolver is brand-aware, so a style stored for another brand never
   // renders. A Flexitol style additionally has to pass the local brand check
   // and is never handed to the legacy layout.
-  if (landingTheme && flexitolVariant) {
+  if (landingTheme && variant) {
     const assets = productLandingAssets(landingTheme, product.brand, product.slug, product.landingAssets);
-    const gallery = galleryImages(product.mainImage, [
+    const gallery = galleryImages(assets.hero?.[0] || product.mainImage, [
       ...images, ...assets.howToUse, ...assets.benefits, ...assets.highlights, ...assets.ingredients, ...assets.reviews,
     ]);
     return (
@@ -132,7 +134,8 @@ export default function ProductDetail() {
         <div className="pb-28 lg:pb-0">
           <FlexitolProductLanding
             key={product.id}
-            variant={flexitolVariant}
+            variant={variant}
+            salesOpen={salesOpen}
             product={product}
             meta={meta}
             images={gallery}

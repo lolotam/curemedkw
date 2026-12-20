@@ -26,3 +26,66 @@ it("preserves uploaded artwork and explicit removals without modifying the saved
   expect(assets.ingredients).toHaveLength(1);
   expect(Object.keys(saved)).toEqual(["highlights", "benefits"]);
 });
+
+const TEA_TREE_SLUG = "australian-body-care-tea-tree-oil-body-wash-500ml";
+const BOTANICAL_EMPTY_SECTIONS = {
+  hero: [],
+  highlights: [],
+  benefits: [],
+  ingredients: [],
+  howToUse: [],
+  reviews: [],
+  closing: [],
+};
+
+it("supplies the Tea Tree Body Wash pack only for its ABC botanical product", () => {
+  const theme = findProductLandingTheme("abc_botanical", "abc");
+  const assets = productLandingAssets(theme, "abc", TEA_TREE_SLUG, {});
+  expect(assets.hero).toHaveLength(1);
+  expect(assets.benefits).toHaveLength(3);
+  expect(assets.howToUse).toHaveLength(1);
+  expect(assets.closing).toHaveLength(1);
+  const urls = Object.values(assets).flat();
+  expect(urls).toHaveLength(6);
+  for (const url of urls) {
+    expect(typeof url).toBe("string");
+    expect(url.length).toBeGreaterThan(0);
+  }
+});
+
+it("lets saved values, including empty arrays, override each Tea Tree pack section", () => {
+  const theme = findProductLandingTheme("abc_botanical", "abc");
+  const saved = { hero: [], benefits: ["/own.png"] };
+  const assets = productLandingAssets(theme, "abc", TEA_TREE_SLUG, saved);
+  expect(assets.hero).toEqual([]);
+  expect(assets.benefits).toEqual(["/own.png"]);
+  expect(assets.howToUse).toHaveLength(1);
+  expect(assets.closing).toHaveLength(1);
+  expect(Object.keys(saved)).toEqual(["hero", "benefits"]);
+});
+
+it("honours the explicit removal of every Tea Tree pack section", () => {
+  const theme = findProductLandingTheme("abc_botanical", "abc");
+  const emptied = { hero: [], benefits: [], howToUse: [], closing: [] };
+  const assets = productLandingAssets(theme, "abc", TEA_TREE_SLUG, emptied);
+  expect(assets).toEqual(BOTANICAL_EMPTY_SECTIONS);
+});
+
+it("gives the Tea Tree pack to no other slug, brand or theme", () => {
+  const botanical = findProductLandingTheme("abc_botanical", "abc");
+  const gold = findProductLandingTheme("gold_landing", "kapiva");
+  expect(productLandingAssets(botanical, "abc", "another-product", {})).toEqual(
+    BOTANICAL_EMPTY_SECTIONS,
+  );
+  expect(productLandingAssets(botanical, "kapiva", TEA_TREE_SLUG, {})).toEqual(
+    BOTANICAL_EMPTY_SECTIONS,
+  );
+  expect(productLandingAssets(gold, "abc", TEA_TREE_SLUG, {})).toEqual({
+    highlights: [],
+    benefits: [],
+    ingredients: [],
+    howToUse: [],
+    reviews: [],
+  });
+  expect(productLandingAssets(null, "abc", TEA_TREE_SLUG, {})).toEqual({});
+});

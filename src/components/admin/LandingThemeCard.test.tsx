@@ -7,7 +7,7 @@ const GOLD = LANDING_THEMES[0];
 const AQUA = LANDING_THEMES.find((theme) => theme.id === "flexitol_aqua")!;
 const UPLOADS: LandingAssets = { benefits: ["/b.png"], highlights: ["/h.png"] };
 
-function renderCard(theme: string, brand: "flexitol" | "kapiva" = "kapiva") {
+function renderCard(theme: string, brand: "flexitol" | "kapiva" | "abc" = "kapiva") {
   const onThemeChange = vi.fn();
   const onAssetsChange = vi.fn();
   render(
@@ -82,6 +82,23 @@ describe("LandingThemeCard", () => {
   it("keeps the existing choices for another brand and adds no Flexitol style", () => {
     renderCard("", "kapiva");
     expect(optionNames()).toEqual(["Default product page", "Gold landing page"]);
+  });
+
+  it("offers an ABC product Gold plus its Botanical Pure style", () => {
+    renderCard("", "abc");
+    expect(optionNames()).toEqual([
+      "Default product page",
+      "Gold landing page",
+      "Botanical Pure",
+    ]);
+  });
+
+  it("shows the upload fields, hero and closing included, for the ABC botanical style", () => {
+    const BOTANICAL = LANDING_THEMES.find((theme) => theme.id === "abc_botanical")!;
+    renderCard(BOTANICAL.id, "abc");
+    for (const section of BOTANICAL.sections) {
+      expect(screen.getByText(section.label)).toBeInTheDocument();
+    }
   });
 
   it("shows the upload fields for a Flexitol style", () => {
