@@ -8,16 +8,39 @@
     <meta name="google-site-verification" content="jdPs4hIUNyxc3AfjrN5AoxziYEulmwb1Gt2I3ns5oyo" />
     <meta name="facebook-domain-verification" content="7s5x0fpoxm9etpdnsqvj3t9midfmip" />
 
+    <!-- The server links remain usable without scripts or if the bundle fails. -->
+    <style>
+      #store-start { display: none }
+      .store-starting #store-preview { padding: 0 }
+      .store-starting #store-preview > :not(#store-start) { display: none }
+      .store-starting #store-start {
+        display: flex; flex-direction: column; align-items: center; justify-content: center;
+        min-height: 90vh; gap: 16px; font: 700 24px system-ui; color: #157399;
+      }
+      #store-start::after {
+        content: ""; width: 96px; height: 3px; border-radius: 3px;
+        background: linear-gradient(90deg,#cde8ef,#157399,#cde8ef) 0 0 / 200% 100%;
+      }
+      @media (prefers-reduced-motion: no-preference) {
+        #store-start::after { animation: store-loading 1s ease-in-out infinite alternate }
+      }
+      @keyframes store-loading { to { background-position: 100% 0 } }
+    </style>
+    <script>
+      document.documentElement.classList.add("store-starting");
+      setTimeout(function () { document.documentElement.classList.remove("store-starting"); }, 15000);
+    </script>
+    <link rel="preload" href="/config.js" as="script" />
     <!-- Hero slide typography: 10 English + 10 Arabic Google Fonts -->
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link
       href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=Roboto:wght@400;500;700;900&family=Poppins:wght@400;500;600;700;800&family=Montserrat:wght@400;500;600;700;800&family=Playfair+Display:wght@400;500;600;700;800&family=Lora:wght@400;500;600;700&family=Oswald:wght@400;500;600;700&family=Raleway:wght@400;500;600;700;800&family=Merriweather:wght@400;700;900&family=Bebas+Neue&display=swap"
-      rel="stylesheet"
+      rel="stylesheet" media="print" onload="this.media='all'"
     />
     <link
       href="https://fonts.googleapis.com/css2?family=Cairo:wght@300;400;500;600;700;800;900&family=Tajawal:wght@400;500;700;800;900&family=Almarai:wght@400;700;800&family=Amiri:wght@400;700&family=Noto+Naskh+Arabic:wght@400;500;600;700&family=Markazi+Text:wght@400;500;600;700&family=Reem+Kufi:wght@400;500;600;700&family=Lateef:wght@400;700&family=Scheherazade+New:wght@400;700&family=Changa:wght@400;500;600;700;800&display=swap"
-      rel="stylesheet"
+      rel="stylesheet" media="print" onload="this.media='all'"
     />
 
   </head>

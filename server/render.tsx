@@ -44,6 +44,7 @@ function page(shell: string, seo: ComponentProps<typeof Seo>, content: ReactNode
     <HelmetProvider context={context}>
       <Seo {...seo} />
       {content !== null && <main id="store-preview" className="container py-10 space-y-5">
+        <div id="store-start" role="status">Curemed</div>
         <a className="font-bold" href="/curemed">Curemed Kuwait</a>
         {content}
       </main>}

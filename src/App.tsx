@@ -68,6 +68,13 @@ const PageFallback = () => (
 
 const queryClient = new QueryClient();
 
+// Start the public read alongside the homepage chunk on direct visits.
+if (window.location.pathname === "/curemed") {
+  void import("./lib/landingStore").then(({ getPublished, PUBLISHED_LANDING_QUERY }) =>
+    queryClient.prefetchQuery({ queryKey: PUBLISHED_LANDING_QUERY, queryFn: getPublished, retry: false }),
+  ).catch(() => { /* The route handles load errors and the legacy fallback. */ });
+}
+
 function LegacyCategoryRedirect() {
   const { slug } = useParams();
   return <Navigate to={`/categories/${encodeURIComponent(slug ?? "")}`} replace />;

@@ -1,4 +1,5 @@
 import { safeLandingMedia } from "./landingBuilder";
+export { PUBLISHED_LANDING_QUERY } from "./landingBuilder";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { supabase } from "@/integrations/supabase/clientRuntime";
 import type { Database, Json } from "@/integrations/supabase/types";

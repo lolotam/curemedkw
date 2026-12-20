@@ -8,5 +8,6 @@ export function useRevealStorefront(ready: boolean) {
     // Swap both views in the same paint, after the route has committed its content.
     document.getElementById("root")!.hidden = false;
     preview.remove();
+    document.documentElement.classList.remove("store-starting");
   }, [ready]);
 }
