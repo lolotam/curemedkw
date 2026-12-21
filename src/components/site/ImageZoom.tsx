@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { ZoomIn, ZoomOut, RotateCcw, X, Maximize2 } from "lucide-react";
 import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
@@ -42,7 +42,15 @@ const noSave = {
  */
 export function ImageZoom({ src, alt, className, badgePosition = "default", onOpenChange }: ImageZoomProps) {
   const [open, setDialogOpen] = useState(false);
+  // Image failures can remove an open zoom without a Radix close event.
+  const notify = useRef(onOpenChange);
+  const isOpen = useRef(false);
+  useLayoutEffect(() => { notify.current = onOpenChange; }, [onOpenChange]);
+  useLayoutEffect(() => () => {
+    if (isOpen.current) notify.current?.(false);
+  }, []);
   const setOpen = (value: boolean) => {
+    isOpen.current = value;
     setDialogOpen(value);
     onOpenChange?.(value);
   };

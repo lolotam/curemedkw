@@ -136,6 +136,42 @@ afterEach(() => {
 
 describe("product gallery autoplay", () => {
   const toggle = () => screen.getByRole("switch", { name: "Product gallery autoplay" });
+  it("preserves an upload queued in the same batch as a successful autoplay save", async () => {
+    const save = deferred<Product>();
+    const upload = deferred<string>();
+    mocks.update.mockReturnValueOnce(save.promise);
+    mocks.upload.mockReturnValueOnce(upload.promise);
+    const { container } = renderEditor();
+    fireEvent.click(toggle());
+    click("Save");
+    const files = container.querySelectorAll<HTMLInputElement>('input[type="file"][multiple]');
+    fireEvent.change(files[1], { target: { files: [new File(["manual"], "manual.png", { type: "image/png" })] } });
+    await act(async () => {
+      upload.resolve(manualImage);
+      await Promise.resolve();
+      save.resolve({ ...product, galleryAutoplay: false });
+    });
+    expect(draft()).toMatchObject({ gallery: [savedImage, manualImage] });
+    expect(draft()).not.toHaveProperty("autoplayEdit");
+    click("Save");
+    expect(mocks.update.mock.calls[1][0].patch.gallery).toEqual([savedImage, manualImage]);
+    expect(mocks.update.mock.calls[1][0].patch).not.toHaveProperty("galleryAutoplay");
+    await waitFor(() => expect(draft()).toBeNull());
+  });
+
+  it("rebases a return to inheritance while the previous override is saving", async () => {
+    const save = deferred<Product>();
+    mocks.update.mockReturnValueOnce(save.promise);
+    renderEditor();
+    fireEvent.click(toggle());
+    click("Save");
+    click("Use site default");
+    mocks.useProduct.mockReturnValue({ data: { ...product, galleryAutoplay: false } });
+    await act(async () => save.resolve({ ...product, galleryAutoplay: false }));
+    expect(draft().autoplayEdit).toEqual({ base: false, value: null });
+    expect(toggle()).toBeChecked();
+  });
+
   it("saves the new product's explicit choice", () => {
     mocks.create.mockReturnValue(new Promise(() => {}));
     renderEditor("new");

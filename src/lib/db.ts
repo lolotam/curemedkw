@@ -458,8 +458,23 @@ export function useUpdateProduct() {
       const { data, error } = await update.select("*").single();
       if (error) throw error;
       const product = rowToProduct(data as ProductRow);
-      if (ids !== undefined) await syncProductCategories(id, ids);
-      if (patch.tags !== undefined) await syncProductTags(patch.tags);
+      try {
+        if (ids !== undefined) await syncProductCategories(id, ids);
+        if (patch.tags !== undefined) await syncProductTags(patch.tags);
+      } catch (syncError) {
+        // The row committed. A category outage can also break the detail
+        // refetch, so update the retry guard without guessing the saved links.
+        if (patch.galleryAutoplay !== undefined) {
+          for (const key of new Set([id, product.slug])) {
+            qc.setQueryData<Product>(qk.product(key), cached =>
+              cached?.id === id && cached.galleryAutoplay === expectedAutoplay
+                ? { ...cached, galleryAutoplay: product.galleryAutoplay }
+                : cached);
+          }
+        }
+        await qc.invalidateQueries({ queryKey: qk.products });
+        throw syncError;
+      }
       return ids === undefined ? product : { ...product, categoryIds: [...ids] };
     },
     onSuccess: (_, vars) => {

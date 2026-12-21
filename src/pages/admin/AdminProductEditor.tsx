@@ -1,6 +1,6 @@
 import { useAdminText } from "@/lib/adminText";
 import { GALLERY_AUTOPLAY_KEY, galleryAutoplay } from "@/lib/galleryAutoplay";
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type SetStateAction } from "react";
 import { useNavigate, useParams } from "react-router-dom";
 import { ArrowLeft, Upload, X, Star, Trash2, Plus, Languages, Download, Eye, Check, ChevronsUpDown, Sparkles, Package } from "lucide-react";
 import { AdminPageHeader } from "@/components/admin/AdminPageHeader";
@@ -73,6 +73,11 @@ type FormState = ReturnType<typeof BLANK> & {
   autoplayEdit?: { base: boolean | null; value: boolean | null };
 };
 
+type EditorState = {
+  form: FormState;
+  saved?: { id: string; canonical: string };
+};
+
 function loadDraft(id: string, saved?: FormState): FormState | null {
   try {
     const raw = localStorage.getItem(DRAFT_KEY(id));
@@ -127,13 +132,17 @@ function ProductEditor({ id }: { id?: string }) {
   const qc = useQueryClient();
   const { data: categories = [] } = useCategories();
   const createCategoryMut = useCreateCategory();
-  const [form, setForm] = useState<FormState>(() => {
+  const [{ form, saved }, setEditor] = useState<EditorState>(() => {
     // Restore unsaved draft (e.g. scraped data) if present.
     const draft = loadDraft(isNew ? "new" : (id as string));
-    return draft ?? BLANK();
+    return { form: draft ?? BLANK() };
   });
-  const latestForm = useRef(form);
-  const justSaved = useRef<FormState | null>(null);
+  const setForm = useCallback((change: SetStateAction<FormState>) => {
+    setEditor(current => {
+      const next = typeof change === "function" ? change(current.form) : change;
+      return next === current.form ? current : { form: next };
+    });
+  }, []);
   const savedAutoplay = existing?.galleryAutoplay ?? null;
   const override = form.autoplayEdit ? form.autoplayEdit.value : savedAutoplay;
   const autoplayConflict = !!form.autoplayEdit && form.autoplayEdit.base !== savedAutoplay &&
@@ -143,7 +152,6 @@ function ProductEditor({ id }: { id?: string }) {
     autoplayEdit: value === savedAutoplay ? undefined : { base: savedAutoplay, value },
   }));
   const savedStyle = useRef(existing?.landingTheme);
-  useLayoutEffect(() => { latestForm.current = form; }, [form]);
   const [hydrated, setHydrated] = useState(isNew);
   const [translating, setTranslating] = useState(false);
   const [draftRestored, setDraftRestored] = useState(() => !!loadDraft(isNew ? "new" : (id as string)));
@@ -200,7 +208,7 @@ function ProductEditor({ id }: { id?: string }) {
       setForm(loadDraft(draftKey, rest) ?? rest);
       setHydrated(true);
     }
-  }, [existing, isLoading, isNew, navigate, hydrated, draftKey, tr]);
+  }, [existing, isLoading, isNew, navigate, hydrated, draftKey, tr, setForm]);
 
   // React Query may first hydrate from an inactive detail cache, then
   // return a newer inline or bulk change. Preserve intentional local edits.
@@ -211,15 +219,22 @@ function ProductEditor({ id }: { id?: string }) {
     setForm((f) => f.brand === existing.brand && f.landingTheme === previous
       ? { ...f, landingTheme: existing.landingTheme }
       : f);
-  }, [hydrated, existing]);
+  }, [hydrated, existing, setForm]);
 
   // Autosave the in-progress form to localStorage so scraped/edited data
   // survives navigation and page reload until the product is saved.
   useEffect(() => {
     if (!isNew && !hydrated) return;
-    if (form === justSaved.current) return;
+    if (saved) {
+      clearDraft(saved.id);
+      clearDraft(draftKey);
+      if (draftKey !== saved.canonical) {
+        navigate(`/admin/products/${saved.canonical}`, { replace: true });
+      }
+      return;
+    }
     saveDraft(draftKey, form, form.landingTheme !== savedStyle.current);
-  }, [form, draftKey, isNew, hydrated]);
+  }, [form, saved, draftKey, isNew, hydrated, navigate]);
 
   const update = <K extends keyof typeof form>(key: K, value: typeof form[K]) =>
     setForm((f) => ({ ...f, [key]: value }));
@@ -499,26 +514,20 @@ function ProductEditor({ id }: { id?: string }) {
         // Keep studio references current while the background refetch is pending.
         if (id && id === updated.slug) qc.setQueryData(qk.product(id), updated);
         toast.success(tr("Product updated"));
-        const hasNewEdits = latestForm.current !== form;
-        if (autoplayEdit) {
-          const current = latestForm.current;
-          const next = { ...current, autoplayEdit: current.autoplayEdit === autoplayEdit
-            ? undefined : { base: autoplayEdit.value, value: current.autoplayEdit ? current.autoplayEdit.value : savedAutoplay } };
-          if (!hasNewEdits) justSaved.current = next;
-          setForm(next);
-        }
-        if (!hasNewEdits) {
-          clearDraft(existing.id);
-          if (id) clearDraft(id);
-        }
+        // Reconcile in the same queue as edits and uploads. Only a clean
+        // commit may clear the draft or redirect to a different slug.
+        setEditor(({ form: current }) => {
+          const saved = current === form
+            ? { id: existing.id, canonical: updated.slug || existing.slug || existing.id }
+            : undefined;
+          if (!autoplayEdit) return { form: current, saved };
+          const value = current.autoplayEdit ? current.autoplayEdit.value : savedAutoplay;
+          const pending = value === autoplayEdit.value ? undefined : { base: autoplayEdit.value, value };
+          return { form: { ...current, autoplayEdit: pending }, saved };
+        });
         // Auto-translate after edit, only if Arabic name still missing
         if (!form.nameAr || !form.nameAr.trim()) {
           translate(existing.id, { silent: true });
-        }
-        // Keep the URL canonical (slug form), in case slug changed or we arrived via UUID
-        const canonical = updated.slug || existing.slug || existing.id;
-        if (!hasNewEdits && id !== canonical) {
-          navigate(`/admin/products/${canonical}`, { replace: true });
         }
       }
     } catch (err: any) {
