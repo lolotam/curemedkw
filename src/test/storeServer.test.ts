@@ -27,6 +27,26 @@ function fixture(products = [item]) {
 afterEach(() => vi.unstubAllGlobals());
 
 describe("Public HTML before JavaScript", () => {
+  it.each([
+    ["زيت الشاي", " ", "<h2>زيت الشاي</h2>"],
+    [" ", "**عناية يومية**", "<p>عناية يومية</p>"],
+    [" ", "---", ""],
+  ])("renders available Arabic product fields independently (%s, %s)", async (name_ar, short_description_ar, content) => {
+    const { body } = await render(shell, current, fixture([{ ...item, name_ar, short_description_ar }]));
+    const section = '<section lang="ar" dir="rtl">';
+    if (content) expect(body).toContain(section + content + "</section>");
+    else expect(body).not.toContain(section);
+  });
+
+  it("exposes both product names and the public SKU without inventing an offer", async () => {
+    const product = { ...item, name_ar: "زيت شجرة الشاي", short_description_ar: "وصف بالعربية", sku: "ABC-2" };
+    const { body } = await render(shell, current, fixture([product]));
+    expect(body).toContain('lang="ar" dir="rtl"');
+    expect(body).toContain("وصف بالعربية");
+    const ld = JSON.parse(body.match(/application\/ld\+json"[^>]*>(.*?)<\/script>/s)![1]);
+    expect(ld).toMatchObject({ url: site + current, alternateName: product.name_ar, sku: product.sku });
+    expect(ld).not.toHaveProperty("offers");
+  });
   it("keeps the accessible startup indicator and crawlable links in the same removable preview", async () => {
     const { body } = await render(shell, "/curemed", fixture());
     expect(body).toMatch(/<main id="store-preview"[^>]*><div id="store-start" role="status">Curemed<\/div>/);

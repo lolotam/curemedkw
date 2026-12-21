@@ -5,6 +5,9 @@ import { Seo } from "../src/components/site/Seo";
 import { BRANDS, BRAND_LIST, slugToBrand } from "../src/lib/brands";
 import { absoluteUrl, absoluteImageUrl, buildProductJsonLd, productTitle } from "../src/lib/siteSeo";
 import { displayPolicy, pathFor, type Product, type Catalog, type publicStore } from "./catalog";
+import { storefrontIdentity } from "../src/lib/storefrontProduct";
+import { descriptionSnippet } from "../src/components/site/FlexitolLandingContent";
+import { ProductDescription } from "../src/components/site/ProductDescription";
 
 const pages = {
   "/curemed": ["Curemed — Pharmaceuticals & Medical Supplies in Kuwait",
@@ -65,26 +68,33 @@ function list(products: Product[]) {
 function productPage(shell: string, p: Product, policy: ReturnType<typeof displayPolicy>) {
   const brand = BRANDS[p.brand];
   const path = pathFor(p);
-  const description = (p.short_description || p.long_description || p.name + " by " + brand.name + " in Kuwait.")
-    .replace(/\s+/g, " ").trim();
-  const image = absoluteImageUrl(p.main_image);
+  const { name, nameAr, size, mainImage } = storefrontIdentity(p.brand, p.slug || "", p.name, p.name_ar || "", p.size, p.main_image);
+  const description = descriptionSnippet(p.short_description || p.long_description || "") || name + " at Curemed Kuwait";
+  const arabicName = nameAr.trim();
+  const arabicDescription = descriptionSnippet(p.short_description_ar || "");
+  const image = absoluteImageUrl(mainImage);
   const status = { in_stock: "In stock", low_stock: "Low stock", out_of_stock: "Out of stock" }[p.stock_status];
   const seo = {
-    path, title: productTitle(p.name, brand.name, p.size), description: description.slice(0, 160), image,
+    path, title: productTitle(name, brand.name, size), description: description.slice(0, 160), image,
     jsonLd: buildProductJsonLd({
-      name: p.name, brandName: brand.name, description: description.slice(0, 500),
+      name, alternateName: nameAr, sku: p.sku, brandName: brand.name, description: description.slice(0, 500),
       images: [image], price: p.price, stockStatus: p.stock_status,
       includeOffer: policy.offer && !!status, url: absoluteUrl(path),
     }),
   };
   return page(shell, { ...seo, ogType: "product" }, <>
     <p><a href={"/" + brand.slug}>{brand.name}</a></p>
-    <h1 className="text-3xl font-bold">{p.name}</h1>
-    {image && <img width="256" height="256" className="object-contain" src={image} alt={p.name} />}
-    {p.size && <p>{p.size}</p>}
+    <h1 className="text-3xl font-bold">{name}</h1>
+    {image && <img width="256" height="256" className="object-contain" src={image} alt={name} />}
+    {size && <p>{size}</p>}
+    {p.sku && <p>SKU <bdi>{p.sku}</bdi></p>}
     <p>{description}</p>
     {p.long_description && p.short_description && p.long_description !== p.short_description &&
-      <p>{p.long_description}</p>}
+      <ProductDescription text={p.long_description} />}
+    {(arabicName || arabicDescription) && <section lang="ar" dir="rtl">
+      {arabicName && <h2>{arabicName}</h2>}
+      {arabicDescription && <p>{arabicDescription}</p>}
+    </section>}
     {policy.publicPrice && Number.isFinite(p.price) && p.price > 0 && <p>{p.price.toFixed(3)} KWD</p>}
     {status && <p>{status}</p>}
   </>);

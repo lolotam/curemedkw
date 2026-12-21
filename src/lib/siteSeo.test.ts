@@ -64,6 +64,12 @@ describe("productCanonicalPath", () => {
 });
 
 describe("productTitle", () => {
+  it("keeps a single brand and size in localized product titles", () => {
+    expect(productTitle("Lafe's Spray 4 oz", "Lafe's", "4 oz")).toBe("Lafe's Spray 4 oz | Curemed Kuwait");
+    expect(productTitle("بخاخ لافز 4 أونصات", "لافز", "4 أونصات", "ar")).toBe("بخاخ لافز 4 أونصات | كيورميد الكويت");
+    expect(productTitle("علاج 100 مل", "ABC", "100 مل", "ar", "55035")).toBe("علاج 100 مل · 55035 — ABC | كيورميد الكويت");
+    expect(productTitle("غسول فليكستول", "فليكسيتول", "", "ar")).toBe("غسول فليكستول | كيورميد الكويت");
+  });
   it.each([
     ["Facial Wash 100Ml", "100ml"],
     ["Lotion 200 ML (Black)", "200ml"],
@@ -72,6 +78,8 @@ describe("productTitle", () => {
     ["Serum 2.5\u00a0mL", "2.5ml"],
     ["Femigel 5x7ml", "5 × 7 ml"],
     ["لوشن 250 مل", "250 مل"],
+    ["Mint 30Cap-Peppermint", "30 capsules"],
+    ["مناديل للوجه 24 منديلًا من أستراليان", "24 قطعة"],
     ["Body Wash", "  "],
   ])("keeps the original name for %s", (name, size) => {
     expect(productTitle(name, "Brand", size)).toBe(name + " — Brand | Curemed Kuwait");

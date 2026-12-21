@@ -7,7 +7,7 @@ const GOLD = LANDING_THEMES[0];
 const AQUA = LANDING_THEMES.find((theme) => theme.id === "flexitol_aqua")!;
 const UPLOADS: LandingAssets = { benefits: ["/b.png"], highlights: ["/h.png"] };
 
-function renderCard(theme: string, brand: "flexitol" | "kapiva" | "abc" = "kapiva") {
+function renderCard(theme: string, brand: "flexitol" | "kapiva" | "abc" | "lafes" = "kapiva") {
   const onThemeChange = vi.fn();
   const onAssetsChange = vi.fn();
   render(
@@ -40,7 +40,7 @@ async function choose(name: string) {
 }
 
 describe("LandingThemeCard", () => {
-  it.each([["hartington", "lazolex"], ["phytophar", "lyso-syrup-100ml"]] as const)(
+  it.each([["hartington", "lazolex"], ["phytophar", "lyso-syrup-100ml"], ["lafes", "lafe-s-deodorant-stick-lavender-aloe-soothe"]] as const)(
     "shows all six removable default photos for %s", (brand, slug) => {
       const onAssetsChange = vi.fn();
       const { container } = render(
@@ -89,6 +89,22 @@ describe("LandingThemeCard", () => {
       "Care routine",
       "Quick shop",
     ]);
+  });
+
+  it("requires an explicit selection to replace an unknown style with Default", async () => {
+    const { onThemeChange } = renderCard("lafes_future", "lafes");
+    expect(screen.getByText("Unrecognized layout")).toBeInTheDocument();
+    expect(onThemeChange).not.toHaveBeenCalled();
+    await choose("Default product page");
+    expect(onThemeChange).toHaveBeenCalledWith("");
+  });
+
+  it("offers the five Lafe's layouts and retains uploaded artwork", async () => {
+    const { onThemeChange, onAssetsChange } = renderCard("gold_landing", "lafes");
+    expect(optionNames()).toEqual(["Default product page", "Gold landing page", "Fresh Air", "Care routine", "Quick shop"]);
+    await act(async () => { fireEvent.click(screen.getByRole("option", { name: "Fresh Air" })); });
+    expect(onThemeChange).toHaveBeenCalledWith("lafes_showcase");
+    expect(onAssetsChange).not.toHaveBeenCalled();
   });
 
   it("offers all five Kapiva choices in order", () => {

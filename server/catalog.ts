@@ -7,6 +7,7 @@ import { canAdvertiseOffer, productCanonicalPath } from "../src/lib/siteSeo";
 export type Product = {
   id: string; slug: string | null; brand: BrandKey; name: string; size: string;
   short_description: string; long_description: string; main_image: string;
+  name_ar?: string; short_description_ar?: string; sku?: string;
   stock_status: StockStatus; price: number;
 };
 type Category = { id: string; slug: string; name_en: string; is_active: boolean };
@@ -81,7 +82,7 @@ export function publicStore(base: string, anonKey: string) {
       if (!pending || Date.now() >= expires) {
         expires = Date.now() + 30_000;
         pending = Promise.all([
-          read<Product>("products", "select=id,brand,slug,name,size,short_description,long_description,main_image,stock_status,price&order=created_at.asc,id.asc"),
+          read<Product>("products", "select=id,brand,slug,name,name_ar,sku,size,short_description,short_description_ar,long_description,main_image,stock_status,price&order=created_at.asc,id.asc"),
           read<Category>("categories", "select=id,slug,name_en,is_active&is_active=eq.true&order=id"),
           read<Membership>("product_categories", "select=product_id,category_id&order=product_id,category_id"),
         ]).then(([products, categories, links]) => catalog(products, categories, links))

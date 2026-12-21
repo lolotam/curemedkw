@@ -22,6 +22,13 @@
 .fx-shop[data-tone="sand"] { --ink:#39271e; --action:#8a4018; --accent:#e99148; --paper:#fcf2e8; }
 .fx-shop[data-tone="leaf"] { --ink:#173e2b; --action:#326123; --accent:#8cbe35; --paper:#f1f7e8; }
 .fx-shop[data-tone="amber"] { --paper:#fff5e5; --action:#83410a; }
+.fx-shop[data-tone="cedar"] { --ink:#10362e; --action:#225b46; --accent:#79ad73; --paper:#edf7ef; }
+.fx-shop[data-tone="citrus"] { --ink:#22392e; --action:#21625a; --accent:#e1bd37; --paper:#fffae0; }
+.fx-shop[data-tone="rose"] { --ink:#472332; --action:#883b4b; --accent:#ed876e; --paper:#fff0ed; }
+.fx-shop[data-tone="lavender"] { --ink:#352948; --action:#55407c; --accent:#ab8fc9; --paper:#f6f1ff; }
+.fx-shop[data-tone="tea"] { --ink:#152d48; --action:#304875; --accent:#7691bf; --paper:#f0f4fc; }
+.fx-shop[data-tone="pure"] { --ink:#113651; --action:#165880; --accent:#5eaadc; --paper:#eff8fe; }
+.fx-shop[data-tone="crystal"] { --ink:#1e345c; --action:#3b5584; --accent:#98bada; --paper:#f1f6ff; }
 
 .fx-shop[data-campaign] .fx-hero { background:var(--paper); }
 .fx-shop[data-campaign] .fx-hero::after { display:none; }
@@ -142,4 +149,25 @@
   .fx-shop[data-campaign] .fx-hero-copy { padding-block:10px 24px; }
   .fx-shop--routine[data-campaign] .fx-hero-copy { padding-block:26px 0; }
   .fx-shop--quick[data-campaign] .fx-hero-copy { margin-block:20px; }
+}
+
+/* Fresh Air uses a botanical arch and a strip of full-colour contact prints. */
+.fx-shop[data-campaign="lafes"] .fx-hero-art { min-width:0; }
+.fx-shop[data-campaign="lafes"] .fx-art { aspect-ratio:16/9; }
+.fx-shop[data-campaign="lafes"] .fx-hero h1 { text-wrap:balance; font-size:clamp(26px,3vw,44px); }
+.fx-shop[data-campaign="lafes"] .fx-cta:not(.fx-cta--outline,.fx-cta--light) { border-radius:40px; }
+.fx-shop[data-campaign="lafes"] .fx-thumb img { object-fit:cover; }
+.fx-shop[data-campaign="lafes"] .campaign-highlights img { border-radius:50% 50% 12px 12px; }
+.fx-shop[data-campaign="lafes"] .campaign-caption { max-width:40ch; line-height:1.75; margin-top:18px; }
+.fx-shop--aqua[data-campaign="lafes"] .fx-hero {
+  background:linear-gradient(175deg,var(--paper) 0 85%,white 85.1%);
+}
+.fx-shop--aqua[data-campaign="lafes"] .fx-hero h1 { font-family:var(--fx-serif); font-weight:600; }
+.fx-shop--aqua[data-campaign="lafes"] .fx-art { border-radius:50% 50% 12px 12px / 22% 22% 12px 12px; }
+.fx-shop--aqua[data-campaign="lafes"] .fx-thumb { background:white; padding:3px; border-radius:12px; }
+.fx-shop--aqua[data-campaign="lafes"] .fx-thumb img { border-radius:8px; }
+.fx-shop--aqua[data-campaign="lafes"] .fx-hero-copy { padding-block:clamp(22px,4vw,54px); }
+@media(max-width:639px) {
+  .fx-shop--aqua[data-campaign="lafes"] .fx-hero-art { order:1; padding-bottom:0; }
+  .fx-shop[data-campaign="lafes"] .fx-hero h1 { text-wrap:pretty; }
 }

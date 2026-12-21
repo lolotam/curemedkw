@@ -86,20 +86,29 @@ export function productCanonicalPath(brandSlug: string, product: { slug?: string
 
 // Match whole amounts and units regardless of spacing, without treating 50ml as part of 150ml.
 function sizeTokens(text: string) {
-  const tokens = text.toLowerCase().match(/\d+(?:\.\d+)?|\p{L}+|\S/gu) ?? [];
+  const tokens = text.toLowerCase()
+    .replace(/(\d)\s*(?:caps?|capsules?)\b/g, "$1 capsules")
+    .replace(/(\d)\s*منديلًا(?=\s|$)/g, "$1 قطعة")
+    .match(/\d+(?:\.\d+)?|\p{L}+|\S/gu) ?? [];
   return tokens.map(token => token === "gm" ? "g" : token === "×" ? "x" : token);
 }
 
-export function productTitle(name: string, brand: string, size?: string) {
+export function productTitle(name: string, brand: string, size?: string, lang = "en", distinguishingSku?: string) {
   const variant = size?.trim();
   const words = sizeTokens(name);
   const pack = sizeTokens(variant || "");
   const hasSize = words.some((_, start) => pack.every((token, i) => words[start + i] === token));
-  return name + (variant && !hasSize ? " (" + variant + ")" : "") + " — " + brand + " | Curemed Kuwait";
+  const label = name + (variant && !hasSize ? " (" + variant + ")" : "")
+    + (distinguishingSku?.trim() ? " · " + distinguishingSku.trim() : "");
+  const suffix = lang === "ar" ? "كيورميد الكويت" : "Curemed Kuwait";
+  const normalizedName = name.toLowerCase().replaceAll("فليكستول", "فليكسيتول");
+  return label + (normalizedName.includes(brand.toLowerCase()) ? "" : " — " + brand) + " | " + suffix;
 }
 
 export interface ProductJsonLdInput {
   name: string;
+  alternateName?: string;
+  sku?: string;
   images: (string | null | undefined)[];
   description: string;
   brandName: string;
@@ -123,7 +132,10 @@ export function buildProductJsonLd(input: ProductJsonLdInput): Record<string, un
   return {
     "@context": "https://schema.org",
     "@type": "Product",
+    url: input.url,
     name: input.name,
+    ...(input.alternateName?.trim() && input.alternateName !== input.name ? { alternateName: input.alternateName } : {}),
+    ...(input.sku?.trim() ? { sku: input.sku.trim() } : {}),
     ...(images.length ? { image: images } : {}),
     description: input.description,
     brand: { "@type": "Brand", name: input.brandName },

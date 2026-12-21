@@ -1,5 +1,6 @@
 import { Link } from "react-router-dom";
 import { productCanonicalPath } from "@/lib/siteSeo";
+import { storefrontGallery, storefrontIdentity } from "@/lib/storefrontProduct";
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { Product } from "@/lib/db";
 import { BRANDS } from "@/lib/brands";
@@ -9,7 +10,8 @@ import { usePriceVisibility, useProductCardHover, DEFAULT_PRODUCT_CARD_HOVER } f
 import { AddToCartButton } from "@/components/site/AddToCartButton";
 
 
-export function ProductCard({ product, compact = false }: { product: Product; compact?: boolean }) {
+export function ProductCard({ product: saved, compact = false }: { product: Product; compact?: boolean }) {
+  const product = { ...saved, ...storefrontIdentity(saved.brand, saved.slug, saved.name, saved.nameAr, saved.size, saved.mainImage) };
   const { t, lang } = useI18n();
   const brand = BRANDS[product.brand];
   const { data: visibility } = usePriceVisibility();
@@ -26,7 +28,7 @@ export function ProductCard({ product, compact = false }: { product: Product; co
 
   // Build unique image list for hover effects
   const images = useMemo(() => {
-    const all = [product.mainImage, ...(product.gallery || [])].filter(Boolean) as string[];
+    const all = [product.mainImage, ...storefrontGallery(product.gallery)].filter(Boolean) as string[];
     return Array.from(new Set(all));
   }, [product.mainImage, product.gallery]);
 

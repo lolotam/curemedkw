@@ -54,6 +54,7 @@ export function LandingThemeCard({
   // A style the brand cannot use (saved before the brand was restricted)
   // renders as the default page; say so instead of showing an empty dropdown.
   const unavailable = !selected && theme ? findLandingTheme(theme) : null;
+  const unknown = !!theme && !selected && !unavailable;
 
   const setSection = (sectionId: string, urls: string[]) =>
     onAssetsChange({ ...assets, [sectionId]: urls });
@@ -73,11 +74,11 @@ export function LandingThemeCard({
       <div className="space-y-1.5">
         <Label className="text-xs">{tr("Page layout")}</Label>
         <Select
-          value={selected ? selected.id : DEFAULT_LANDING_THEME_OPTION}
+          value={unknown ? "" : selected?.id ?? DEFAULT_LANDING_THEME_OPTION}
           onValueChange={selectTheme}
         >
           <SelectTrigger aria-label={tr("Page layout")}>
-            <SelectValue />
+            <SelectValue placeholder={tr("Unrecognized layout")} />
           </SelectTrigger>
           <SelectContent>
             <SelectItem value={DEFAULT_LANDING_THEME_OPTION}>{tr("Default product page")}</SelectItem>
@@ -89,7 +90,9 @@ export function LandingThemeCard({
           </SelectContent>
         </Select>
         <p className="text-[11px] text-muted-foreground">
-          {selected
+          {unknown
+            ? tr("Open the latest editor to see this layout, or select a replacement.")
+            : selected
             ? landingThemeDescription(selected, lang)
             : tr("The standard two-column product page with gallery, price and details.")}
         </p>

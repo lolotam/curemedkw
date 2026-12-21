@@ -79,6 +79,7 @@ describe("Style column", () => {
   it.each([
     ["hartington", "Studio", "Care journal", "Essentials"],
     ["phytophar", "Spectrum", "Daily guide", "At a glance"],
+    ["lafes", "Fresh Air", "Care routine", "Quick shop"],
   ])("offers brand-specific single and bulk updates for %s", async (brand, first, routine, quick) => {
     const ids = ["item-a", "item-b"];
     const original = data.products;

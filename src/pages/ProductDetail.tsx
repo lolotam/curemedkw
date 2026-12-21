@@ -29,7 +29,8 @@ import {
   landingSize,
   resolveFlexitolVariant,
 } from "@/components/site/FlexitolLandingContent";
-import { findProductLandingTheme, resolveLandingAssets } from "@/lib/landingThemes";
+import { findProductLandingTheme, type LandingAssets } from "@/lib/landingThemes";
+import { storefrontProduct } from "@/lib/storefrontProduct";
 import { productLandingAssets } from "@/lib/productLandingAssets";
 
 export default function ProductDetail() {
@@ -38,7 +39,8 @@ export default function ProductDetail() {
   const { data: autoplayDefault } = useSiteSetting(GALLERY_AUTOPLAY_KEY, true);
   const brandKey = brandSlug ? slugToBrand(brandSlug) : null;
   const queryBrandKey = brandKey ?? "kapiva";
-  const { data: product, isLoading, isError, isSuccess } = useProduct(slug);
+  const { data: saved, isLoading, isError, isSuccess } = useProduct(slug);
+  const product = saved && storefrontProduct(saved);
   const { data: brandList = [] } = useProductsByBrand(queryBrandKey);
   const { data: visibility } = usePriceVisibility();
   const { data: ecommerceRaw, isSuccess: ecommerceKnown } = useSiteSetting<unknown>(ECOMMERCE_MODE_KEY, null);
@@ -86,9 +88,13 @@ export default function ProductDetail() {
   const priceHidden = !priceKnownPublic;
   const salesOpen = ecommerceKnown && canAdvertiseOffer(ecommerceRaw);
   const canonicalPath = productCanonicalPath(meta.slug, product);
+  const isAr = lang === "ar";
+  const displaySize = landingSize(product.size, lang);
   const productJsonLd = (name: string, images: string[], desc: string) =>
     buildProductJsonLd({
       name,
+      alternateName: isAr ? product.name : product.nameAr,
+      sku: product.sku,
       images,
       description: desc,
       brandName: meta.name,
@@ -99,24 +105,32 @@ export default function ProductDetail() {
     });
   const related = brandList.filter((p) => p.id !== product.id).slice(0, 4);
   const autoplay = galleryAutoplay(autoplayDefault, product.galleryAutoplay);
-  const images = galleryImages(product.mainImage, product.gallery);
-  const isAr = lang === "ar";
+  const landingTheme = findProductLandingTheme(product.landingTheme, product.brand);
+  const assets = productLandingAssets(landingTheme, product.brand, product.slug, product.landingAssets);
+  const classicLafes = product.brand === "lafes" && !landingTheme?.shopLayout;
+  const art: LandingAssets = classicLafes ? productLandingAssets(findProductLandingTheme("lafes_showcase", product.brand),
+    product.brand, product.slug, product.landingAssets) : {};
+  const images = galleryImages(product.mainImage, classicLafes
+    ? [...product.gallery, ...["hero", "highlights", "howToUse", "closing"].flatMap(key => art[key] ?? [])]
+    : product.gallery);
   const name = isAr && product.nameAr ? product.nameAr : product.name;
+  // Some distinct packs share the same translated name and size.
+  const sharedArabicName = isAr && brandList.some(other =>
+    other.id !== product.id && other.nameAr === name && other.size === product.size);
   const shortDesc =
     isAr && product.shortDescriptionAr ? product.shortDescriptionAr : product.shortDescription;
   const longDesc =
     isAr && product.longDescriptionAr ? product.longDescriptionAr : product.longDescription;
 
-  const landingTheme = findProductLandingTheme(product.landingTheme, product.brand);
   const variant = landingTheme?.id === "abc_botanical" && product.brand === "abc"
     ? "botanical"
     : landingTheme?.kapivaLayout ?? landingTheme?.shopLayout ?? resolveFlexitolVariant(landingTheme?.id, product.brand);
   const copy = (shortDesc || longDesc || "").toString();
-  const description = variant ? descriptionSnippet(copy) : copy;
+  const description = descriptionSnippet(copy) || (isAr ? name + " في كيورميد الكويت" : name + " at Curemed Kuwait");
   const seo = (
     <Seo
-      title={productTitle(name, meta.name, variant ? landingSize(product.size, lang) : product.size)}
-      description={(description || `${name} by ${meta.name}, available at Curemed Kuwait.`).replace(/\s+/g, " ").slice(0, 160)}
+      title={productTitle(name, isAr ? meta.nameAr : meta.name, displaySize, lang, sharedArabicName ? product.sku : undefined)}
+      description={description.slice(0, 160)}
       path={canonicalPath}
       image={product.mainImage}
       ogType="product"
@@ -129,7 +143,6 @@ export default function ProductDetail() {
   // renders. A Flexitol style additionally has to pass the local brand check
   // and is never handed to the legacy layout.
   if (landingTheme && variant) {
-    const assets = productLandingAssets(landingTheme, product.brand, product.slug, product.landingAssets);
     const cover = assets.hero?.[0];
     // Routine opens on the second image and keeps the first in the round pack inset.
     const packFirst = landingTheme.kapivaLayout === "routine";
@@ -170,7 +183,7 @@ export default function ProductDetail() {
             images={images}
             priceHidden={priceHidden}
             related={related}
-            assets={resolveLandingAssets(landingTheme, product.landingAssets)}
+            assets={assets}
           />
         </div>
       </SiteLayout>
@@ -265,16 +278,14 @@ export default function ProductDetail() {
             </div>
           )}
           <div className="mt-6 grid grid-cols-2 gap-3 text-sm">
-            <div className="rounded-lg bg-muted/50 p-3"><p className="text-muted-foreground text-xs">{t("product.size")}</p><p className="font-semibold mt-0.5 break-words">{product.size}</p></div>
+            {displaySize && <div className="rounded-lg bg-muted/50 p-3"><p className="text-muted-foreground text-xs">{t("product.size")}</p><p className="font-semibold mt-0.5 break-words">{displaySize}</p></div>}
             <div className="rounded-lg bg-muted/50 p-3"><p className="text-muted-foreground text-xs">{t("product.sku")}</p><p className="font-semibold mt-0.5 break-words">{product.sku}</p></div>
           </div>
           <div className="mt-8 space-y-6">
             <div><h3 className="font-semibold text-sm uppercase tracking-wider text-muted-foreground mb-3">{t("product.benefits")}</h3>
               <ul className="grid gap-2 sm:grid-cols-2">{benefits.map((b, i) => <li key={i} className="flex items-start gap-2 text-sm"><Check className="h-4 w-4 text-brand mt-0.5 shrink-0" /> <span>{b}</span></li>)}</ul></div>
-            <div><h3 className="font-semibold text-sm uppercase tracking-wider text-muted-foreground mb-3">{t("product.description")}</h3>
-              {product.brand === "kapiva"
-                ? <div className="text-sm text-foreground/80"><ProductDescription text={longDesc || ""} /></div>
-                : <p className="text-sm leading-relaxed text-foreground/80 whitespace-pre-line">{longDesc}</p>}
+            <div className="text-sm text-foreground/80"><h3 className="font-semibold uppercase tracking-wider text-muted-foreground mb-3">{t("product.description")}</h3>
+              <ProductDescription text={longDesc || ""} />
             </div>
             <div><h3 className="font-semibold text-sm uppercase tracking-wider text-muted-foreground mb-3">{t("product.ingredients")}</h3>
               <div className="flex flex-wrap gap-2">{ingredients.map((i, idx) => <span key={idx} className="text-xs px-2.5 py-1 rounded-full bg-muted">{i}</span>)}</div></div>
