@@ -2,7 +2,7 @@ import { DirectionProvider } from "@radix-ui/react-direction";
 import { useAdminText } from "@/lib/adminText";
 import { useRef, useState } from "react";
 import { Link, NavLink, Navigate, Outlet, useLocation, useNavigate } from "react-router-dom";
-import { LayoutDashboard, Package, Mail, MailCheck, Users, LogOut, ExternalLink, Image as ImageIcon, Sparkles, Tags, Tag, Flag, Star, ShoppingBag, Ticket, UserCog, Bell, Palette, ScrollText, Plug, Menu, X } from "lucide-react";
+import { LayoutDashboard, PanelsTopLeft, Package, Mail, MailCheck, Users, LogOut, ExternalLink, Image as ImageIcon, Sparkles, Tags, Tag, Flag, Star, ShoppingBag, Ticket, UserCog, Bell, Palette, ScrollText, Plug, Menu, X } from "lucide-react";
 import { adminLogout, useAdminSession } from "@/lib/admin";
 import { Button } from "@/components/ui/button";
 import { AdminPreferences } from "@/components/admin/AdminPreferences";
@@ -22,6 +22,7 @@ const NAV = [
   { to: "/admin/categories", icon: Tags, label: "Categories" },
   { to: "/admin/tags", icon: Tag, label: "Tags" },
   { to: "/admin/landing", icon: ImageIcon, label: "Landing Pages" },
+  { to: "/admin/page-styles", icon: PanelsTopLeft, label: "Page Styles" },
   { to: "/admin/models", icon: Sparkles, label: "AI Models" },
   { to: "/admin/reviews", icon: Star, label: "Reviews" },
   { to: "/admin/notifications", icon: Bell, label: "Notifications" },

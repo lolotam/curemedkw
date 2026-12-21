@@ -53,7 +53,7 @@ export function CouponInput({
             −KD {applied.discount.toFixed(2)}
           </span>
         </div>
-        <Button variant="ghost" size="icon" className="h-7 w-7" onClick={onRemove} aria-label="Remove coupon">
+        <Button type="button" variant="ghost" size="icon" className="h-7 w-7" onClick={onRemove} aria-label={t("coupon.remove") + " " + applied.coupon.code}>
           <X className="h-4 w-4" />
         </Button>
       </div>
@@ -65,6 +65,7 @@ export function CouponInput({
       <Input
         value={code}
         onChange={(e) => setCode(e.target.value.toUpperCase())}
+        aria-label={t("coupon.label")}
         placeholder={t("coupon.label")}
         className="flex-1"
         onKeyDown={(e) => {

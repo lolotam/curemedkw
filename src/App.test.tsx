@@ -3,6 +3,8 @@ import { transferableAbortController } from "node:util";
 
 // Exercise the actual route table with local stand-ins for data and the destination page.
 vi.mock("@/lib/db", () => ({
+  useSiteSetting: () => ({ data: "default" }),
+  useEcommerceGates: () => ({ showCart: true, canCheckout: true }),
   useLoaderPageEnabled: () => ({ data: true, isLoading: false }),
 }));
 vi.mock("@/components/site/BrandingHead", () => ({ BrandingHead: () => null }));

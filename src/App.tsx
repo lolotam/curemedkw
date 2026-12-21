@@ -22,6 +22,7 @@ const AboutUs = lazy(() => import("./pages/AboutUs"));
 const ContactUs = lazy(() => import("./pages/ContactUs"));
 const NotFound = lazy(() => import("./pages/NotFound"));
 
+const Cart = lazy(() => import("./pages/Cart"));
 const Checkout = lazy(() => import("./pages/Checkout"));
 const OrderConfirmation = lazy(() => import("./pages/OrderConfirmation"));
 const PaymentCallback = lazy(() => import("./pages/PaymentCallback"));
@@ -44,6 +45,7 @@ const AdminSubscribers = lazy(() => import("./pages/admin/AdminSubscribers"));
 const AdminLandingPages = lazy(() => import("./pages/admin/AdminLandingPages"));
 const AdminHomepageBuilder = lazy(() => import("./pages/admin/AdminHomepageBuilder"));
 const AdminLandingPageEditor = lazy(() => import("./pages/admin/AdminLandingPageEditor"));
+const AdminPageStyles = lazy(() => import("./pages/admin/AdminPageStyles"));
 const AdminModels = lazy(() => import("./pages/admin/AdminModels"));
 const AdminTags = lazy(() => import("./pages/admin/AdminTags"));
 const AdminFlags = lazy(() => import("./pages/admin/AdminFlags"));
@@ -98,7 +100,7 @@ const router = createBrowserRouter(createRoutesFromElements(
     <Route path="/curemed" element={<CuremedHome />} />
     <Route path="/about" element={<AboutUs />} />
     <Route path="/contact" element={<ContactUs />} />
-    <Route path="/cart" element={<Navigate to="/checkout" replace />} />
+    <Route path="/cart" element={<Cart />} />
     <Route path="/checkout" element={<Checkout />} />
     <Route path="/order-confirmation/:id" element={<OrderConfirmation />} />
     <Route path="/payment/callback" element={<PaymentCallback />} />
@@ -120,6 +122,7 @@ const router = createBrowserRouter(createRoutesFromElements(
       <Route path="landing/all" element={<AdminLandingPages />} />
       <Route path="landing/homepage" element={<AdminHomepageBuilder />} />
       <Route path="landing/:pageKey" element={<AdminLandingPageEditor />} />
+      <Route path="page-styles" element={<AdminPageStyles />} />
       <Route path="models" element={<AdminModels />} />
       <Route element={<AdminChannels section="Messages" />}>
         <Route path="messages" element={<AdminMessages />} />

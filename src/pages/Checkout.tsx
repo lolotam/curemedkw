@@ -1,5 +1,5 @@
-import { useState, useMemo } from "react";
-import { Link, Navigate, useNavigate } from "react-router-dom";
+import { useEffect, useState, useMemo } from "react";
+import { Link, Navigate } from "react-router-dom";
 import {
   ArrowLeft,
   Loader2,
@@ -13,7 +13,6 @@ import {
   Plus,
   Minus,
   Trash2,
-  Check,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -22,16 +21,17 @@ import { Textarea } from "@/components/ui/textarea";
 import { SiteLayout } from "@/components/site/SiteLayout";
 import { useCart } from "@/lib/cart";
 import { useI18n } from "@/lib/i18n";
-import { useCreateOrder, useProfile, useEcommerceGates } from "@/lib/db";
+import { useCreateOrder, useProfile, useEcommerceGates, useSiteSetting } from "@/lib/db";
 import { holdNotice } from "@/lib/ecommerceMode";
 import { useAuth } from "@/lib/auth";
-import { useEffect } from "react";
-import { CouponInput, type AppliedCoupon } from "@/components/site/CouponInput";
+import { useCartCoupon, saveCoupon } from "@/lib/useCartCoupon";
+import { PAGE_STYLE_KEYS, pageStyle } from "@/lib/pageStyles";
+import { CheckoutSteps, OrderLayout, OrderSummary } from "@/components/site/OrderLayout";
+import { CouponInput } from "@/components/site/CouponInput";
 import { COUNTRIES, findCountry, findGovernorate } from "@/lib/regionsData";
 import { cn } from "@/lib/utils";
 import { toast } from "sonner";
 import { logOperation } from "@/lib/logs";
-import { supabase } from "@/integrations/supabase/clientRuntime";
 import {
   ColorfulHeroBg,
   GlowCard,
@@ -48,7 +48,6 @@ import applePayLogo from "@/assets/payment/apple-pay.png";
 import googlePayLogo from "@/assets/payment/google-pay.png";
 
 
-const COUPON_KEY = "curemed.appliedCoupon";
 const KUWAIT_DIAL_CODE = "+965";
 
 function getKuwaitLocalPhone(value: string | null | undefined) {
@@ -58,17 +57,6 @@ function getKuwaitLocalPhone(value: string | null | undefined) {
 
 function formatKuwaitPhone(localPhone: string) {
   return `${KUWAIT_DIAL_CODE}${getKuwaitLocalPhone(localPhone)}`;
-}
-
-function loadCoupon(): AppliedCoupon | null {
-  try {
-    const raw = sessionStorage.getItem(COUPON_KEY);
-    return raw ? (JSON.parse(raw) as AppliedCoupon) : null;
-  } catch { return null; }
-}
-function saveCoupon(c: AppliedCoupon | null) {
-  if (c) sessionStorage.setItem(COUPON_KEY, JSON.stringify(c));
-  else sessionStorage.removeItem(COUPON_KEY);
 }
 
 interface CheckoutForm {
@@ -142,7 +130,9 @@ export default function Checkout() {
   const { items, subtotal, clear, setQuantity, remove } = useCart();
   const { t, lang } = useI18n();
   const { showCart, canCheckout, mode } = useEcommerceGates();
-  const navigate = useNavigate();
+  const setting = useSiteSetting<unknown>(PAGE_STYLE_KEYS.checkout, "default");
+  const design = pageStyle(setting.data);
+  const { applied, discount, total, updateCoupon } = useCartCoupon(subtotal);
   const createOrder = useCreateOrder();
   const { user } = useAuth();
   const { data: profile } = useProfile(user?.id);
@@ -152,8 +142,6 @@ export default function Checkout() {
     () => loadMethod() ?? "KNET",
   );
   const [redirecting, setRedirecting] = useState(false);
-  const [applied, setApplied] = useState<AppliedCoupon | null>(null);
-
   // Persist the form + selected method as the shopper edits them.
   useEffect(() => { saveForm(form); }, [form]);
   useEffect(() => {
@@ -175,17 +163,6 @@ export default function Checkout() {
     setMethods(list);
   }, []);
 
-
-  useEffect(() => { setApplied(loadCoupon()); }, []);
-  useEffect(() => {
-    if (applied && subtotal < applied.coupon.minOrderAmount) {
-      setApplied(null);
-      saveCoupon(null);
-    }
-  }, [subtotal, applied]);
-
-  const discount = applied ? Math.min(applied.discount, subtotal) : 0;
-  const total = Math.max(0, subtotal - discount);
 
   useEffect(() => {
     if (!profile) return;
@@ -227,7 +204,10 @@ export default function Checkout() {
   // reachable by a stale link or a bookmark. Send the visitor to the catalogue.
   if (!showCart) return <Navigate to="/curemed" replace />;
 
+  if (setting.isPending) return <SiteLayout><div role="status" className="min-h-80 animate-pulse bg-muted" /></SiteLayout>;
+
   if (items.length === 0) {
+    if (design !== "default") return <OrderLayout page="checkout" design={design} total={total} />;
     return (
       <SiteLayout>
         <section className="relative overflow-hidden py-24 md:py-32">
@@ -358,7 +338,236 @@ export default function Checkout() {
     }
   };
 
+  const contact = (
+    <div className="grid sm:grid-cols-2 gap-4">
+      <div className="sm:col-span-2">
+        <Label htmlFor="checkout-fullName">{t("checkout.fullName")} *</Label>
+        <Input
+          id="checkout-fullName"
+          value={form.customerName}
+          onChange={(e) => set("customerName", e.target.value)}
+          required
+          className="mt-1.5 h-11 rounded-xl bg-background/70 backdrop-blur focus-visible:ring-sky-500"
+        />
+      </div>
+      <div>
+        <Label htmlFor="checkout-email">{t("checkout.email")} *</Label>
+        <Input
+          id="checkout-email"
+          type="email"
+          value={form.customerEmail}
+          onChange={(e) => set("customerEmail", e.target.value)}
+          required
+          className="mt-1.5 h-11 rounded-xl bg-background/70 backdrop-blur focus-visible:ring-sky-500"
+        />
+      </div>
+      <div>
+        <Label htmlFor="checkout-phone">{t("checkout.phone")} *</Label>
+        <div dir="ltr" className="mt-1.5 flex h-11 overflow-hidden rounded-xl border border-input bg-background/70 backdrop-blur focus-within:ring-2 focus-within:ring-sky-500 focus-within:ring-offset-2">
+          <span className="flex items-center border-r border-border bg-muted/60 px-3 text-sm font-semibold text-muted-foreground">
+            {KUWAIT_DIAL_CODE}
+          </span>
+          <Input
+            id="checkout-phone"
+            type="tel"
+            inputMode="numeric"
+            maxLength={8}
+            pattern="[0-9]{8}"
+            value={form.customerPhone}
+            onChange={(e) => set("customerPhone", getKuwaitLocalPhone(e.target.value))}
+            required
+            className="h-full rounded-none border-0 bg-transparent focus-visible:ring-0 focus-visible:ring-offset-0"
+          />
+        </div>
+      </div>
+    </div>
+  );
 
+  const address = (
+    <div className="grid sm:grid-cols-2 gap-4">
+      <div>
+        <Label htmlFor="checkout-country">{t("checkout.country")} *</Label>
+        <select
+          id="checkout-country"
+          value={form.country}
+          onChange={(e) => onCountryChange(e.target.value)}
+          required
+          className="mt-1.5 flex h-11 w-full rounded-xl border border-input bg-background/70 backdrop-blur px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500"
+        >
+          <option value="">{t("checkout.countrySelect")}</option>
+          {COUNTRIES.map((c) => (
+            <option key={c.code} value={c.en}>
+              {lang === "ar" ? c.ar : c.en}
+            </option>
+          ))}
+        </select>
+      </div>
+      <div>
+        <Label htmlFor="checkout-governorate">{t("checkout.governorate")} *</Label>
+        <select
+          id="checkout-governorate"
+          value={form.governorate}
+          onChange={(e) => onGovChange(e.target.value)}
+          required
+          disabled={!selectedCountry}
+          className="mt-1.5 flex h-11 w-full rounded-xl border border-input bg-background/70 backdrop-blur px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500 disabled:opacity-60"
+        >
+          <option value="">{t("checkout.governorateSelect")}</option>
+          {govOptions.map((g) => (
+            <option key={g.en} value={g.en}>
+              {lang === "ar" ? g.ar : g.en}
+            </option>
+          ))}
+        </select>
+      </div>
+      <div>
+        <Label htmlFor="checkout-area">{t("checkout.area")} *</Label>
+        <select
+          id="checkout-area"
+          value={form.area}
+          onChange={(e) => set("area", e.target.value)}
+          required
+          disabled={!selectedGov}
+          className="mt-1.5 flex h-11 w-full rounded-xl border border-input bg-background/70 backdrop-blur px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500 disabled:opacity-60"
+        >
+          <option value="">{t("checkout.areaSelect")}</option>
+          {areaOptions.map((a) => (
+            <option key={a.en} value={a.en}>
+              {lang === "ar" ? a.ar : a.en}
+            </option>
+          ))}
+        </select>
+      </div>
+      <div>
+        <Label htmlFor="checkout-block">{t("checkout.block")} *</Label>
+        <Input
+          id="checkout-block"
+          value={form.block}
+          onChange={(e) => set("block", e.target.value)}
+          required
+          className="mt-1.5 h-11 rounded-xl bg-background/70 backdrop-blur focus-visible:ring-emerald-500"
+        />
+      </div>
+      <div>
+        <Label htmlFor="checkout-street">{t("checkout.street")} *</Label>
+        <Input
+          id="checkout-street"
+          value={form.street}
+          onChange={(e) => set("street", e.target.value)}
+          required
+          className="mt-1.5 h-11 rounded-xl bg-background/70 backdrop-blur focus-visible:ring-emerald-500"
+        />
+      </div>
+      <div className="sm:col-span-2">
+        <Label htmlFor="checkout-building">{t("checkout.building")}{isKuwait && " *"}</Label>
+        <Input
+          id="checkout-building"
+          value={form.building}
+          onChange={(e) => set("building", e.target.value)}
+          required={isKuwait}
+          className="mt-1.5 h-11 rounded-xl bg-background/70 backdrop-blur focus-visible:ring-emerald-500"
+        />
+      </div>
+      <div className="sm:col-span-2">
+        <Label htmlFor="checkout-addressLine">{t("checkout.addressLine")}</Label>
+        <Input
+          id="checkout-addressLine"
+          value={form.addressLine}
+          onChange={(e) => set("addressLine", e.target.value)}
+          placeholder={t("checkout.addressLinePh")}
+          className="mt-1.5 h-11 rounded-xl bg-background/70 backdrop-blur focus-visible:ring-emerald-500"
+        />
+      </div>
+      <div className="sm:col-span-2">
+        <Label htmlFor="checkout-notes">{t("checkout.notes")}</Label>
+        <Textarea
+          id="checkout-notes"
+          rows={3}
+          value={form.notes}
+          onChange={(e) => set("notes", e.target.value)}
+          className="mt-1.5 rounded-xl bg-background/70 backdrop-blur focus-visible:ring-emerald-500"
+        />
+      </div>
+    </div>
+  );
+
+  const payment = (
+    <>
+      <p className="text-xs text-muted-foreground mb-4 leading-relaxed">
+        {t("checkout.paymentDesc")}
+      </p>
+      <div className="space-y-3">
+        {methods.map((m) => (
+          <MethodRow
+            key={m.method}
+            selected={onlineMethod === m.method}
+            onSelect={() => setOnlineMethod(m.method)}
+            logo={m.logo}
+            title={t(m.labelKey)}
+            currency={t("checkout.currency")}
+          />
+        ))}
+      </div>
+    </>
+  );
+
+  const coupon = (
+    <CouponInput
+      subtotal={subtotal}
+      applied={applied}
+      onApply={updateCoupon}
+      onRemove={() => updateCoupon(null)}
+    />
+  );
+  const hold = !canCheckout && (
+    <p className="mt-4 rounded-lg border border-amber-300/70 bg-amber-50 px-3 py-2.5 text-xs text-amber-900 dark:border-amber-500/30 dark:bg-amber-950/40 dark:text-amber-100">
+      {holdNotice(mode, lang)}
+    </p>
+  );
+  const payButton = (
+    <Button
+      type="submit"
+      size="lg"
+      disabled={!canCheckout || createOrder.isPending || redirecting}
+      className={cn(
+        "mt-6 w-full rounded-full font-semibold text-white",
+        "bg-gradient-to-r from-sky-500 via-violet-500 to-pink-500",
+        "shadow-lg shadow-violet-500/30 hover:shadow-violet-500/60",
+        "transition-all duration-300 hover:scale-[1.02]",
+      )}
+    >
+      {(createOrder.isPending || redirecting) && (
+        <Loader2 className="h-4 w-4 mr-2 animate-spin" />
+      )}
+      {!createOrder.isPending && !redirecting && <Sparkles className="h-4 w-4 mr-2" />}
+      {redirecting
+        ? t("checkout.redirecting")
+        : createOrder.isPending
+          ? t("checkout.creatingPayment")
+          : t("checkout.payNow")}
+    </Button>
+  );
+
+  if (design !== "default") {
+    return (
+      <OrderLayout page="checkout" design={design} total={total}>
+        <CheckoutSteps
+          key={design}
+          design={design}
+          contact={contact}
+          address={address}
+          payment={payment}
+          onSubmit={submit}
+          summary={(ready) => (
+            <OrderSummary total={total} discount={discount} coupon={coupon}>
+              {hold}
+              {ready && payButton}
+            </OrderSummary>
+          )}
+        />
+      </OrderLayout>
+    );
+  }
 
   return (
     <SiteLayout>
@@ -391,45 +600,7 @@ export default function Checkout() {
                 variant="sky"
                 title={t("checkout.contact")}
               >
-                <div className="grid sm:grid-cols-2 gap-4">
-                  <div className="sm:col-span-2">
-                    <Label>{t("checkout.fullName")} *</Label>
-                    <Input
-                      value={form.customerName}
-                      onChange={(e) => set("customerName", e.target.value)}
-                      required
-                      className="mt-1.5 h-11 rounded-xl bg-background/70 backdrop-blur focus-visible:ring-sky-500"
-                    />
-                  </div>
-                  <div>
-                    <Label>{t("checkout.email")} *</Label>
-                    <Input
-                      type="email"
-                      value={form.customerEmail}
-                      onChange={(e) => set("customerEmail", e.target.value)}
-                      required
-                      className="mt-1.5 h-11 rounded-xl bg-background/70 backdrop-blur focus-visible:ring-sky-500"
-                    />
-                  </div>
-                  <div>
-                    <Label>{t("checkout.phone")} *</Label>
-                    <div className="mt-1.5 flex h-11 overflow-hidden rounded-xl border border-input bg-background/70 backdrop-blur focus-within:ring-2 focus-within:ring-sky-500 focus-within:ring-offset-2">
-                      <span className="flex items-center border-r border-border bg-muted/60 px-3 text-sm font-semibold text-muted-foreground">
-                        {KUWAIT_DIAL_CODE}
-                      </span>
-                      <Input
-                        type="tel"
-                        inputMode="numeric"
-                        maxLength={8}
-                        pattern="[0-9]{8}"
-                        value={form.customerPhone}
-                        onChange={(e) => set("customerPhone", getKuwaitLocalPhone(e.target.value))}
-                        required
-                        className="h-full rounded-none border-0 bg-transparent focus-visible:ring-0 focus-visible:ring-offset-0"
-                      />
-                    </div>
-                  </div>
-                </div>
+                {contact}
               </SectionCard>
             </Reveal>
 
@@ -440,104 +611,7 @@ export default function Checkout() {
                 variant="emerald"
                 title={t("checkout.address")}
               >
-                <div className="grid sm:grid-cols-2 gap-4">
-                  <div>
-                    <Label>{t("checkout.country")} *</Label>
-                    <select
-                      value={form.country}
-                      onChange={(e) => onCountryChange(e.target.value)}
-                      required
-                      className="mt-1.5 flex h-11 w-full rounded-xl border border-input bg-background/70 backdrop-blur px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500"
-                    >
-                      <option value="">{t("checkout.countrySelect")}</option>
-                      {COUNTRIES.map((c) => (
-                        <option key={c.code} value={c.en}>
-                          {lang === "ar" ? c.ar : c.en}
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-                  <div>
-                    <Label>{t("checkout.governorate")} *</Label>
-                    <select
-                      value={form.governorate}
-                      onChange={(e) => onGovChange(e.target.value)}
-                      required
-                      disabled={!selectedCountry}
-                      className="mt-1.5 flex h-11 w-full rounded-xl border border-input bg-background/70 backdrop-blur px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500 disabled:opacity-60"
-                    >
-                      <option value="">{t("checkout.governorateSelect")}</option>
-                      {govOptions.map((g) => (
-                        <option key={g.en} value={g.en}>
-                          {lang === "ar" ? g.ar : g.en}
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-                  <div>
-                    <Label>{t("checkout.area")} *</Label>
-                    <select
-                      value={form.area}
-                      onChange={(e) => set("area", e.target.value)}
-                      required
-                      disabled={!selectedGov}
-                      className="mt-1.5 flex h-11 w-full rounded-xl border border-input bg-background/70 backdrop-blur px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500 disabled:opacity-60"
-                    >
-                      <option value="">{t("checkout.areaSelect")}</option>
-                      {areaOptions.map((a) => (
-                        <option key={a.en} value={a.en}>
-                          {lang === "ar" ? a.ar : a.en}
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-                  <div>
-                    <Label>{t("checkout.block")} *</Label>
-                    <Input
-                      value={form.block}
-                      onChange={(e) => set("block", e.target.value)}
-                      required
-                      className="mt-1.5 h-11 rounded-xl bg-background/70 backdrop-blur focus-visible:ring-emerald-500"
-                    />
-                  </div>
-                  <div>
-                    <Label>{t("checkout.street")} *</Label>
-                    <Input
-                      value={form.street}
-                      onChange={(e) => set("street", e.target.value)}
-                      required
-                      className="mt-1.5 h-11 rounded-xl bg-background/70 backdrop-blur focus-visible:ring-emerald-500"
-                    />
-                  </div>
-                  <div className="sm:col-span-2">
-                    <Label htmlFor="checkout-building">{t("checkout.building")}{isKuwait && " *"}</Label>
-                    <Input
-                      id="checkout-building"
-                      value={form.building}
-                      onChange={(e) => set("building", e.target.value)}
-                      required={isKuwait}
-                      className="mt-1.5 h-11 rounded-xl bg-background/70 backdrop-blur focus-visible:ring-emerald-500"
-                    />
-                  </div>
-                  <div className="sm:col-span-2">
-                    <Label>{t("checkout.addressLine")}</Label>
-                    <Input
-                      value={form.addressLine}
-                      onChange={(e) => set("addressLine", e.target.value)}
-                      placeholder={t("checkout.addressLinePh")}
-                      className="mt-1.5 h-11 rounded-xl bg-background/70 backdrop-blur focus-visible:ring-emerald-500"
-                    />
-                  </div>
-                  <div className="sm:col-span-2">
-                    <Label>{t("checkout.notes")}</Label>
-                    <Textarea
-                      rows={3}
-                      value={form.notes}
-                      onChange={(e) => set("notes", e.target.value)}
-                      className="mt-1.5 rounded-xl bg-background/70 backdrop-blur focus-visible:ring-emerald-500"
-                    />
-                  </div>
-                </div>
+                {address}
               </SectionCard>
             </Reveal>
           </div>
@@ -552,21 +626,7 @@ export default function Checkout() {
                 variant="amber"
                 title={t("checkout.payment")}
               >
-                <p className="text-xs text-muted-foreground mb-4 leading-relaxed">
-                  {t("checkout.paymentDesc")}
-                </p>
-                <div className="space-y-3">
-                  {methods.map((m) => (
-                    <MethodRow
-                      key={m.method}
-                      selected={onlineMethod === m.method}
-                      onSelect={() => setOnlineMethod(m.method)}
-                      logo={m.logo}
-                      title={t(m.labelKey)}
-                      currency={t("checkout.currency")}
-                    />
-                  ))}
-                </div>
+                {payment}
               </SectionCard>
             </Reveal>
 
@@ -648,12 +708,7 @@ export default function Checkout() {
                 )}
 
                 <div className="mb-4">
-                  <CouponInput
-                    subtotal={subtotal}
-                    applied={applied}
-                    onApply={(a) => { setApplied(a); saveCoupon(a); }}
-                    onRemove={() => { setApplied(null); saveCoupon(null); }}
-                  />
+                  {coupon}
                 </div>
 
                 <div className="space-y-3 text-sm border-t border-border/60 pt-4">
@@ -680,33 +735,8 @@ export default function Checkout() {
                   </div>
                 </div>
 
-                {!canCheckout && (
-                  <p className="mt-4 rounded-lg border border-amber-300/70 bg-amber-50 px-3 py-2.5 text-xs text-amber-900 dark:border-amber-500/30 dark:bg-amber-950/40 dark:text-amber-100">
-                    {holdNotice(mode, lang)}
-                  </p>
-                )}
-
-                <Button
-                  type="submit"
-                  size="lg"
-                  disabled={!canCheckout || createOrder.isPending || redirecting}
-                  className={cn(
-                    "mt-6 w-full rounded-full font-semibold text-white",
-                    "bg-gradient-to-r from-sky-500 via-violet-500 to-pink-500",
-                    "shadow-lg shadow-violet-500/30 hover:shadow-violet-500/60",
-                    "transition-all duration-300 hover:scale-[1.02]",
-                  )}
-                >
-                  {(createOrder.isPending || redirecting) && (
-                    <Loader2 className="h-4 w-4 mr-2 animate-spin" />
-                  )}
-                  {!createOrder.isPending && !redirecting && <Sparkles className="h-4 w-4 mr-2" />}
-                  {redirecting
-                    ? t("checkout.redirecting")
-                    : createOrder.isPending
-                      ? t("checkout.creatingPayment")
-                      : t("checkout.payNow")}
-                </Button>
+                {hold}
+                {payButton}
               </GlowCard>
             </Reveal>
           </aside>
