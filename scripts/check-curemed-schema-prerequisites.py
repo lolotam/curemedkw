@@ -10,6 +10,8 @@ import subprocess
 INVENTORY = "docs/releases/curemed-schema-20261219c.json"
 INVENTORY_SHA256 = "f898eb5f53d245d4434d217cdbc5d7e848e5c309e5c4a9bce5044e9c0a3cc82f"
 MIGRATION_COUNT = 35
+SANDBOX_SQL = "supabase/sandbox/shipa/20261221000200_shipa_sandbox_webhooks.sql"
+SANDBOX_SHA256 = "cd7fa3a6ac4223afad9e0881dbbde850e7a2d140707f3894dd7a672cb2409910"
 FILENAME = re.compile(r"[0-9]{14}_[a-z0-9_]+\.sql\Z")
 CONTAINER = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,199}\Z")
 
@@ -62,9 +64,12 @@ def read_payment_guards(container):
 
 
 def verify_prerequisites(repo, manifest, container, read_ledger=read_live_ledger, read_guards=read_payment_guards):
+    workers = {"shipa-sync", "shipa-webhook"}.intersection(manifest.get("deployFunctions", []))
+    if workers and (manifest.get("environment") != "sandbox" or len(workers) != 2):
+        raise SchemaReadinessError("sandbox_workers_require_isolation")
     config = manifest.get("schemaPrerequisites")
     if config is None:
-        if {"shipa-admin", "curemed-higgsfield", "product-atlas"}.intersection(manifest.get("deployFunctions", [])):
+        if workers or {"shipa-admin", "curemed-higgsfield", "product-atlas"}.intersection(manifest.get("deployFunctions", [])):
             raise SchemaReadinessError("schema_prerequisite_declaration_required")
         return {"required": False, "schemaReady": None, "databaseRead": False}
     if not isinstance(config, dict) or config != {"inventory": INVENTORY}:
@@ -98,9 +103,20 @@ def verify_prerequisites(repo, manifest, container, read_ledger=read_live_ledger
         observed[row["filename"]] = row["checksum"]
     if observed != expected:
         raise SchemaReadinessError("schema_not_ready")
+    if workers:
+        # The Sandbox overlay is deliberately outside the production migration glob.
+        name = Path(SANDBOX_SQL).name
+        try:
+            source = (repo / SANDBOX_SQL).read_bytes()
+            overlay = read_ledger(container, [name])
+        except Exception:
+            raise SchemaReadinessError("sandbox_schema_unavailable") from None
+        if (hashlib.sha256(source).hexdigest() != SANDBOX_SHA256
+                or overlay != [{"filename": name, "checksum": SANDBOX_SHA256}]):
+            raise SchemaReadinessError("sandbox_schema_not_ready")
     if not read_guards(container):
         raise SchemaReadinessError("payment_guards_not_ready")
-    return {"required": True, "schemaReady": True, "verifiedMigrations": len(expected),
+    return {"required": True, "schemaReady": True, "verifiedMigrations": len(expected) + int(bool(workers)),
             "databaseRead": True, "schemaActivated": False}
 
 

@@ -35,6 +35,10 @@ verify_jwt = false
 [functions.shipa-sync]
 verify_jwt = false
 
+# Isolated Sandbox only. Shipa supplies X-Secret instead of a Supabase JWT.
+[functions.shipa-webhook]
+verify_jwt = false
+
 [functions.whatsapp-inbox]
 verify_jwt = false
 

@@ -447,7 +447,14 @@ export function parseShipaOrderStory(
     const record = isPlainRecord(entry) ? entry : null;
     if (record === null) return INVALID_RESPONSE;
     const status = readField(record, "status", readStatus);
-    const statusCode = readField(record, "statusCode", readStatus);
+    const statusCode = readField(record, "statusCode", (raw) => {
+      if (typeof raw === "number") {
+        return Number.isSafeInteger(raw) && raw >= 0 ? String(raw) : null;
+      }
+      return typeof raw === "string" && /^\d{1,15}$/.test(raw)
+        ? String(Number(raw))
+        : readStatus(raw);
+    });
     const date = readField(record, "date", finiteNumber);
     if (!status.valid || !statusCode.valid || !date.valid) {
       return INVALID_RESPONSE;

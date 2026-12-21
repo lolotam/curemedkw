@@ -51,10 +51,8 @@ type SyncError =
   | "non_sandbox_shipment"
   | "credential_unavailable"
   | "credential_changed"
-  | "reference_mismatch"
   | "invalid_observation"
   | "sync_unavailable"
-  | `detail_${ShipaFailureCode}`
   | `story_${ShipaFailureCode}`;
 
 type Outcome =
@@ -188,21 +186,12 @@ async function observe(
     deadlineMs: PROVIDER_TIMEOUT_MS,
     fetchImpl: options.fetchImpl,
   });
-  const detail = await shipa.getOrderDetail(customer_ref);
-  if (!detail.ok) return failure(`detail_${detail.code}`);
-  if (
-    detail.data.shipaRef !== shipa_ref ||
-    detail.data.customerRef !== customer_ref
-  ) {
-    return failure("reference_mismatch");
-  }
-
-  const story = await shipa.getOrderStory(customer_ref);
+  // Customer references may match the first of several orders. The storage
+  // transaction rechecks the binding and projects only dated Story codes.
+  const story = await shipa.getOrderStory(shipa_ref);
   if (!story.ok) return failure(`story_${story.code}`);
 
-  const status = detail.data.status;
   if (
-    !isTrackingText(status) ||
     story.data.some((entry) =>
       !isTrackingText(entry.status) || !isTrackingText(entry.statusCode)
     )
@@ -213,7 +202,7 @@ async function observe(
     observation: {
       shipaRef: shipa_ref,
       customerRef: customer_ref,
-      status,
+      status: null,
       story: story.data,
       tracking: null,
     },

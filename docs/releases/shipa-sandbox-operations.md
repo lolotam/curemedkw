@@ -1,5 +1,7 @@
 # Shipa Sandbox operations — Heavy
 
+The steps below describe the December 17 polling release. Use the [December 21 webhook and Story rollout](shipa-sandbox-webhooks.md) for current code, including the paired database overlay, fallback frequency and stale threshold.
+
 Owner selection: Heavy, separate branch, local verification and GET access to the previous Sandbox booking only. Sol implementation and Astra debate. No deployment, Live activation, new provider booking, payment, or customer contact in this task.
 
 ## Operator flow

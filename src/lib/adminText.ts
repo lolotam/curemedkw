@@ -292,7 +292,7 @@ const arabic: Readonly<Record<string, string>> = {
   "Select a conversation to read its messages.": "اختر محادثة لقراءة الرسائل.",
   "Write a notification for the selected user.": "اكتب إشعارًا للمستخدم المحدد.",
   "Appears on the home and brand pages carousel": "يظهر في شرائح الصفحة الرئيسية وصفحات العلامات",
-  "Unshipped includes earlier paid orders without an accepted booking, excluding cancelled and delivered orders. Stale includes missed hourly updates and open shipments older than 48 hours.": "تشمل الطلبات غير المشحونة الطلبات المدفوعة دون حجز مقبول باستثناء الملغاة والمسلّمة. تشمل الشحنات المتأخرة ما فاته التحديث كل ساعة أو ظل مفتوحًا لأكثر من ٤٨ ساعة.",
+  "Unshipped includes earlier paid orders without an accepted booking, excluding cancelled and delivered orders. Stale includes shipments without an update for 7 hours and open shipments older than 48 hours.": "تشمل الطلبات غير المشحونة الطلبات المدفوعة دون حجز مقبول باستثناء الملغاة والمسلّمة. تشمل الشحنات المتأخرة ما مرّت عليه ٧ ساعات دون تحديث أو ظل مفتوحًا لأكثر من ٤٨ ساعة.",
   "The release mode is controlled by the operator. Order Inbox always receives mail through Resend.": "يتحكم مسؤول التشغيل في وضع الإصدار. يستقبل صندوق الطلبات البريد دائمًا عبر Resend.",
   "Inbox": "الوارد",
   "Sent": "المرسل",

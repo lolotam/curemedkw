@@ -42,7 +42,7 @@ import {
   SHIPA_TEST_DISPATCH_INPUT,
   SHIPA_TEST_LIVE_DISPATCH_INPUT,
 } from "./shipa-dispatch-fixtures.ts";
-import { LIVE_ORIGIN, SANDBOX_ORIGIN } from "./shipa-fixtures.ts";
+import { createFakeFetch, LIVE_ORIGIN, SANDBOX_ORIGIN } from "./shipa-fixtures.ts";
 
 interface Harness {
   readonly client: FakeShipaSubmissionRpcClient;
@@ -635,4 +635,19 @@ Deno.test("refuses extra paid, actor or draft authority before loading a key", a
     assertEquals(client.calls.length, 0);
     assertEquals(provider.requests.length, 0);
   }
+});
+
+Deno.test("lost response after acceptance records one uncertain submission and never posts a duplicate", async () => {
+  const accepted: string[] = [];
+  const provider = createFakeFetch((request) => {
+    accepted.push(JSON.parse(request.body!).customerRef);
+    throw new TypeError("Response lost after acceptance");
+  });
+  const { dispatcher, client } = await createHarness({ provider, summary: UNCERTAIN_SUMMARY });
+  const outcome = await dispatcher.processShipment(SHIPA_TEST_DISPATCH_INPUT);
+  assertEquals(outcome.status, "uncertain");
+  assertEquals(client.calls[3].fn, "shipa_complete");
+  assertEquals((client.calls[3].args._result as { outcome: string }).outcome, "uncertain");
+  assertEquals(accepted, [createTestDraft().customerRef]);
+  assertEquals(provider.requests.length, 1);
 });

@@ -157,7 +157,7 @@ export function ShipaOperations({
         ) : (
           <section className="rounded-2xl border bg-card p-5 sm:p-6">
             <h3 className="font-semibold">{tr("Daily Sandbox report")}</h3>
-            <p className="my-2 text-sm">{tr("Unshipped includes earlier paid orders without an accepted booking, excluding cancelled and delivered orders. Stale includes missed hourly updates and open shipments older than 48 hours.")}</p>
+            <p className="my-2 text-sm">{tr("Unshipped includes earlier paid orders without an accepted booking, excluding cancelled and delivered orders. Stale includes shipments without an update for 7 hours and open shipments older than 48 hours.")}</p>
             <Button variant="outline" type="button" onClick={() => selectMetric("unshipped")}>
               {tr("Review unshipped orders")}
             </Button>
