@@ -36,7 +36,7 @@ interface HarnessOverrides {
   due?: unknown;
   environment?: string;
   fingerprint?: string;
-  detail?: Record<string, unknown>;
+  history?: unknown;
   storyError?: boolean;
   firstFinish?: false | "error";
 }
@@ -109,10 +109,10 @@ async function harness(overrides: HarnessOverrides = {}) {
         return Promise.resolve(
           overrides.storyError
             ? new Response("private provider error", { status: 503 })
-            : Response.json(story),
+            : Response.json(overrides.history ?? story),
         );
       }
-      return Promise.resolve(Response.json({ ...detail, ...overrides.detail }));
+      throw new Error("unexpected non-Story request");
     },
   });
 
@@ -173,7 +173,7 @@ Deno.test("sync refuses oversized, duplicate and malformed candidate lists befor
   }
 });
 
-Deno.test("sync decrypts only the sandbox credential and records detail and story with the claimed lease", async () => {
+Deno.test("sync decrypts only the sandbox credential and records Story by immutable Shipa reference with the claimed lease", async () => {
   const { handler, adminChecks, rpcCalls, requests } = await harness();
   const response = await handler(request());
   assertEquals(response.status, 200);
@@ -206,7 +206,7 @@ Deno.test("sync decrypts only the sandbox credential and records detail and stor
         _observation: {
           shipaRef: detail.shipaRef,
           customerRef: detail.customerRef,
-          status: detail.status,
+          status: null,
           story,
           tracking: null,
         },
@@ -216,12 +216,7 @@ Deno.test("sync decrypts only the sandbox credential and records detail and stor
   ]);
   assertEquals(requests, [
     {
-      originAndPath: `${SHIPA_BASE_URLS.sandbox}/orders/cm-order-1`,
-      method: "GET",
-      signal: true,
-    },
-    {
-      originAndPath: `${SHIPA_BASE_URLS.sandbox}/orders/cm-order-1/story`,
+      originAndPath: `${SHIPA_BASE_URLS.sandbox}/orders/SR-1/story`,
       method: "GET",
       signal: true,
     },
@@ -233,20 +228,9 @@ Deno.test("sync finishes invalid candidates with fixed error codes and no observ
     const [overrides, error, providerCalls, credentialRead] of [
       [{ environment: "live" }, "non_sandbox_shipment", 0, false],
       [{ fingerprint: "b".repeat(64) }, "credential_changed", 0, true],
-      [
-        { detail: { customerRef: "wrong-customer" } },
-        "reference_mismatch",
-        1,
-        true,
-      ],
-      [
-        { detail: { shipaRef: "wrong-shipa-ref" } },
-        "reference_mismatch",
-        1,
-        true,
-      ],
-      [{ storyError: true }, "story_server_error", 2, true],
-      [{ detail: { status: "status\u0000" } }, "invalid_observation", 2, true],
+      [{ storyError: true }, "story_server_error", 1, true],
+      [{ history: [{ status: "bad\u0000" }] }, "invalid_observation", 1, true],
+      [{ history: [{ statusCode: -1 }] }, "story_invalid_response", 1, true],
     ] as const
   ) {
     const { handler, rpcCalls, requests } = await harness(overrides);
@@ -296,4 +280,19 @@ Deno.test("sync continues processing after a stale lease or an unconfirmed finis
       [leaseId, secondCandidate.lease_id],
     );
   }
+});
+
+Deno.test("Story normalizes numeric codes without assigning meanings to unknown codes", async () => {
+  const history = [{ statusCode: 19 }, { statusCode: "019" }, {
+    statusCode: "ZZ",
+  }];
+  const { handler, rpcCalls, requests } = await harness({ history });
+  await handler(request());
+  assertEquals(requests.length, 1);
+  const saved = rpcCalls.at(-1)?.args._observation as {
+    story: { statusCode: string }[];
+    status: null;
+  };
+  assertEquals(saved.story.map((s) => s.statusCode), ["19", "19", "ZZ"]);
+  assertEquals(saved.status, null);
 });

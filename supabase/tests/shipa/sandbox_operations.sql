@@ -85,7 +85,7 @@ BEGIN
     (SELECT provider_status FROM public.shipments WHERE id=sid)<>'CONFIRMED' THEN RAISE EXCEPTION 'duplicate or regression'; END IF;
   UPDATE private.shipa_poll SET due_at=now()-interval '1 minute';
   token:=(public.shipa_sandbox_due(actor)#>>'{0,lease_id}')::uuid;
-  obs:=obs||'{"status":"DELIVERED","story":[{"date":1800000000,"status":"Scheduled For Pickup","statusCode":"4"}]}'::jsonb;
+  obs:=obs||'{"status":"DELIVERED","story":[{"date":1800000000,"status":"Delivered","statusCode":"19"}]}'::jsonb;
   IF NOT public.shipa_sandbox_finish(sid,token,actor,obs,NULL) THEN RAISE EXCEPTION 'terminal finish'; END IF;
   IF (SELECT provider_status FROM public.shipments WHERE id=sid)<>'DELIVERED' OR
     (SELECT count(*) FROM private.shipa_mock_notice)<>4 THEN RAISE EXCEPTION 'equal-time progress'; END IF;

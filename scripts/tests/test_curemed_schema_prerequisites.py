@@ -57,7 +57,17 @@ class SchemaPrerequisiteTests(unittest.TestCase):
     def test_shipa_sandbox_manifest_uses_current_inventory_without_studio_functions(self):
         self.manifest = json.loads((ROOT / "ops/shipa-sync.sandbox.manifest.example.json").read_bytes())
         self.assertTrue({"curemed-higgsfield", "product-atlas"}.isdisjoint(self.manifest["deployFunctions"]))
-        self.assertTrue(self.verify()["schemaReady"])
+        overlay = self.repo / checks.SANDBOX_SQL
+        overlay.parent.mkdir(parents=True, exist_ok=True)
+        overlay.write_bytes((ROOT / checks.SANDBOX_SQL).read_bytes().replace(b"\r\n", b"\n"))
+        self.reader.side_effect = [self.rows, []]
+        with self.assertRaisesRegex(checks.SchemaReadinessError, "sandbox_schema_not_ready"):
+            self.verify()
+        self.reader.side_effect = [self.rows, [{"filename": overlay.name, "checksum": checks.SANDBOX_SHA256}]]
+        self.assertEqual(self.verify()["verifiedMigrations"], 36)
+        self.manifest["environment"] = "production"
+        with self.assertRaisesRegex(checks.SchemaReadinessError, "sandbox_workers_require_isolation"):
+            self.verify()
 
     def test_previous_inventory_declaration_is_refused_before_database_read(self):
         self.manifest["schemaPrerequisites"]["inventory"] = "docs/releases/curemed-schema-20261219b.json"

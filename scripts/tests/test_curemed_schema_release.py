@@ -19,6 +19,13 @@ class SchemaReleaseTests(unittest.TestCase):
         sources = json.loads((REPO / release.SOURCES).read_text(encoding="utf-8"))
         paths = release.OWN_PATHS | {x["path"] for x in sources["paths"]}
         cls.files = {p: (REPO / p).read_bytes().replace(b"\r\n", b"\n") for p in paths}
+        # The Kuwait address rollout changed these two operational tests.
+        # Reconstruct the November proof from its recorded Git blobs.
+        # The verifier still checks the original hashes and byte counts.
+        for name in ("integrity.sql", "submission.sql"):
+            path = "supabase/tests/shipa/" + name
+            blob = next(x["gitBlob"] for x in sources["paths"] if x["path"] == path)
+            cls.files[path] = subprocess.check_output(["git", "cat-file", "blob", blob], cwd=REPO)
         cls.migration = sources["paths"][0]["path"]
 
     def setUp(self):

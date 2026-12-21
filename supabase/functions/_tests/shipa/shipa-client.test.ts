@@ -560,3 +560,34 @@ Deno.test("refuses a tracking position outside the coordinate bounds", async () 
     code: "invalid_response",
   });
 });
+
+Deno.test("Sandbox simulation: provider accepted a timed-out create, explicit identical replay resolves the original reference", async () => {
+  const accepted = new Map<string, string>();
+  const fake = createFakeFetch((req) => {
+    const ref = JSON.parse(req.body!).customerRef;
+    if (!accepted.has(ref)) {
+      accepted.set(ref, "SB-idempotent");
+      return stallingBodyResponse(req.signal);
+    }
+    return jsonResponse({
+      shipaRef: accepted.get(ref),
+      orderStatus: "Created",
+    });
+  });
+  const client = sandboxClient(fake.fetch, 80);
+  const draft = validOrderDraft();
+  assertEquals(await client.createOrder(draft), {
+    outcome: "uncertain",
+    code: "timeout",
+  });
+  assertEquals(fake.requests.length, 1);
+  assertEquals(accepted.has(draft.customerRef), true);
+  // Only the test initiates a replay. The production dispatcher never does.
+  assertEquals(await client.createOrder(draft), {
+    outcome: "accepted",
+    shipaRef: "SB-idempotent",
+    orderStatus: "Created",
+  });
+  assertEquals(fake.requests[1].body, fake.requests[0].body);
+  assertEquals(accepted.size, 1);
+});

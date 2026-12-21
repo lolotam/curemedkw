@@ -23,6 +23,20 @@
         "SHIPA_SYNC_TOKEN",
         "SHIPA_SYNC_ACTOR_ID"
       ]
+    },
+    {
+      "name": "shipa-webhook",
+      "verifyJwt": false,
+      "methods": [
+        "POST"
+      ],
+      "requiredSecrets": [
+        "SUPABASE_URL",
+        "SUPABASE_SERVICE_ROLE_KEY",
+        "SHIPA_SYNC_ACTOR_ID",
+        "SHIPA_WEBHOOK_ENVIRONMENT",
+        "SHIPA_WEBHOOK_SECRET"
+      ]
     }
   ],
   "requiredSecrets": [
@@ -30,12 +44,15 @@
     "SUPABASE_SERVICE_ROLE_KEY",
     "INTEGRATIONS_ENCRYPTION_KEY_V1",
     "SHIPA_SYNC_TOKEN",
-    "SHIPA_SYNC_ACTOR_ID"
+    "SHIPA_SYNC_ACTOR_ID",
+    "SHIPA_WEBHOOK_ENVIRONMENT",
+    "SHIPA_WEBHOOK_SECRET"
   ],
-  "//deployFunctions": "Edge function directories copied into the runtime volume. NEVER add 'main' \u2014 the server's router is hand-patched and diverged from this repo.",
+  "//deployFunctions": "Edge function directories copied into the runtime volume. NEVER add 'main' — the server's router is hand-patched and diverged from this repo.",
   "deployFunctions": [
     "_shared",
-    "shipa-sync"
+    "shipa-sync",
+    "shipa-webhook"
   ],
   "schemaPrerequisites": {
     "inventory": "docs/releases/curemed-schema-20261219c.json"
