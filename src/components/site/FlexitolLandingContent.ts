@@ -24,6 +24,8 @@ function arabicCount(amount: string, singular: string, dual: string, plural: str
 export function landingSize(value: string, lang: string): string {
   if (lang !== "ar" || !value) return value;
   const size = value.trim();
+  const dimensions = /^(\d+)\s*[x×]\s*(\d+)\s*cm$/i.exec(size);
+  if (dimensions) return dimensions[1] + " × " + dimensions[2] + " سم";
   const capsules = /^(\d+)\s*(?:caps?|capsules?)$/i.exec(size);
   if (capsules) return arabicCount(capsules[1], "كبسولة", "كبسولتان", "كبسولات");
   const kit = /^(\d+)-piece kit$/i.exec(size);

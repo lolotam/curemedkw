@@ -2,6 +2,10 @@ import { resolveLandingAssets, type LandingAssets, type LandingTheme } from "./l
 import { botanicalCampaign } from "./abcCampaigns";
 import { campaignArtwork } from "./productCampaigns";
 
+export function hasClassicCampaign(brand: string) {
+  return brand === "lafes" || brand === "hualunhongli";
+}
+
 const heelBalm = "/landing/flexitol-heel-balm";
 const heelBalmAssets: LandingAssets = {
   highlights: [`${heelBalm}/highlights.jpg`],
@@ -26,7 +30,7 @@ export function productLandingAssets(
   slug: string,
   saved: LandingAssets,
 ) {
-  if ((theme?.shopLayout && theme.brands?.includes(brand)) || (theme?.id === "gold_landing" && brand === "lafes")) {
+  if ((theme?.shopLayout && theme.brands?.includes(brand)) || (theme?.id === "gold_landing" && hasClassicCampaign(brand))) {
     return resolveLandingAssets(theme, { ...campaignArtwork(brand, slug), ...saved });
   }
   if (theme?.id === "abc_botanical" && brand === "abc") {

@@ -28,9 +28,9 @@ export function ProductCard({ product: saved, compact = false }: { product: Prod
 
   // Build unique image list for hover effects
   const images = useMemo(() => {
-    const all = [product.mainImage, ...storefrontGallery(product.gallery)].filter(Boolean) as string[];
+    const all = [product.mainImage, ...storefrontGallery(product.gallery, product.brand, product.slug)].filter(Boolean) as string[];
     return Array.from(new Set(all));
-  }, [product.mainImage, product.gallery]);
+  }, [product.mainImage, product.gallery, product.brand, product.slug]);
 
   const [hovered, setHovered] = useState(false);
   const [loopIdx, setLoopIdx] = useState(0);

@@ -802,7 +802,7 @@ export function FlexitolProductLanding({
             <div>
               <Heading kicker={t("landing.highlights.title")} title={edition?.[lang] || name} />
               {kapiva && <Facts size={size} sku={product.sku} />}
-              {edition && (edition.brand === "lafes"
+              {edition && (edition.brand === "lafes" || edition.brand === "hualunhongli"
                 ? shortDesc && <div className="campaign-caption"><ProductDescription text={shortDesc} /></div>
                 : <p className="campaign-caption">{brandName} · {name}</p>)}
             </div>
