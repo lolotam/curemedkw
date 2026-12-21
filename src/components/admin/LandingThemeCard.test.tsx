@@ -119,10 +119,19 @@ describe("LandingThemeCard", () => {
     expect(onAssetsChange).not.toHaveBeenCalled();
   });
 
-  it("keeps the existing choices for another brand and adds no Flexitol style", () => {
+  it("offers all five Kapiva choices in order", () => {
     renderCard("", "kapiva");
-    expect(optionNames()).toEqual(["Default product page", "Gold landing page", "Gold Peaks"]);
+    expect(optionNames()).toEqual(["Default product page", "Gold landing page", "Gold Peaks", "Care routine", "Quick shop"]);
   });
+
+  it.each([["Care routine", "kapiva_routine"], ["Quick shop", "kapiva_quick"]])(
+    "switches Gold Peaks to %s without altering the uploads", async (name, id) => {
+      const { onThemeChange, onAssetsChange } = renderCard("kapiva_peaks", "kapiva");
+      await choose(name);
+      expect(onThemeChange).toHaveBeenCalledWith(id);
+      expect(onAssetsChange).not.toHaveBeenCalled();
+    },
+  );
 
   it("offers an ABC product Gold plus its Botanical Pure style", () => {
     renderCard("", "abc");

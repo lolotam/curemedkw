@@ -34,7 +34,7 @@ export function FlexitolGallery({ images, alt, autoplay, mode, seal, botanical, 
   const { lang } = useI18n();
   const isAr = lang === "ar";
   const { list, active, src, select, handlers, control, setZoomed } =
-    useProductGallery(images, !!autoplay, mode === "photo");
+    useProductGallery(images, !!autoplay, mode === "photo" && images[0] !== cover);
   const pick = (index: number) => select(list[index]);
   const withMedallion = mode === "photo" && active > 0;
   const withSeal = !!seal && active === 0;

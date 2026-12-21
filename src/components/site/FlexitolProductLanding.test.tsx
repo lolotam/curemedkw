@@ -206,6 +206,26 @@ beforeEach(() => {
   state.add.mockClear();
 });
 
+describe.each(["routine", "quick"] as const)("Kapiva %s", variant => {
+  const product: Product = { ...base, brand: "kapiva", landingTheme: "kapiva_" + variant };
+  it("uses the same quantity across the hero, closing and mobile cart actions", () => {
+    renderLanding({ variant, product, assets });
+    fireEvent.click(screen.getByRole("button", { name: "Increase quantity" }));
+    for (const button of screen.getAllByRole("button", { name: "Add to cart" })) fireEvent.click(button);
+    expect(state.add.mock.calls).toEqual([[product, 2], [product, 2], [product, 2]]);
+  });
+
+  it.each([
+    { priceHidden: true },
+    { canAddToCart: false },
+    { product: { ...product, stockStatus: "out_of_stock" as const } },
+  ])("keeps quantity and cart controls unavailable when ordering is closed (%o)", opts => {
+    const { container } = renderLanding({ variant, product, assets, ...opts });
+    expect(container.querySelector(".abc-quantity")).toBeNull();
+    expect(screen.queryByRole("button", { name: "Add to cart" })).toBeNull();
+  });
+});
+
 describe("Kapiva Gold Peaks", () => {
   const product: Product = { ...base, brand: "kapiva", landingTheme: "kapiva_peaks", gallery: ["/a", "/b", "/c"] };
   it("expands the image grid, skips an unavailable selection and keeps the cart quantity", () => {

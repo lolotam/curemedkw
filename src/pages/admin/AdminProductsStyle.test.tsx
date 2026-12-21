@@ -16,6 +16,7 @@ const data = vi.hoisted(() => {
       product("flex-1", "flexitol", ""),
       product("flex-2", "flexitol", "flexitol_routine"),
       product("kap-1", "kapiva", "gold_landing"),
+      product("kap-2", "kapiva", "kapiva_peaks"),
     ],
     categories: [],
     update: vi.fn(),
@@ -109,10 +110,12 @@ describe("Style column", () => {
     expect(optionNames()).toEqual(["Default", "Aqua", "Care routine", "Quick shop"]);
   });
 
-  it("keeps the existing choices for another brand and adds no Flexitol style", () => {
+  it("saves the Kapiva routine from its five choices", async () => {
     renderProducts();
     open(row("kap-1").getByLabelText("Style: Gold landing page"));
-    expect(optionNames()).toEqual(["Default", "Gold landing page", "Gold Peaks"]);
+    expect(optionNames()).toEqual(["Default", "Gold landing page", "Gold Peaks", "Care routine", "Quick shop"]);
+    await pick("Care routine");
+    expect(data.update).toHaveBeenCalledWith({ id: "kap-1", patch: { landingTheme: "kapiva_routine" } });
   });
 
   it("shows a Flexitol product its current style", () => {
@@ -161,11 +164,18 @@ describe("bulk style change", () => {
     expect(data.bulkStyle).not.toHaveBeenCalled();
   });
 
-  it("offers the selected brand's choices", () => {
+  it("applies the Kapiva Quick shop ID only after count confirmation", async () => {
+    const confirm = vi.spyOn(window, "confirm").mockReturnValue(true);
     renderProducts();
-    select("kap-1");
+    select("kap-1", "kap-2");
     open(screen.getByLabelText("Set style for selected products"));
-    expect(optionNames()).toEqual(["Default", "Gold landing page", "Gold Peaks"]);
+    expect(optionNames()).toEqual(["Default", "Gold landing page", "Gold Peaks", "Care routine", "Quick shop"]);
+    await pick("Quick shop");
+    expect(confirm).toHaveBeenCalledWith('Apply "Quick shop" to 2 Kapiva products?');
+    expect(data.bulkStyle).toHaveBeenCalledWith(
+      { ids: expect.arrayContaining(["kap-1", "kap-2"]), brand: "kapiva", theme: "kapiva_quick" }, expect.any(Object),
+    );
+    expect(data.bulkStyle.mock.calls[0][0].ids).toHaveLength(2);
   });
 
   it("confirms the count, then applies the style to the selected ids only", async () => {

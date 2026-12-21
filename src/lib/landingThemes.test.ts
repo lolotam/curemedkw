@@ -16,6 +16,7 @@ const GOLD = LANDING_THEMES[0];
 const FLEXITOL_STYLES = ["flexitol_aqua", "flexitol_routine", "flexitol_quick"] as const;
 const BOTANICAL_ID = "abc_botanical";
 const PEAKS_ID = "kapiva_peaks";
+const KAPIVA_STYLES = [PEAKS_ID, "kapiva_routine", "kapiva_quick"];
 const campaignIds = (brand: string) => ["showcase", "routine", "quick"].map(style => brand + "_" + style);
 const BOTANICAL = LANDING_THEMES.find((theme) => theme.id === BOTANICAL_ID)!;
 const OTHER_BRANDS = [
@@ -53,7 +54,7 @@ describe("theme registry", () => {
       "gold_landing",
       ...FLEXITOL_STYLES,
       BOTANICAL_ID,
-      PEAKS_ID,
+      ...KAPIVA_STYLES,
       ...campaignIds("hartington"),
       ...campaignIds("phytophar"),
       ...campaignIds("lafes"),
@@ -89,7 +90,7 @@ describe("theme registry", () => {
     expect(ids.indexOf("hero")).toBeLessThan(ids.indexOf("closing"));
     for (const theme of LANDING_THEMES) {
       if (theme.id === BOTANICAL_ID) continue;
-      expect(theme.sections.some((section) => section.id === "hero")).toBe(theme.id === PEAKS_ID || !!theme.shopLayout);
+      expect(theme.sections.some((section) => section.id === "hero")).toBe(KAPIVA_STYLES.includes(theme.id) || !!theme.shopLayout);
       expect(theme.sections.some((section) => section.id === "closing")).toBe(!!theme.shopLayout);
     }
   });
@@ -194,10 +195,20 @@ describe("landingThemeOptionsForBrand", () => {
     ]);
   });
 
-  it("limits Gold Peaks to Kapiva and preserves the legacy choices", () => {
+  it.each(KAPIVA_STYLES)("restricts %s to Kapiva and retains all square uploads", id => {
+    const theme = findProductLandingTheme(id, "kapiva")!;
+    expect(theme.sections).toEqual(findLandingTheme(PEAKS_ID)!.sections);
+    expect(theme.sections.every(section => section.aspect === "1/1")).toBe(true);
+    for (const brand of ["flexitol", ...OTHER_BRANDS.filter(b => b !== "kapiva")]) {
+      expect(findProductLandingTheme(id, brand)).toBeNull();
+      expect(normalizeLandingThemeForBrand(id, brand)).toBe(NO_LANDING_THEME);
+    }
+  });
+
+  it("limits Kapiva layouts to their brand and preserves legacy choices", () => {
     for (const brand of NON_ABC_BRANDS) {
       expect(landingThemeOptionsForBrand(brand).map(theme => theme.id))
-        .toEqual(brand === "kapiva" ? [GOLD.id, PEAKS_ID] :
+        .toEqual(brand === "kapiva" ? [GOLD.id, ...KAPIVA_STYLES] :
           ["hartington", "phytophar", "lafes", "hualunhongli"].includes(brand) ? [GOLD.id, ...campaignIds(brand)] : [GOLD.id]);
     }
   });
@@ -297,7 +308,7 @@ describe("resolveLandingAssets", () => {
     for (const theme of LANDING_THEMES) {
       if (theme.id === BOTANICAL_ID) continue;
       expect(resolveLandingAssets(theme, raw)).toEqual({
-        ...(theme.id === PEAKS_ID || theme.shopLayout ? { hero: [] } : {}),
+        ...(KAPIVA_STYLES.includes(theme.id) || theme.shopLayout ? { hero: [] } : {}),
         ...(theme.shopLayout ? { closing: [] } : {}),
         highlights: ["/h.png"],
         benefits: ["/b.png"],
