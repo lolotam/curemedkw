@@ -630,7 +630,8 @@ export function FlexitolProductLanding({
   const botanical = style === "botanical";
   const campaign = botanical ? botanicalCampaign(product.slug) : null;
   const variant: FlexitolVariant = style === "botanical" || style === "peaks" ? "aqua" : style;
-  const allowQuantity = (campaignLayout || botanical || style === "peaks") && salesOpen;
+  const kapiva = product.brand === "kapiva";
+  const allowQuantity = (campaignLayout || botanical || kapiva) && salesOpen;
   const isAr = lang === "ar";
   const edition = campaignLayout ? productCampaign(product.brand, product.slug) : undefined;
   const details = campaignLayout ? campaignDetails(product.brand, product.slug, isAr) : undefined;
@@ -675,10 +676,10 @@ export function FlexitolProductLanding({
     savedSteps.shift();
   }
   const steps = !savedSteps.length && details?.usage ? usageSteps(details.usage) : savedSteps;
-  // One card per benefit; an image with no benefit still gets a card, and a
-  // benefit with no image gets drawn artwork, so neither is dropped.
+  // Kapiva packs can have more photos than benefits. Keep extra photos in
+  // the gallery instead of creating numbered chapters without captions.
   const cards: Card[] = Array.from(
-    { length: Math.max(benefits.length, benefitImages.length) },
+    { length: kapiva ? benefits.length : Math.max(benefits.length, benefitImages.length) },
     (_, i) => ({ image: benefitImages[i] ?? "", ...splitLead(benefits[i] ?? "") }),
   );
   const hasBenefits = cards.length > 0;
@@ -741,7 +742,7 @@ export function FlexitolProductLanding({
     : [];
 
   return (
-    <div className={`fx-shop fx-shop--${style}`} data-abc-tone={campaign?.tone}
+    <div className={`fx-shop fx-shop--${style}`} data-abc-tone={campaign?.tone} data-kapiva={kapiva || undefined}
       data-campaign={campaignLayout ? product.brand : undefined} data-tone={edition?.tone}
       data-wide-pack={campaign?.wide || undefined}>
       <section className="fx-hero">
@@ -794,12 +795,13 @@ export function FlexitolProductLanding({
       {isAqua && !campaignLayout && <FeatureStrip items={(benefits.length ? benefits : ingredients).slice(0, 3)} />}
 
       {variant === "routine" && hasUsage && <UsageBlock steps={steps} images={stepImages} />}
-      {highlightBanner && (campaignLayout ? (
+      {highlightBanner && (campaignLayout || kapiva ? (
         <section id="highlights" className="fx-block campaign-highlights">
           <div className="fx-inner fx-split">
             <img src={highlightBanner} alt="" loading="lazy" />
             <div>
               <Heading kicker={t("landing.highlights.title")} title={edition?.[lang] || name} />
+              {kapiva && <Facts size={size} sku={product.sku} />}
               {edition && (edition.brand === "lafes"
                 ? shortDesc && <div className="campaign-caption"><ProductDescription text={shortDesc} /></div>
                 : <p className="campaign-caption">{brandName} · {name}</p>)}

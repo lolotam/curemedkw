@@ -113,6 +113,8 @@ describe("Product hero autoplay", () => {
     ["flexitol", "flexitol_quick", ".fx-art img"],
     ["abc", "abc_botanical", ".fx-art img"],
     ["kapiva", "kapiva_peaks", ".kp-main > img"],
+    ["kapiva", "kapiva_routine", ".fx-art img"],
+    ["kapiva", "kapiva_quick", ".fx-art img"],
     ...["hartington", "phytophar", "lafes"].flatMap(brand =>
       ["showcase", "routine", "quick"].map(style => [brand, brand + "_" + style, ".fx-art img"])),
   ];
@@ -124,7 +126,8 @@ describe("Product hero autoplay", () => {
       const { container } = renderAt("/" + path + "/product/rich-cream",
         <I18nPreview lang={lang} setLang={() => {}}><ProductDetail /></I18nPreview>, PRODUCT_ROUTE);
       const photo = () => container.querySelector(selector)?.getAttribute("src");
-      const order = landingTheme === "flexitol_routine" ? ["/side", "/back", "/pack"] : ["/pack", "/side", "/back"];
+      const order = ["flexitol_routine", "kapiva_routine"].includes(landingTheme)
+        ? ["/side", "/back", "/pack"] : ["/pack", "/side", "/back"];
       expect(photo()).toBe(order[0]);
       advance(3999);
       expect(photo()).toBe(order[0]);
@@ -163,6 +166,55 @@ describe("Product hero autoplay", () => {
 });
 
 describe("ProductDetail SEO", () => {
+  it("formats Kapiva headings and lists on the default page", () => {
+    state.product = ok({ ...baseProduct, longDescription: "## Overview\n- **Pack size**" });
+    visit(baseProduct.slug);
+    expect(screen.getByRole("heading", { name: "Overview" })).toBeInTheDocument();
+    expect(screen.getByText("Pack size").closest("li")).toBeInTheDocument();
+  });
+
+  it("starts the Kapiva routine on the cover when it is also the main photo", () => {
+    state.product = ok({ ...baseProduct, landingTheme: "kapiva_routine", gallery: ["/back"],
+      landingAssets: { hero: [baseProduct.mainImage] } });
+    const { container } = visit(baseProduct.slug);
+    expect(container.querySelector(".fx-art img")).toHaveAttribute("src", baseProduct.mainImage);
+    expect(container.querySelector(".fx-medallion")).toBeNull();
+  });
+
+  it.each(["routine", "quick"])("keeps uncaptioned Kapiva %s photos in the gallery only", variant => {
+    state.product = ok({ ...baseProduct, landingTheme: "kapiva_" + variant,
+      benefits: [], landingAssets: { benefits: ["/first", "/second"] } });
+    const { container } = visit(baseProduct.slug);
+    const root = container.querySelector(".fx-shop--" + variant + "[data-kapiva]")!;
+    expect(root.querySelector(".fx-thumb img[src='/first']")).toBeInTheDocument();
+    expect(root.querySelector(".fx-thumb img[src='/second']")).toBeInTheDocument();
+    expect(root.querySelector("#benefits, .fx-tile, .fx-chapter")).toBeNull();
+  });
+
+  it.each(["routine", "quick"])("uses the Kapiva cover, original pack and shared %s layout", variant => {
+    state.product = ok({ ...baseProduct, landingTheme: "kapiva_" + variant,
+      landingAssets: { hero: ["/cover"], benefits: ["/benefit", "/extra"], highlights: ["/feature"],
+        howToUse: ["/step"], ingredients: ["/formula"] },
+      benefits: ["Benefit"], usage: "Directions", ingredients: ["Ingredient"],
+    });
+    const { container } = visit(baseProduct.slug);
+    const root = container.querySelector(".fx-shop--" + variant + "[data-kapiva]")!;
+    expect(root.querySelector(".fx-art img")).toHaveAttribute("src", "/cover");
+    expect(root.querySelector(".fx-thumb img[src='/extra']")).toBeInTheDocument();
+    expect(root.querySelectorAll(".fx-tile")).toHaveLength(1);
+    expect(root.querySelector("#highlights img")).toHaveAttribute("src", "/feature");
+    expect(root.querySelector("#ingredients img")).toHaveAttribute("src", "/formula");
+    expect(root.querySelector("#usage img")).toHaveAttribute("src", "/step");
+    if (variant === "routine") {
+      expect(root.querySelector(".fx-medallion img")).toHaveAttribute("src", baseProduct.mainImage);
+      expect(root.querySelector("#usage")!.compareDocumentPosition(root.querySelector("#benefits")!))
+        .toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+    } else {
+      expect(root.querySelector("#usage summary")).toBeInTheDocument();
+      expect(root.querySelector("#ingredients summary")).toBeInTheDocument();
+    }
+  });
+
   it("uses the serum campaign in both crops and retains the original image on selection", () => {
     const slug = "australian-body-care-squalane-serum-30ml";
     state.product = ok({ ...baseProduct, brand: "abc", slug, landingTheme: "abc_botanical", landingAssets: {} });

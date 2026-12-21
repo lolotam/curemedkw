@@ -1,14 +1,65 @@
-.fx-shop--peaks {
+.fx-shop--peaks,
+.fx-shop[data-kapiva] {
   --fx-ink:#081e24;
   --fx-blue:#11515a;
   --fx-line:#d7d1c4;
   --fx-copy:#33474a;
-  --kp-gold:#f1c37a;
-  --brand-primary: 188 64% 21%;
-  --brand-secondary: 39 76% 54%;
-  --brand-bg: 40 42% 95%;
-  background:#f8f5ee;
+  --brand-primary:188 64% 21%;
+  --brand-secondary:39 76% 54%;
+  --brand-bg:40 42% 95%;
   overflow-wrap:anywhere;
+}
+.fx-shop[data-kapiva] {
+  --fx-blue-deep:#0a3439;
+  --fx-sky:#996522;
+  --fx-ice:#f6f1e6;
+  --fx-soft:#52635f;
+}
+.fx-shop[data-kapiva] .fx-kicker::before { background:#be996e }
+.fx-shop[data-kapiva] .fx-cta:not(.fx-cta--light,.fx-cta--outline):hover { background:var(--fx-blue-deep) }
+.fx-shop[data-kapiva] .fx-formula { background:var(--fx-ice) }
+.fx-shop[data-kapiva] .fx-hero h1 { color:var(--fx-ink); letter-spacing:normal }
+.fx-shop[data-kapiva] .fx-chapter,
+.fx-shop[data-kapiva] .fx-kicker { color:#81541c }
+.fx-shop[data-kapiva] .fx-hero-art { min-width:0 }
+.fx-shop[data-kapiva] .fx-art {
+  aspect-ratio:1;
+  height:auto;
+  min-height:0;
+  background:white;
+}
+.fx-shop[data-kapiva] .fx-medallion { width:29%; inset-inline-start:3%; bottom:3% }
+.fx-shop[data-kapiva] .fx-thumbs {
+  flex-wrap:nowrap;
+  overflow:auto;
+  justify-content:safe center;
+  scrollbar-width:thin;
+  padding:4px 3px 8px;
+}
+.fx-shop[data-kapiva] .fx-thumb { flex:none; width:48px; height:48px }
+.fx-shop[data-kapiva] .fx-thumb[aria-pressed=true] { border-color:var(--fx-blue) }
+.fx-shop[data-kapiva] .abc-quantity {
+  display:flex;
+  align-items:center;
+  border:1px solid var(--fx-line);
+  border-radius:9px;
+  background:white;
+}
+.fx-shop[data-kapiva] .fx-chem--image { aspect-ratio:1; background:white }
+.fx-shop[data-kapiva] .fx-chem img { object-fit:contain }
+.fx-shop--quick[data-kapiva] .fx-chem { max-width:360px; margin-inline:auto }
+.fx-shop--quick[data-kapiva] .fx-tile { background:var(--fx-ice) }
+.fx-shop--routine[data-kapiva] .fx-hero-art { padding-block:20px }
+.fx-shop--routine[data-kapiva] .fx-art { border-radius:48% 48% 8px 8px / 12% 12% 8px 8px }
+.fx-shop--routine[data-kapiva] .fx-art-photo { border-radius:inherit }
+@media(max-width:639px) {
+  .fx-shop--routine[data-kapiva] .fx-hero-grid { flex-direction:column-reverse }
+  .fx-shop--routine[data-kapiva] .fx-hero-copy { padding-top:0 }
+}
+
+.fx-shop--peaks {
+  --kp-gold:#f1c37a;
+  background:#f8f5ee;
 }
 .kp-hero, .kp-pair#usage { background:var(--fx-ink); color:#faf6ea }
 .kp-layout { display:grid; grid-template-columns: .85fr 1.15fr; gap:4%; align-items:center; padding-block:clamp(22px,4vw,56px) }

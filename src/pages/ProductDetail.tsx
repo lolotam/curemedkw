@@ -122,10 +122,9 @@ export default function ProductDetail() {
   const longDesc =
     isAr && product.longDescriptionAr ? product.longDescriptionAr : product.longDescription;
 
-  const variant = landingTheme?.id === "kapiva_peaks" ? "peaks"
-    : landingTheme?.id === "abc_botanical" && product.brand === "abc"
+  const variant = landingTheme?.id === "abc_botanical" && product.brand === "abc"
     ? "botanical"
-    : landingTheme?.shopLayout ?? resolveFlexitolVariant(landingTheme?.id, product.brand);
+    : landingTheme?.kapivaLayout ?? landingTheme?.shopLayout ?? resolveFlexitolVariant(landingTheme?.id, product.brand);
   const copy = (shortDesc || longDesc || "").toString();
   const description = descriptionSnippet(copy) || (isAr ? name + " في كيورميد الكويت" : name + " at Curemed Kuwait");
   const seo = (
@@ -144,9 +143,12 @@ export default function ProductDetail() {
   // renders. A Flexitol style additionally has to pass the local brand check
   // and is never handed to the legacy layout.
   if (landingTheme && variant) {
-    const gallery = galleryImages(assets.hero?.[0] || product.mainImage, variant === "peaks"
+    const cover = assets.hero?.[0];
+    // Routine opens on the second image and keeps the first in the round pack inset.
+    const packFirst = landingTheme.kapivaLayout === "routine";
+    const gallery = galleryImages(packFirst ? product.mainImage : cover || product.mainImage, variant === "peaks"
       ? [product.mainImage, ...assets.howToUse, ...images, ...assets.reviews, ...assets.benefits, ...assets.highlights, ...assets.ingredients]
-      : [...images, ...assets.howToUse, ...assets.benefits, ...assets.highlights, ...assets.ingredients, ...assets.reviews]);
+      : [cover, ...images, ...assets.howToUse, ...assets.benefits, ...assets.highlights, ...assets.ingredients, ...assets.reviews]);
     return (
       <SiteLayout brand={meta.themeAttr}>
         {seo}
