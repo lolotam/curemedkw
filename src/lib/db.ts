@@ -473,7 +473,11 @@ export function useUpdateProduct() {
           }
         }
         await qc.invalidateQueries({ queryKey: qk.products });
-        const message = syncError instanceof Error ? syncError.message : "Product category or tag sync failed";
+        // PostgREST can return plain objects. Inline edits still use the
+        // original message, while the editor translates the partial-save code.
+        const message = syncError && typeof syncError === "object" &&
+          "message" in syncError && typeof syncError.message === "string"
+          ? syncError.message : "Product category or tag sync failed";
         throw Object.assign(new Error(message, { cause: syncError }), {
           code: "PRODUCT_SYNC_FAILED",
         });

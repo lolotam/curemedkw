@@ -161,6 +161,20 @@ const newProduct = (brand: string, landingTheme: string) =>
 beforeEach(() => vi.clearAllMocks());
 
 describe("single product style writes", () => {
+  it("retains a plain database error message for inline category edits", async () => {
+    const h = setup([product("p1", "flexitol")]);
+    const result = updateHook(h);
+    const error = { message: "Category no longer exists", code: "23503" };
+    const from = sdk.from.getMockImplementation()!;
+    sdk.from.mockImplementation(table => table === "product_categories"
+      ? { select: () => ({ eq: async () => ({ data: null, error }) }) }
+      : from(table));
+    await act(async () => {
+      await expect(result.current.mutateAsync({ id: "p1", patch: { categoryIds: ["missing"] } }))
+        .rejects.toMatchObject({ code: "PRODUCT_SYNC_FAILED", message: error.message, cause: error });
+    });
+  });
+
   it.each(["product_categories", "tags"])("keeps committed autoplay available for retry if %s fails", async (table) => {
     const h = setup([{ ...product("p1", "flexitol"), slug: "balm", gallery_autoplay: null }]);
     const result = updateHook(h);

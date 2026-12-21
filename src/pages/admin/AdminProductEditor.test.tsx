@@ -138,6 +138,22 @@ afterEach(() => {
 });
 
 describe("product draft lifecycle", () => {
+  it.each(["Save", "Discard draft"])("upgrades and clears an unedited legacy draft on %s", async action => {
+    localStorage.setItem("lov:product-draft:" + product.slug, JSON.stringify({
+      ...product, name: "Before revisions", styleEdited: false,
+    }));
+    const view = renderEditor();
+    expect(screen.getByDisplayValue("Before revisions")).toBeVisible();
+    expect(draft().draftRevision).toBeTruthy();
+    click(action);
+    await waitFor(() => expect(draft()).toBeNull());
+    expect(screen.queryByText("Draft restored")).toBeNull();
+    expect(mocks.update).toHaveBeenCalledTimes(action === "Save" ? 1 : 0);
+    view.unmount();
+    renderEditor();
+    expect(screen.queryByText("Draft restored")).toBeNull();
+  });
+
   it("does not manufacture a draft when opening or discarding a product", async () => {
     const view = renderEditor();
     expect(draft()).toBeNull();
