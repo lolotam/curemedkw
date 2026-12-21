@@ -109,6 +109,7 @@ const campaignLabels = {
   hartington: [["Studio", "الاستوديو"], ["Care journal", "دليل العناية"], ["Essentials", "الأساسيات"]],
   phytophar: [["Spectrum", "الطيف"], ["Daily guide", "الدليل اليومي"], ["At a glance", "نظرة سريعة"]],
   lafes: [["Fresh Air", "نسمة منعشة"], ["Care routine", "روتين العناية"], ["Quick shop", "تسوّق سريع"]],
+  hualunhongli: [["Thermal Flow", "موجة دفء"], ["Care routine", "روتين العناية"], ["Quick shop", "تسوّق سريع"]],
 } as const;
 
 function campaignThemes(brand: keyof typeof campaignLabels): LandingTheme[] {
@@ -212,6 +213,7 @@ export const LANDING_THEMES: LandingTheme[] = [
   ...campaignThemes("hartington"),
   ...campaignThemes("phytophar"),
   ...campaignThemes("lafes"),
+  ...campaignThemes("hualunhongli"),
 ];
 
 /**

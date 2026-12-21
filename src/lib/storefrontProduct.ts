@@ -1,5 +1,5 @@
 import type { Product } from "./db";
-import { campaignDetails, campaignIngredients } from "./productCampaigns";
+import { campaignDetails, campaignIngredients, HUALUN_PATCH } from "./productCampaigns";
 
 // Only replace the original import. Future edits in the catalogue win.
 const arabicTitles: Record<string, readonly [string, string]> = {
@@ -51,6 +51,17 @@ const arabicTitles: Record<string, readonly [string, string]> = {
 
 export function storefrontIdentity(brand: string, slug: string, name: string, nameAr: string, size: string, mainImage: string) {
   const lafes = brand === "lafes";
+  const patch = brand === "hualunhongli" && slug === HUALUN_PATCH;
+  if (patch) {
+    return {
+      name: name === "HUALUN SELF HEATING FIR THERAPLAST LAST 12 HOURS 4PCS"
+        ? "Hualun Self-Heating FIR Theraplast (4 Patches)" : name,
+      nameAr: nameAr === "HUALUN لاصقات تسخين ذاتي بالأشعة تحت الحمراء البعيدة تدوم 12 ساعة 4 قطع"
+        ? "لاصقات هوالون ذاتية التسخين بالأشعة تحت الحمراء البعيدة (4 قطع)" : nameAr,
+      size: size === "19x7cm" ? "19 × 7 cm" : size,
+      mainImage,
+    };
+  }
   const matchesBrand = lafes ? /^(aluminum-free-stick-|lafe-s-)/.test(slug)
     : brand === "hartington" ? slug.startsWith("lazo") : brand === "nada" && slug.startsWith("nada-");
   const replacement = matchesBrand && Object.prototype.hasOwnProperty.call(arabicTitles, slug) ? arabicTitles[slug] : undefined;
@@ -67,9 +78,27 @@ export function storefrontIdentity(brand: string, slug: string, name: string, na
   };
 }
 
-export function storefrontGallery(images: string[]) {
+export function storefrontGallery(images: string[], brand?: string, slug?: string) {
+  // The imported pouch photo says 8 hours, unlike the 12-hour retail carton.
+  const patch = brand === "hualunhongli" && slug === HUALUN_PATCH;
   return (Array.isArray(images) ? images : []).filter(src => typeof src === "string" && src && !/^https?:\/\/(?:www\.)?pinterest\.com\/pin\/create\//i.test(src))
+    .filter(src => !patch || !src.endsWith("/aab34e72-427d-460b-9f9d-af9151090c1e.png"))
     .map(src => src.replace(/^http:\/\/lafes\.com\//, "https://lafes.com/"));
+}
+
+// Keep unrelated wholesale terms and directions for another plaster out of
+// the imported Arabic description. Preserve subsequent editorial copy.
+function patchDisplay(product: Product) {
+  const steps = (text: string) => (text || "").replace(/([.؛]) +(?=\d+\. )/g, "$1\n");
+  return {
+    longDescriptionAr: (product.longDescriptionAr || "").split(/\r?\n/).filter(line =>
+      !/^- (?:يجب وضع لاصقة Gynecologic Moxa Plaster |تساعد على طرد السموم واسترخاء العضلات والأوتار\.|\*\*(?:الحد الأدنى لكمية الطلب|نطاق السعر|وقت التسليم|شروط الدفع|القدرة على التوريد)\*\*:)/.test(line),
+    ).join("\n"),
+    benefits: (product.benefits || []).filter(text => text !== "Dispels toxins"),
+    benefitsAr: (product.benefitsAr || []).filter(text => text !== "طرد السموم"),
+    usage: steps(product.usage),
+    usageAr: steps(product.usageAr),
+  };
 }
 
 // Storefront-only presentation. Never write computed copy or art to an editor draft.
@@ -82,12 +111,13 @@ export function storefrontProduct(product: Product): Product {
   return {
     ...product,
     ...storefrontIdentity(brand, slug, product.name, nameAr, size, mainImage),
-    gallery: storefrontGallery(product.gallery),
+    gallery: storefrontGallery(product.gallery, brand, slug),
     benefits: product.benefits?.length ? product.benefits : en?.benefits ?? [],
     benefitsAr: product.benefitsAr?.length ? product.benefitsAr : ar?.benefits ?? [],
     usage: product.usage || en?.usage || "",
     usageAr: product.usageAr || ar?.usage || "",
     ingredients,
     ingredientsAr: campaignIngredients(ingredientsAr, true),
+    ...(brand === "hualunhongli" && slug === HUALUN_PATCH && patchDisplay(product)),
   };
 }

@@ -29,6 +29,7 @@
 .fx-shop[data-tone="tea"] { --ink:#152d48; --action:#304875; --accent:#7691bf; --paper:#f0f4fc; }
 .fx-shop[data-tone="pure"] { --ink:#113651; --action:#165880; --accent:#5eaadc; --paper:#eff8fe; }
 .fx-shop[data-tone="crystal"] { --ink:#1e345c; --action:#3b5584; --accent:#98bada; --paper:#f1f6ff; }
+.fx-shop[data-tone="thermal"] { --ink:#123b29; --action:#16603a; --accent:#efa023; --paper:#f3f8df; }
 
 .fx-shop[data-campaign] .fx-hero { background:var(--paper); }
 .fx-shop[data-campaign] .fx-hero::after { display:none; }
@@ -170,4 +171,50 @@
 @media(max-width:639px) {
   .fx-shop--aqua[data-campaign="lafes"] .fx-hero-art { order:1; padding-bottom:0; }
   .fx-shop[data-campaign="lafes"] .fx-hero h1 { text-wrap:pretty; }
+}
+
+/* Echo the heat rings and green-to-gold sweep on the Hualun carton. */
+[data-gold-brand="hualunhongli"] {
+  --brand-primary:147 64% 23%;
+  --brand-secondary:37 85% 47%;
+  --brand-bg:71 64% 94%;
+}
+.fx-shop[data-tone="thermal"] .fx-hero-art { min-width:0; }
+.fx-shop[data-tone="thermal"] .fx-art { aspect-ratio:16/9; }
+.fx-shop[data-tone="thermal"] .fx-hero h1 {
+  font-size:clamp(26px,2.8vw,40px);
+  line-height:1.25;
+  text-wrap:balance;
+  margin-bottom:12px;
+}
+.fx-shop[data-tone="thermal"] .campaign-caption { margin-block-start:18px; max-width:39ch; }
+.fx-shop[data-tone="thermal"] .fx-thumb { border-radius:10px; background:white; }
+.fx-shop[data-tone="thermal"] .fx-thumb[aria-pressed="true"] { box-shadow:0 0 0 2px #ffca51; }
+.fx-shop[data-tone="thermal"] .campaign-highlights img { border-radius:50%; outline:1px solid #dbad52; outline-offset:7px; }
+.fx-shop--aqua[data-tone="thermal"] .fx-hero {
+  background:radial-gradient(ellipse at bottom right,#ffe6a7 0,transparent 43%),linear-gradient(120deg,#e4f2ba,#fffdf2 66%);
+}
+.fx-shop--aqua[data-tone="thermal"] .fx-hero::after {
+  display:block;
+  inset:-14rem -10rem auto auto;
+  width:30rem;
+  height:30rem;
+  border-radius:50%;
+  background:repeating-radial-gradient(circle,transparent 0 19px,#abbf491f 20px 21px);
+  pointer-events:none;
+}
+.fx-shop--aqua[data-tone="thermal"] .fx-hero-grid { position:relative; z-index:1; }
+.fx-shop--aqua[data-tone="thermal"] .fx-art { border-radius:32px 8px; box-shadow:0 18px 34px -22px #0c421e88; }
+.fx-shop--aqua[data-tone="thermal"] .fx-hero .fx-kicker::before {
+  width:11px;
+  height:11px;
+  border-radius:50%;
+  background:#d95e13;
+  box-shadow:0 0 0 4px #ffb53275,0 0 0 8px #ffd34e45;
+  margin-inline:8px 4px;
+}
+@media(max-width:639px) {
+  .fx-shop--aqua[data-tone="thermal"] .fx-hero-art { order:1; padding-bottom:0; }
+  .fx-shop[data-tone="thermal"] .fx-hero h1 { text-wrap:pretty; }
+  .fx-shop[data-tone="thermal"] .fx-nav-inner { font-size:0.81em; }
 }

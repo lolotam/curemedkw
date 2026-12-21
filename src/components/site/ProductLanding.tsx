@@ -103,7 +103,7 @@ export function ProductLanding({
     : 0;
 
   return (
-    <div ref={rootRef} style={{ fontFamily: LANDING_FONT }}>
+    <div ref={rootRef} style={{ fontFamily: LANDING_FONT }} data-gold-brand={product.brand}>
       {/* ============ STICKY MINI-NAV ============ */}
       <div className="sticky top-0 z-40 border-b border-border/60 bg-background/85 backdrop-blur-md">
         <div className="container flex h-14 items-center gap-4">
@@ -299,7 +299,7 @@ export function ProductLanding({
                 className="mt-3 text-2xl sm:text-3xl md:text-4xl font-bold leading-tight text-brand"
                 style={{ fontFamily: LANDING_FONT }}
               >
-                {t("landing.benefits.title")}
+                {product.brand === "hualunhongli" ? t("product.benefits") : t("landing.benefits.title")}
               </h2>
             </div>
             {benefitImages.length > 0 && (

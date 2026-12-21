@@ -18,6 +18,7 @@ it("groups wrapped ingredient bullets and translates only exact catalogue terms"
 
 it.each([
   ...lafesCampaigns.map(item => [item.brand, item.slug]),
+  ["hualunhongli", "hualun-self-heating-fir-theraplast-last-12-hours-4pcs"],
   ["hartington", "lazonail-nail-care-gel"],
   ["hartington", "nasodren-nasal-spray-50mg"],
   ["hartington", "lazo-be-feet"],
@@ -42,6 +43,15 @@ it.each([
     expect(productLandingAssets(theme, brand, slug, { closing: [], hero: ["/own.jpg"] }))
       .toMatchObject({ closing: [], hero: ["/own.jpg"], benefits: assets.benefits });
   }
+});
+
+it("respects removed and replaced Hualun images in Gold", () => {
+  const brand = "hualunhongli", slug = "hualun-self-heating-fir-theraplast-last-12-hours-4pcs";
+  const art = productLandingAssets(findProductLandingTheme("gold_landing", brand), brand, slug,
+    { ingredients: [], highlights: ["/custom.webp"] });
+  expect(art).toMatchObject({
+    ingredients: [], highlights: ["/custom.webp"], howToUse: [`/landing/${brand}/${slug}/howToUse.webp`],
+  });
 });
 
 it("limits bilingual fallback text to the exact matching product", () => {

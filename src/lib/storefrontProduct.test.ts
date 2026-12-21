@@ -6,6 +6,28 @@ import { productLandingAssets } from "./productLandingAssets";
 import type { Product } from "./db";
 
 describe("public product display", () => {
+  it("keeps the HL-90B retail pack separate from the imported pouch and wholesale listing", () => {
+    const pouch = "/aab34e72-427d-460b-9f9d-af9151090c1e.png";
+    const original = {
+      brand: "hualunhongli", slug: "hualun-self-heating-fir-theraplast-last-12-hours-4pcs",
+      name: "HUALUN SELF HEATING FIR THERAPLAST LAST 12 HOURS 4PCS", size: "19x7cm",
+      nameAr: "اسم جديد", gallery: [pouch, "/new.png"],
+      longDescriptionAr: "- يجب وضع لاصقة Gynecologic Moxa Plaster فوق الملابس.\n- **شروط الدفع**: L/C\n- نص جديد",
+      usage: "1. Open. 2. Follow the leaflet.", usageAr: "1. افتح. 2. راجع النشرة.",
+      benefits: ["Dispels toxins", "Custom"], benefitsAr: ["طرد السموم", "نص جديد"],
+      ingredients: ["Activated carbon"], ingredientsAr: [],
+    } as Product;
+    expect(storefrontProduct(original)).toMatchObject({
+      name: "Hualun Self-Heating FIR Theraplast (4 Patches)", nameAr: "اسم جديد", size: "19 × 7 cm",
+      gallery: ["/new.png"], longDescriptionAr: "- نص جديد",
+      usage: "1. Open.\n2. Follow the leaflet.", usageAr: "1. افتح.\n2. راجع النشرة.",
+      benefits: ["Custom"], benefitsAr: ["نص جديد"], ingredientsAr: ["الكربون المنشّط"],
+    });
+    expect(original.gallery).toHaveLength(2);
+    expect(storefrontProduct({ ...original, slug: "different-pack" }).gallery).toEqual(original.gallery);
+    expect(storefrontProduct({ ...original, brand: "abc" }).longDescriptionAr).toBe(original.longDescriptionAr);
+  });
+
   it("uses the verified Citrus pack only for the incorrect imported image", () => {
     const slug = "lafe-s-deodorant-stick-citrus-bergamot-active";
     const old = "/3f84ea3a-735b-4d4c-8d28-29fe3f0d0680.png";

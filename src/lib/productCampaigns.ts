@@ -1,9 +1,13 @@
 import type { LandingAssets } from "./landingThemes";
 import { lafesCampaigns } from "./lafesCampaigns";
 
+export const HUALUN_PATCH = "hualun-self-heating-fir-theraplast-last-12-hours-4pcs";
+
 // A slug alone is not a safe match if a product moves between brands.
 const campaigns = [
   ...lafesCampaigns,
+  { brand: "hualunhongli", slug: HUALUN_PATCH, tone: "thermal",
+    en: "Targeted warmth in a flexible patch", ar: "دفء موضعي في لاصقة مرنة" },
   { brand: "hartington", slug: "lazonail-nail-care-gel", tone: "pearl",
     en: "Nail and cuticle care in a pen", ar: "قلم للعناية بالأظافر والجلد المحيط بها" },
   { brand: "hartington", slug: "nasodren-nasal-spray-50mg", tone: "sky",

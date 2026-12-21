@@ -186,6 +186,7 @@ it.each([
   ["28g, 56g, 112g", "28 جم، 56 جم، 112 جم"],
   ["10gm", "10 جم"],
   ["30 capsules", "30 كبسولة"],
+  ["19 × 7 cm", "19 × 7 سم"],
   ["Special 15ml edition", "Special 15ml edition"],
 ])("localises the displayed pack size %s only in Arabic", (value, label) => {
   expect(landingSize(value, "ar")).toBe(label);

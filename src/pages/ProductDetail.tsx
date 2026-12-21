@@ -31,7 +31,7 @@ import {
 } from "@/components/site/FlexitolLandingContent";
 import { findProductLandingTheme, type LandingAssets } from "@/lib/landingThemes";
 import { storefrontProduct } from "@/lib/storefrontProduct";
-import { productLandingAssets } from "@/lib/productLandingAssets";
+import { hasClassicCampaign, productLandingAssets } from "@/lib/productLandingAssets";
 
 export default function ProductDetail() {
   const { brand: brandSlug, slug } = useParams<{ brand: string; slug: string }>();
@@ -107,11 +107,14 @@ export default function ProductDetail() {
   const autoplay = galleryAutoplay(autoplayDefault, product.galleryAutoplay);
   const landingTheme = findProductLandingTheme(product.landingTheme, product.brand);
   const assets = productLandingAssets(landingTheme, product.brand, product.slug, product.landingAssets);
-  const classicLafes = product.brand === "lafes" && !landingTheme?.shopLayout;
-  const art: LandingAssets = classicLafes ? productLandingAssets(findProductLandingTheme("lafes_showcase", product.brand),
+  const classicCampaign = hasClassicCampaign(product.brand) && !landingTheme?.shopLayout;
+  const art: LandingAssets = classicCampaign ? productLandingAssets(findProductLandingTheme(product.brand + "_showcase", product.brand),
     product.brand, product.slug, product.landingAssets) : {};
-  const images = galleryImages(product.mainImage, classicLafes
-    ? [...product.gallery, ...["hero", "highlights", "howToUse", "closing"].flatMap(key => art[key] ?? [])]
+  const sections = product.brand === "hualunhongli"
+    ? ["hero", "highlights", "benefits", "ingredients", "howToUse", "closing"]
+    : ["hero", "highlights", "howToUse", "closing"];
+  const images = galleryImages(product.mainImage, classicCampaign
+    ? [...product.gallery, ...sections.flatMap(key => art[key] ?? [])]
     : product.gallery);
   const name = isAr && product.nameAr ? product.nameAr : product.name;
   // Some distinct packs share the same translated name and size.

@@ -57,6 +57,7 @@ describe("theme registry", () => {
       ...campaignIds("hartington"),
       ...campaignIds("phytophar"),
       ...campaignIds("lafes"),
+      ...campaignIds("hualunhongli"),
     ]);
   });
 
@@ -197,7 +198,7 @@ describe("landingThemeOptionsForBrand", () => {
     for (const brand of NON_ABC_BRANDS) {
       expect(landingThemeOptionsForBrand(brand).map(theme => theme.id))
         .toEqual(brand === "kapiva" ? [GOLD.id, PEAKS_ID] :
-          ["hartington", "phytophar", "lafes"].includes(brand) ? [GOLD.id, ...campaignIds(brand)] : [GOLD.id]);
+          ["hartington", "phytophar", "lafes", "hualunhongli"].includes(brand) ? [GOLD.id, ...campaignIds(brand)] : [GOLD.id]);
     }
   });
 
