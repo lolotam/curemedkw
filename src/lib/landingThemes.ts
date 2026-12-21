@@ -32,6 +32,8 @@ export interface LandingSection {
 
 export interface LandingTheme {
   id: string;
+  /** Brand-specific editions of the three shared shop layouts. */
+  shopLayout?: "aqua" | "routine" | "quick";
   label: string;
   /** Arabic admin-facing name; falls back to `label` when absent. */
   labelAr?: string;
@@ -92,6 +94,41 @@ const LANDING_SECTIONS: LandingSection[] = [
 ];
 
 const FLEXITOL_ONLY = ["flexitol"] as const;
+
+const campaignSections: LandingSection[] = [
+  { id: "hero", label: "Gallery cover", hint: "Landscape campaign photo with the whole pack in view.", aspect: "16/9", max: 1 },
+  ...LANDING_SECTIONS.map((section): LandingSection => {
+    if (section.id === "highlights") return { ...section, aspect: "1/1", hint: "A square detail beside the key highlights." };
+    if (section.id === "ingredients") return { ...section, aspect: "1/1", hint: "Square image beside the ingredients." };
+    return section;
+  }),
+  { id: "closing", label: "Closing banner", hint: "A landscape product photo beside the final shopping controls.", aspect: "16/9", max: 1 },
+];
+
+function campaignThemes(brand: "hartington" | "phytophar"): LandingTheme[] {
+  const hartington = brand === "hartington";
+  const shared = { brands: [brand], sections: campaignSections };
+  return [
+    {
+      ...shared, id: brand + "_showcase", shopLayout: "aqua",
+      label: hartington ? "Studio" : "Spectrum", labelAr: hartington ? "الاستوديو" : "الطيف",
+      description: "A panoramic gallery with highlights and direct links to each section.",
+      descriptionAr: "معرض بانورامي مع أبرز المميزات وروابط مباشرة لكل قسم.",
+    },
+    {
+      ...shared, id: brand + "_routine", shopLayout: "routine",
+      label: hartington ? "Care journal" : "Daily guide", labelAr: hartington ? "دليل العناية" : "الدليل اليومي",
+      description: "An illustrated guide starting with directions, followed by the benefits and ingredients.",
+      descriptionAr: "دليل مصوّر يبدأ بطريقة الاستخدام ثم الفوائد والمكونات.",
+    },
+    {
+      ...shared, id: brand + "_quick", shopLayout: "quick",
+      label: hartington ? "Essentials" : "At a glance", labelAr: hartington ? "الأساسيات" : "نظرة سريعة",
+      description: "Compact product gallery with expandable details and shopping controls.",
+      descriptionAr: "معرض مختصر مع تفاصيل قابلة للفتح وخيارات التسوّق.",
+    },
+  ];
+}
 
 export const LANDING_THEMES: LandingTheme[] = [
   {
@@ -166,6 +203,8 @@ export const LANDING_THEMES: LandingTheme[] = [
       }),
     ],
   },
+  ...campaignThemes("hartington"),
+  ...campaignThemes("phytophar"),
 ];
 
 /**

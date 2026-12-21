@@ -179,8 +179,8 @@ function SectionUploader({
     <div className="space-y-2">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="min-w-0">
-          <p className="text-sm font-medium">{section.label}</p>
-          <p className="text-[11px] text-muted-foreground">{section.hint}</p>
+          <p className="text-sm font-medium">{tr(section.label)}</p>
+          <p className="text-[11px] text-muted-foreground">{tr(section.hint)}</p>
         </div>
         <div className="flex items-center gap-2 shrink-0">
           <span className="rounded-full bg-muted px-2 py-0.5 text-[10px] font-semibold text-muted-foreground">

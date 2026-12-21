@@ -3,6 +3,52 @@ import { expect, it } from "vitest";
 import { findProductLandingTheme } from "./landingThemes";
 import { productLandingAssets } from "./productLandingAssets";
 import { ABC_PACKS, botanicalCampaign } from "./abcCampaigns";
+import { campaignDetails, campaignIngredients } from "./productCampaigns";
+
+it("groups wrapped ingredient bullets and translates only exact catalogue terms", () => {
+  expect(campaignIngredients(["المكونات الرئيسية", "• Walnut Extract — نص", "إضافي", "• B"], true))
+    .toEqual(["مستخلص الجوز — نص إضافي", "B"]);
+  expect(campaignIngredients(["Walnut Extract", "C"], false)).toEqual(["Walnut Extract", "C"]);
+  expect(campaignIngredients(["Walnut Extract", "Unlisted"], true)).toEqual(["مستخلص الجوز", "Unlisted"]);
+});
+
+it.each([
+  ["hartington", "lazonail-nail-care-gel"],
+  ["hartington", "nasodren-nasal-spray-50mg"],
+  ["hartington", "lazo-be-feet"],
+  ["hartington", "lazolex"],
+  ["phytophar", "lyso-syrup-100ml"],
+  ["phytophar", "lyso-30mg-30-capsules"],
+])("uses only the matching %s artwork for %s in all three layouts", (brand, slug) => {
+  const other = brand === "hartington" ? "phytophar" : "hartington";
+  for (const variant of ["showcase", "routine", "quick"]) {
+    const id = brand + "_" + variant;
+    const theme = findProductLandingTheme(id, brand);
+    expect(findProductLandingTheme(id, other)).toBeNull();
+    const assets = productLandingAssets(theme, brand, slug, {});
+    expect(Object.values(assets).flat()).toHaveLength(6);
+    for (const key of ["hero", "highlights", "benefits", "ingredients", "howToUse", "closing"]) {
+      const url = `/landing/${brand}/${slug}/${key}.webp`;
+      expect(assets[key]).toEqual([url]);
+      expect(existsSync("public" + url)).toBe(true);
+    }
+    expect(productLandingAssets(theme, other, slug, {}).hero).toEqual([]);
+    expect(productLandingAssets(theme, brand, slug + "-new", {}).hero).toEqual([]);
+    expect(productLandingAssets(theme, brand, slug, { closing: [], hero: ["/own.jpg"] }))
+      .toMatchObject({ closing: [], hero: ["/own.jpg"], benefits: assets.benefits });
+  }
+});
+
+it("limits bilingual fallback text to the exact matching product", () => {
+  for (const ar of [true, false]) {
+    const nasal = campaignDetails("hartington", "nasodren-nasal-spray-50mg", ar);
+    expect(nasal.usage).toContain(ar ? "لا تستنشق" : "Do not inhale");
+    expect(nasal.ingredients).toHaveLength(2);
+    expect(nasal.benefits).toHaveLength(1);
+    expect(campaignDetails("phytophar", "lyso-syrup-100ml", ar).usage).toContain(ar ? "الصيدلي" : "pharmacist");
+    expect(campaignDetails("hartington", "lyso-syrup-100ml", ar)).toBeUndefined();
+  }
+});
 
 it.each(["flexitol_aqua", "flexitol_routine", "flexitol_quick"])(
   "scopes the supplied Heel Balm artwork to its product in %s",

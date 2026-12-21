@@ -19,6 +19,7 @@ interface Props {
    */
   mode: FlexitolGalleryMode;
   botanical?: boolean;
+  campaignLayout?: boolean;
   cover?: string;
   seal?: { value: string; label: string } | null;
 }
@@ -29,7 +30,7 @@ interface Props {
  * The picked image belongs to the product it was picked on: switching
  * products starts again from that product's own opening image.
  */
-export function FlexitolGallery({ images, alt, autoplay, mode, seal, botanical, cover }: Props) {
+export function FlexitolGallery({ images, alt, autoplay, mode, seal, botanical, campaignLayout, cover }: Props) {
   const { lang } = useI18n();
   const isAr = lang === "ar";
   const { list, active, src, select, handlers, control, setZoomed } =
@@ -55,7 +56,7 @@ export function FlexitolGallery({ images, alt, autoplay, mode, seal, botanical, 
         )}
         {!withMedallion && src && (
           <div className={`fx-art-media${active === 0 ? " fx-main-pack" : ""}${src === cover ? " fx-cover" : ""}`}>
-            <ImageZoom onOpenChange={setZoomed} src={src} alt={alt} className="fx-zoom" badgePosition={withSeal || botanical ? "start" : undefined} />
+            <ImageZoom onOpenChange={setZoomed} src={src} alt={alt} className="fx-zoom" badgePosition={withSeal || botanical || campaignLayout ? "start" : undefined} />
           </div>
         )}
         {withMedallion && list[0] && (
@@ -69,10 +70,10 @@ export function FlexitolGallery({ images, alt, autoplay, mode, seal, botanical, 
             <span>{seal.label}</span>
           </p>
         )}
-        {botanical && list.length > 1 && (
+        {(botanical || campaignLayout) && list.length > 1 && (
           <button
             type="button"
-            className="abc-next"
+            className={campaignLayout ? "campaign-next" : "abc-next"}
             aria-label={isAr ? "الصورة التالية" : "Next image"}
             onClick={() => pick((active + 1) % list.length)}
           >

@@ -40,6 +40,18 @@ async function choose(name: string) {
 }
 
 describe("LandingThemeCard", () => {
+  it.each([["hartington", "lazolex"], ["phytophar", "lyso-syrup-100ml"]] as const)(
+    "shows all six removable default photos for %s", (brand, slug) => {
+      const onAssetsChange = vi.fn();
+      const { container } = render(
+        <LandingThemeCard theme={brand + "_showcase"} assets={{}} brand={brand}
+          productSlug={slug} savedSlug={slug} onThemeChange={vi.fn()} onAssetsChange={onAssetsChange} />,
+      );
+      expect(container.querySelectorAll(`img[src^="/landing/${brand}/${slug}/"]`)).toHaveLength(6);
+      fireEvent.click(screen.getAllByTitle("Remove")[0]);
+      expect(onAssetsChange).toHaveBeenCalledWith({ hero: [] });
+    },
+  );
   it("shows the saved Heel Balm product's supplied artwork and permits individual removals", () => {
     const onAssetsChange = vi.fn();
     const { container } = render(

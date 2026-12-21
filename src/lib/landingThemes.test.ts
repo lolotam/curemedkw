@@ -16,6 +16,7 @@ const GOLD = LANDING_THEMES[0];
 const FLEXITOL_STYLES = ["flexitol_aqua", "flexitol_routine", "flexitol_quick"] as const;
 const BOTANICAL_ID = "abc_botanical";
 const PEAKS_ID = "kapiva_peaks";
+const campaignIds = (brand: string) => ["showcase", "routine", "quick"].map(style => brand + "_" + style);
 const BOTANICAL = LANDING_THEMES.find((theme) => theme.id === BOTANICAL_ID)!;
 const OTHER_BRANDS = [
   "kapiva",
@@ -47,12 +48,14 @@ describe("findLandingTheme", () => {
 });
 
 describe("theme registry", () => {
-  it("keeps existing style order and appends Gold Peaks", () => {
+  it("keeps existing style order and appends each brand's layouts", () => {
     expect(LANDING_THEMES.map((theme) => theme.id)).toEqual([
       "gold_landing",
       ...FLEXITOL_STYLES,
       BOTANICAL_ID,
       PEAKS_ID,
+      ...campaignIds("hartington"),
+      ...campaignIds("phytophar"),
     ]);
   });
 
@@ -77,15 +80,15 @@ describe("theme registry", () => {
     }
   });
 
-  it("offers covers for ABC and Kapiva, with a closing banner only for ABC", () => {
+  it("offers editable bookends for campaigns and retains existing cover settings", () => {
     const ids = BOTANICAL.sections.map((section) => section.id);
     expect([...ids].sort()).toEqual([...SECTION_KEYS, "hero", "closing"].sort());
     expect(ids.filter((id) => (SECTION_KEYS as string[]).includes(id))).toEqual(SECTION_KEYS);
     expect(ids.indexOf("hero")).toBeLessThan(ids.indexOf("closing"));
     for (const theme of LANDING_THEMES) {
       if (theme.id === BOTANICAL_ID) continue;
-      expect(theme.sections.some((section) => section.id === "hero")).toBe(theme.id === PEAKS_ID);
-      expect(theme.sections.some((section) => section.id === "closing")).toBe(false);
+      expect(theme.sections.some((section) => section.id === "hero")).toBe(theme.id === PEAKS_ID || !!theme.shopLayout);
+      expect(theme.sections.some((section) => section.id === "closing")).toBe(!!theme.shopLayout);
     }
   });
 
@@ -192,7 +195,8 @@ describe("landingThemeOptionsForBrand", () => {
   it("limits Gold Peaks to Kapiva and preserves the legacy choices", () => {
     for (const brand of NON_ABC_BRANDS) {
       expect(landingThemeOptionsForBrand(brand).map(theme => theme.id))
-        .toEqual(brand === "kapiva" ? [GOLD.id, PEAKS_ID] : [GOLD.id]);
+        .toEqual(brand === "kapiva" ? [GOLD.id, PEAKS_ID] :
+          brand === "hartington" || brand === "phytophar" ? [GOLD.id, ...campaignIds(brand)] : [GOLD.id]);
     }
   });
 
@@ -291,7 +295,8 @@ describe("resolveLandingAssets", () => {
     for (const theme of LANDING_THEMES) {
       if (theme.id === BOTANICAL_ID) continue;
       expect(resolveLandingAssets(theme, raw)).toEqual({
-        ...(theme.id === PEAKS_ID ? { hero: [] } : {}),
+        ...(theme.id === PEAKS_ID || theme.shopLayout ? { hero: [] } : {}),
+        ...(theme.shopLayout ? { closing: [] } : {}),
         highlights: ["/h.png"],
         benefits: ["/b.png"],
         ingredients: [],

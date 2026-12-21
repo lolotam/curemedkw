@@ -113,6 +113,8 @@ describe("Product hero autoplay", () => {
     ["flexitol", "flexitol_quick", ".fx-art img"],
     ["abc", "abc_botanical", ".fx-art img"],
     ["kapiva", "kapiva_peaks", ".kp-main > img"],
+    ...["hartington", "phytophar"].flatMap(brand =>
+      ["showcase", "routine", "quick"].map(style => [brand, brand + "_" + style, ".fx-art img"])),
   ];
   for (const lang of ["ar", "en"] as const) {
     it.each(cases)(lang + " loops %s %s starting with the layout's own image", (brand, landingTheme, selector) => {

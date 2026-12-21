@@ -75,6 +75,32 @@ afterEach(() => {
 });
 
 describe("Style column", () => {
+  it.each([
+    ["hartington", "Studio", "Care journal", "Essentials"],
+    ["phytophar", "Spectrum", "Daily guide", "At a glance"],
+  ])("offers brand-specific single and bulk updates for %s", async (brand, first, routine, quick) => {
+    const ids = ["item-a", "item-b"];
+    const original = data.products;
+    data.products = ids.map(id => ({ ...original[0], id, name: id, brand }));
+    try {
+      renderProducts();
+      open(row(ids[0]).getByLabelText("Style: Default"));
+      expect(optionNames()).toEqual(["Default", "Gold landing page", first, routine, quick]);
+      await pick(first);
+      expect(data.update).toHaveBeenCalledWith({ id: ids[0], patch: { landingTheme: brand + "_showcase" } });
+      vi.spyOn(window, "confirm").mockReturnValue(true);
+      select(...ids);
+      open(screen.getByLabelText("Set style for selected products"));
+      await pick(routine);
+      expect(data.bulkStyle).toHaveBeenCalledWith(
+        { ids: expect.arrayContaining(ids), brand, theme: brand + "_routine" }, expect.any(Object),
+      );
+      expect(data.bulkStyle.mock.calls[0][0].ids).toHaveLength(2);
+    } finally {
+      data.products = original;
+    }
+  });
+
   it("offers a Flexitol product exactly four choices", () => {
     renderProducts();
     open(row("flex-1").getByLabelText("Style: Default"));
