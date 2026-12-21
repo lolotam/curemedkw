@@ -13,7 +13,7 @@ Owner instruction — Waleed (@lolotam), 2026-11-19, relayed from the PosPay man
 
 Before starting any new task (side tasks and follow-up issues included), present Waleed one AskUserQuestion card, in Arabic, exactly 3 options, recommended option first and marked «(المقترح)»: the tier choice with your recommendation, a one-line reason, and an exception option (an extra review or step on top). Start only after his answer. Record the chosen tier and any exception in the task brief and the PR body. Fix rounds inside a running task need no new card.
 
-## Owner decision ? CodeRabbit is optional for merges (2026-12-21)
+## Owner decision — CodeRabbit is optional for merges (2026-12-21)
 
 Waleed (@lolotam) made CodeRabbit advisory for all CureMed pull requests across Light, Medium and Heavy, including open PRs. Merge as soon as all other applicable gates pass. Never wait for a CodeRabbit review, re-review, quota reset or the one-hour timeout. No separate waiver is needed.
 
