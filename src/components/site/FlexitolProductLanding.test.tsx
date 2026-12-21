@@ -136,6 +136,17 @@ function renderLanding(o: Opts) {
 
 const textOf = (container: HTMLElement) => container.textContent ?? "";
 
+it.each(["en", "ar"] as const)("formats Lafe's highlight copy like the hero (%s)", lang => {
+  const { container } = renderLanding({
+    variant: "aqua", lang, campaignLayout: true, assets,
+    product: { ...base, brand: "lafes", slug: "lafe-s-deodorant-stick-lavender-aloe-soothe",
+      shortDescription: "**Daily care**", shortDescriptionAr: "**عناية يومية**" },
+  });
+  const caption = container.querySelector(".campaign-caption");
+  expect(caption?.querySelector("strong")).toHaveTextContent(lang === "ar" ? "عناية يومية" : "Daily care");
+  expect(caption).not.toHaveTextContent("**");
+});
+
 it.each(["en", "ar"] as const)("uses localized campaign details after stripping empty headings (%s)", lang => {
   const { container } = renderLanding({
     variant: "aqua", lang, campaignLayout: true, assets,

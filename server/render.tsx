@@ -70,6 +70,8 @@ function productPage(shell: string, p: Product, policy: ReturnType<typeof displa
   const path = pathFor(p);
   const { name, nameAr, size, mainImage } = storefrontIdentity(p.brand, p.slug || "", p.name, p.name_ar || "", p.size, p.main_image);
   const description = descriptionSnippet(p.short_description || p.long_description || "") || name + " at Curemed Kuwait";
+  const arabicName = nameAr.trim();
+  const arabicDescription = descriptionSnippet(p.short_description_ar || "");
   const image = absoluteImageUrl(mainImage);
   const status = { in_stock: "In stock", low_stock: "Low stock", out_of_stock: "Out of stock" }[p.stock_status];
   const seo = {
@@ -89,9 +91,9 @@ function productPage(shell: string, p: Product, policy: ReturnType<typeof displa
     <p>{description}</p>
     {p.long_description && p.short_description && p.long_description !== p.short_description &&
       <ProductDescription text={p.long_description} />}
-    {nameAr && p.short_description_ar && <section lang="ar" dir="rtl">
-      <h2>{nameAr}</h2>
-      <p>{descriptionSnippet(p.short_description_ar)}</p>
+    {(arabicName || arabicDescription) && <section lang="ar" dir="rtl">
+      {arabicName && <h2>{arabicName}</h2>}
+      {arabicDescription && <p>{arabicDescription}</p>}
     </section>}
     {policy.publicPrice && Number.isFinite(p.price) && p.price > 0 && <p>{p.price.toFixed(3)} KWD</p>}
     {status && <p>{status}</p>}
