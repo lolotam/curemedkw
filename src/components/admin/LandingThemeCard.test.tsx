@@ -91,6 +91,14 @@ describe("LandingThemeCard", () => {
     ]);
   });
 
+  it("requires an explicit selection to replace an unknown style with Default", async () => {
+    const { onThemeChange } = renderCard("lafes_future", "lafes");
+    expect(screen.getByText("Unrecognized layout")).toBeInTheDocument();
+    expect(onThemeChange).not.toHaveBeenCalled();
+    await choose("Default product page");
+    expect(onThemeChange).toHaveBeenCalledWith("");
+  });
+
   it("offers the five Lafe's layouts and retains uploaded artwork", async () => {
     const { onThemeChange, onAssetsChange } = renderCard("gold_landing", "lafes");
     expect(optionNames()).toEqual(["Default product page", "Gold landing page", "Fresh Air", "Care routine", "Quick shop"]);
