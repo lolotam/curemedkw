@@ -12,8 +12,10 @@ const mocks = vi.hoisted(() => ({
   update: vi.fn(),
   upload: vi.fn(),
   invoke: vi.fn(),
+  errorToast: vi.fn(),
 }));
 
+vi.mock("sonner", () => ({ toast: { error: mocks.errorToast, success: vi.fn(), info: vi.fn() } }));
 vi.mock("@/lib/db", () => ({
   qk: { product: (id: string) => ["products", id] },
   useProduct: mocks.useProduct,
@@ -162,6 +164,17 @@ describe("product gallery autoplay", () => {
     await waitFor(() => expect(mocks.update).toHaveBeenCalledWith({
       id: product.id, expectedAutoplay: false, patch: expect.objectContaining({ galleryAutoplay: null }),
     }));
+  });
+  it("refreshes a rejected save and preserves the draft without guessing which guard failed", async () => {
+    mocks.update.mockRejectedValueOnce({ code: "PGRST116", message: "no rows returned" });
+    const { client } = renderEditor();
+    const invalidate = vi.spyOn(client, "invalidateQueries");
+    fireEvent.click(toggle());
+    click("Save");
+    await waitFor(() => expect(invalidate).toHaveBeenCalledWith({ queryKey: ["products", product.slug] }));
+    expect(mocks.errorToast).toHaveBeenCalledWith("Could not save this product. Review the latest settings and try again.");
+    expect(draft().autoplayEdit).toEqual({ base: null, value: false });
+    expect(screen.queryByText(/Gallery autoplay changed elsewhere/)).toBeNull();
   });
   it("detects a conflicting saved choice when restoring a draft", () => {
     localStorage.setItem("lov:product-draft:" + product.slug, JSON.stringify({

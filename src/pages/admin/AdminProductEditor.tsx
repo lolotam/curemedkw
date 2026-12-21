@@ -473,13 +473,13 @@ function ProductEditor({ id }: { id?: string }) {
       toast.error(priceError);
       return;
     }
-    // The saved pair is always valid for the brand, even from a draft that
-    // was restored with a style the brand cannot use.
     if (autoplayConflict) {
       toast.error(tr("Gallery autoplay changed elsewhere. Review the saved setting before saving."));
       return;
     }
     const { autoplayEdit, galleryAutoplay: _stored, ...fields } = form;
+    // The saved pair is always valid for the brand, even from a draft that
+    // was restored with a style the brand cannot use.
     const payload = { ...fields, landingTheme: normalizeLandingThemeForBrand(form.landingTheme, form.brand),
       ...(autoplayEdit && { galleryAutoplay: autoplayEdit.value }) };
     try {
@@ -522,9 +522,11 @@ function ProductEditor({ id }: { id?: string }) {
         }
       }
     } catch (err: any) {
-      if (autoplayEdit && err.code === "PGRST116") {
+      if (!isNew && autoplayEdit && err.code === "PGRST116") {
+        // A missing row doesn't tell us which condition failed. Only the
+        // comparison against the refreshed product can confirm a conflict.
         qc.invalidateQueries({ queryKey: qk.product(draftKey) });
-        toast.error(tr("Gallery autoplay changed elsewhere. Review the saved setting before saving."));
+        toast.error(tr("Could not save this product. Review the latest settings and try again."));
       } else toast.error("Save failed: " + (err.message || "unknown error"));
     }
   };
@@ -798,9 +800,11 @@ function ProductEditor({ id }: { id?: string }) {
             <div className="rounded-lg border p-3 space-y-2">
               <div className="flex items-center justify-between gap-3">
                 <Label htmlFor="gallery-autoplay">{tr("Product gallery autoplay")}</Label>
-                <Switch id="gallery-autoplay" checked={galleryAutoplay(siteAutoplay, override)}
-                  disabled={!hydrated || (override === null && siteAutoplay === undefined)}
-                  onCheckedChange={editAutoplay} />
+                {!hydrated || (override === null && !autoplayError && siteAutoplay === undefined)
+                  ? <span role="status" className="text-xs text-muted-foreground">{tr("Loading…")}</span>
+                  : <Switch id="gallery-autoplay" checked={galleryAutoplay(siteAutoplay, override)}
+                      disabled={override === null && siteAutoplay === undefined}
+                      onCheckedChange={editAutoplay} />}
               </div>
               <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground">
                 <span>{override !== null ? tr("Custom for this product") : autoplayError

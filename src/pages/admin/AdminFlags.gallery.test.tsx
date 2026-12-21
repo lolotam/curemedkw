@@ -20,6 +20,16 @@ it("updates only the global gallery default, including in Arabic", () => {
   expect(mocks.mutate).toHaveBeenCalledWith({ key: "product_gallery_autoplay", value: false }, expect.any(Object));
 });
 
+it("waits for the default before showing a switch state", () => {
+  mocks.read.mockReturnValue({ isPending: true });
+  const view = render(<GalleryAutoplayCard />);
+  expect(screen.getByRole("status")).toHaveTextContent("Loading");
+  expect(screen.queryByRole("switch")).toBeNull();
+  mocks.read.mockReturnValue({ data: true });
+  view.rerender(<GalleryAutoplayCard />);
+  expect(screen.getByRole("switch")).toBeChecked();
+});
+
 it("disables the switch when the setting cannot be read", () => {
   mocks.read.mockReturnValue({ isError: true });
   render(<GalleryAutoplayCard />);

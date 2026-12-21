@@ -453,6 +453,12 @@ export function GalleryAutoplayCard() {
   const tr = useAdminText();
   const { data, isPending, isError } = useSiteSetting(GALLERY_AUTOPLAY_KEY, true);
   const update = useUpdateSiteSetting();
+  if (isPending) return (
+    <Card className="p-5 mb-6 flex items-center justify-between gap-4" role="status">
+      <span className="font-semibold">{tr("Product gallery autoplay")}</span>
+      <span className="text-sm text-muted-foreground">{tr("Loading…")}</span>
+    </Card>
+  );
   return (
     <Card className="p-5 mb-6">
       <FlagRow
@@ -461,7 +467,7 @@ export function GalleryAutoplayCard() {
         description={isError ? tr("Could not load the gallery default.") :
           tr("Cycle the main image every 4 seconds on product pages. Individual product settings take priority.")}
         value={galleryAutoplay(data)}
-        disabled={isPending || isError || update.isPending}
+        disabled={isError || update.isPending}
         onChange={value => update.mutate({ key: GALLERY_AUTOPLAY_KEY, value }, {
           onSuccess: () => toast.success(tr("Saved")),
           onError: () => toast.error(tr("Could not save gallery autoplay.")),

@@ -1241,6 +1241,7 @@ const arabic: Readonly<Record<string, string>> = {
   "Cycle the main image every 4 seconds on product pages. Individual product settings take priority.": "تتبدّل الصورة الرئيسية كل ٤ ثوانٍ في صفحات المنتجات. إعداد كل منتج له الأولوية.",
   "Could not load the gallery default.": "تعذّر تحميل الإعداد العام لصور المنتجات.",
   "Could not save gallery autoplay.": "تعذّر حفظ إعداد التشغيل التلقائي للصور.",
+  "Could not save this product. Review the latest settings and try again.": "تعذّر حفظ المنتج. راجع أحدث الإعدادات وحاول مرة أخرى.",
   "Using site default": "يتبع الإعداد العام للموقع",
   "Use site default": "استخدام الإعداد العام",
   "Custom for this product": "إعداد خاص بهذا المنتج",

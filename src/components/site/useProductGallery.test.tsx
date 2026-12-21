@@ -28,6 +28,14 @@ describe("gallery motion", () => {
     sessionStorage.clear();
   });
 
+  it("leaves a single distinct image static without a playback button", () => {
+    render(<FlexitolGallery images={["/a", "", "/a"]} mode="pack" alt="Test" autoplay />);
+    expect(photo()).toBe("/a");
+    expect(document.querySelector(".gallery-playback")).toBeNull();
+    advance(12000);
+    expect(photo()).toBe("/a");
+  });
+
   it("waits for hover and keyboard focus to both end, then starts a fresh delay", () => {
     show();
     const thumb = screen.getByRole("button", { name: "Image 2" });

@@ -78,7 +78,8 @@ export function useProductGallery(images: string[], enabled: boolean, startOnPho
     // The portalled zoom dialog also bubbles React events through the gallery.
     // Its focus must not leave the gallery paused after the dialog unmounts.
     onFocusCapture: e => {
-      if (e.currentTarget.contains(e.target) && !pointerFocus.current && e.target.matches(":focus-visible")) {
+      if (e.target instanceof Element && e.currentTarget.contains(e.target) &&
+          !pointerFocus.current && e.target.matches(":focus-visible")) {
         setFocused(true);
       }
     },
