@@ -541,6 +541,13 @@ function ProductEditor({ id }: { id?: string }) {
       toast.error(tr("Gallery autoplay changed elsewhere. Review the saved setting before saving."));
       return;
     }
+    // A draft may have been written by a newer editor. Only an unchanged
+    // unknown layout can safely be omitted from an update.
+    const unknownLayout = !!form.landingTheme && !findLandingTheme(form.landingTheme);
+    if (unknownLayout && (isNew || !existing || form.brand !== existing.brand || form.landingTheme !== existing.landingTheme)) {
+      toast.error(tr("This editor cannot save the draft layout. Open the latest editor or choose another layout."));
+      return;
+    }
     const { autoplayEdit, galleryAutoplay: _stored, retryUpdatedAt, ...fields } = form;
     const submittedDraft = lastDraft.current;
     // The saved pair is always valid for the brand, even from a draft that
@@ -576,8 +583,7 @@ function ProductEditor({ id }: { id?: string }) {
         for (const key of translationFields) delete patch[key];
         // A newer editor may have saved a layout this build cannot interpret.
         // Omit both fields: a brand-only write would also reset unknown layouts.
-        if (form.brand === existing.brand && form.landingTheme === existing.landingTheme &&
-            form.landingTheme && !findLandingTheme(form.landingTheme)) {
+        if (unknownLayout) {
           delete patch.brand;
           delete patch.landingTheme;
         }

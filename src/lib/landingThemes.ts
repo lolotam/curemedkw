@@ -105,25 +105,31 @@ const campaignSections: LandingSection[] = [
   { id: "closing", label: "Closing banner", hint: "A landscape product photo beside the final shopping controls.", aspect: "16/9", max: 1 },
 ];
 
-function campaignThemes(brand: "hartington" | "phytophar"): LandingTheme[] {
-  const hartington = brand === "hartington";
+const campaignLabels = {
+  hartington: [["Studio", "الاستوديو"], ["Care journal", "دليل العناية"], ["Essentials", "الأساسيات"]],
+  phytophar: [["Spectrum", "الطيف"], ["Daily guide", "الدليل اليومي"], ["At a glance", "نظرة سريعة"]],
+  lafes: [["Fresh Air", "نسمة منعشة"], ["Care routine", "روتين العناية"], ["Quick shop", "تسوّق سريع"]],
+} as const;
+
+function campaignThemes(brand: keyof typeof campaignLabels): LandingTheme[] {
+  const [showcase, routine, quick] = campaignLabels[brand];
   const shared = { brands: [brand], sections: campaignSections };
   return [
     {
       ...shared, id: brand + "_showcase", shopLayout: "aqua",
-      label: hartington ? "Studio" : "Spectrum", labelAr: hartington ? "الاستوديو" : "الطيف",
+      label: showcase[0], labelAr: showcase[1],
       description: "A panoramic gallery with highlights and direct links to each section.",
       descriptionAr: "معرض بانورامي مع أبرز المميزات وروابط مباشرة لكل قسم.",
     },
     {
       ...shared, id: brand + "_routine", shopLayout: "routine",
-      label: hartington ? "Care journal" : "Daily guide", labelAr: hartington ? "دليل العناية" : "الدليل اليومي",
+      label: routine[0], labelAr: routine[1],
       description: "An illustrated guide starting with directions, followed by the benefits and ingredients.",
       descriptionAr: "دليل مصوّر يبدأ بطريقة الاستخدام ثم الفوائد والمكونات.",
     },
     {
       ...shared, id: brand + "_quick", shopLayout: "quick",
-      label: hartington ? "Essentials" : "At a glance", labelAr: hartington ? "الأساسيات" : "نظرة سريعة",
+      label: quick[0], labelAr: quick[1],
       description: "Compact product gallery with expandable details and shopping controls.",
       descriptionAr: "معرض مختصر مع تفاصيل قابلة للفتح وخيارات التسوّق.",
     },
@@ -205,6 +211,7 @@ export const LANDING_THEMES: LandingTheme[] = [
   },
   ...campaignThemes("hartington"),
   ...campaignThemes("phytophar"),
+  ...campaignThemes("lafes"),
 ];
 
 /**

@@ -800,7 +800,9 @@ export function FlexitolProductLanding({
             <img src={highlightBanner} alt="" loading="lazy" />
             <div>
               <Heading kicker={t("landing.highlights.title")} title={edition?.[lang] || name} />
-              {edition && <p className="campaign-caption">{brandName} · {name}</p>}
+              {edition && (edition.brand === "lafes"
+                ? shortDesc && <div className="campaign-caption"><ProductDescription text={shortDesc} /></div>
+                : <p className="campaign-caption">{brandName} · {name}</p>)}
             </div>
           </div>
         </section>

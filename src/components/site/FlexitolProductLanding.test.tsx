@@ -136,6 +136,17 @@ function renderLanding(o: Opts) {
 
 const textOf = (container: HTMLElement) => container.textContent ?? "";
 
+it.each(["en", "ar"] as const)("formats Lafe's highlight copy like the hero (%s)", lang => {
+  const { container } = renderLanding({
+    variant: "aqua", lang, campaignLayout: true, assets,
+    product: { ...base, brand: "lafes", slug: "lafe-s-deodorant-stick-lavender-aloe-soothe",
+      shortDescription: "**Daily care**", shortDescriptionAr: "**عناية يومية**" },
+  });
+  const caption = container.querySelector(".campaign-caption");
+  expect(caption?.querySelector("strong")).toHaveTextContent(lang === "ar" ? "عناية يومية" : "Daily care");
+  expect(caption).not.toHaveTextContent("**");
+});
+
 it.each(["en", "ar"] as const)("uses localized campaign details after stripping empty headings (%s)", lang => {
   const { container } = renderLanding({
     variant: "aqua", lang, campaignLayout: true, assets,
@@ -174,6 +185,7 @@ it.each([
   ["1.5 oz", "1.5 أونصة"],
   ["28g, 56g, 112g", "28 جم، 56 جم، 112 جم"],
   ["10gm", "10 جم"],
+  ["30 capsules", "30 كبسولة"],
   ["Special 15ml edition", "Special 15ml edition"],
 ])("localises the displayed pack size %s only in Arabic", (value, label) => {
   expect(landingSize(value, "ar")).toBe(label);

@@ -580,6 +580,19 @@ describe("product editor landing style", () => {
     await act(async () => { fireEvent.click(screen.getByRole("option", { name })); });
   }
 
+  it.each([product.slug, "new"])("retains an unsupported draft layout instead of saving Default on %s", slug => {
+    useProductFixture({ ...product, brand: "lafes" });
+    localStorage.setItem(`lov:product-draft:${slug}`, JSON.stringify({
+      ...product, brand: "lafes", styleEdited: true, landingTheme: "lafes_future",
+    }));
+    renderEditor(slug);
+    click("Save");
+    expect(mocks.errorToast).toHaveBeenCalledWith(expect.stringContaining("cannot save the draft layout"));
+    expect(mocks.update).not.toHaveBeenCalled();
+    expect(mocks.create).not.toHaveBeenCalled();
+    expect(draft(slug)).toMatchObject({ landingTheme: "lafes_future", styleEdited: true });
+  });
+
   it("does not reset a stored layout from a newer release on unrelated edits", async () => {
     useProductFixture({ ...product, brand: "hartington", landingTheme: "hartington_future" });
     renderEditor();

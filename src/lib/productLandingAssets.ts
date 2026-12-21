@@ -26,7 +26,7 @@ export function productLandingAssets(
   slug: string,
   saved: LandingAssets,
 ) {
-  if (theme?.shopLayout && theme.brands?.includes(brand)) {
+  if ((theme?.shopLayout && theme.brands?.includes(brand)) || (theme?.id === "gold_landing" && brand === "lafes")) {
     return resolveLandingAssets(theme, { ...campaignArtwork(brand, slug), ...saved });
   }
   if (theme?.id === "abc_botanical" && brand === "abc") {
