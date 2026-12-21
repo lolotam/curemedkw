@@ -152,7 +152,7 @@ export function ProductLanding({
           className="pointer-events-none absolute -top-32 ltr:right-[-10%] rtl:left-[-10%] h-[28rem] w-[28rem] rounded-full opacity-40 blur-3xl animate-glow-pulse"
           style={{ background: "hsl(var(--brand-secondary) / 0.35)" }}
         />
-        <div className="container relative grid lg:grid-cols-2 gap-10 lg:gap-16 items-center py-10 md:py-16 lg:py-20">
+        <div className="container relative grid grid-cols-1 lg:grid-cols-2 gap-10 lg:gap-16 items-center py-10 md:py-16 lg:py-20">
           {/* image */}
           <div className="reveal reveal-left order-2 lg:order-1" {...gallery.handlers}>
             <div className="relative">

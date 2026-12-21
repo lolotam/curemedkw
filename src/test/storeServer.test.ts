@@ -27,6 +27,15 @@ function fixture(products = [item]) {
 afterEach(() => vi.unstubAllGlobals());
 
 describe("Public HTML before JavaScript", () => {
+  it("exposes both product names and the public SKU without inventing an offer", async () => {
+    const product = { ...item, name_ar: "زيت شجرة الشاي", short_description_ar: "وصف بالعربية", sku: "ABC-2" };
+    const { body } = await render(shell, current, fixture([product]));
+    expect(body).toContain('lang="ar" dir="rtl"');
+    expect(body).toContain("وصف بالعربية");
+    const ld = JSON.parse(body.match(/application\/ld\+json"[^>]*>(.*?)<\/script>/s)![1]);
+    expect(ld).toMatchObject({ url: site + current, alternateName: product.name_ar, sku: product.sku });
+    expect(ld).not.toHaveProperty("offers");
+  });
   it("keeps the accessible startup indicator and crawlable links in the same removable preview", async () => {
     const { body } = await render(shell, "/curemed", fixture());
     expect(body).toMatch(/<main id="store-preview"[^>]*><div id="store-start" role="status">Curemed<\/div>/);

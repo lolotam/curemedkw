@@ -3,6 +3,7 @@ import { expect, it } from "vitest";
 import { findProductLandingTheme } from "./landingThemes";
 import { productLandingAssets } from "./productLandingAssets";
 import { ABC_PACKS, botanicalCampaign } from "./abcCampaigns";
+import { lafesCampaigns } from "./lafesCampaigns";
 import { campaignDetails, campaignIngredients } from "./productCampaigns";
 
 it("groups wrapped ingredient bullets and translates only exact catalogue terms", () => {
@@ -16,6 +17,7 @@ it("groups wrapped ingredient bullets and translates only exact catalogue terms"
 });
 
 it.each([
+  ...lafesCampaigns.map(item => [item.brand, item.slug]),
   ["hartington", "lazonail-nail-care-gel"],
   ["hartington", "nasodren-nasal-spray-50mg"],
   ["hartington", "lazo-be-feet"],
