@@ -20,6 +20,7 @@ import { AddToCartButton } from "@/components/site/AddToCartButton";
 import { useAdminSession } from "@/lib/admin";
 import { ImageZoom } from "@/components/site/ImageZoom";
 import { ProductLanding } from "@/components/site/ProductLanding";
+import { ProductDescription } from "@/components/site/ProductDescription";
 import { FlexitolProductLanding } from "@/components/site/FlexitolProductLanding";
 import {
   descriptionSnippet,
@@ -107,10 +108,9 @@ export default function ProductDetail() {
     isAr && product.longDescriptionAr ? product.longDescriptionAr : product.longDescription;
 
   const landingTheme = findProductLandingTheme(product.landingTheme, product.brand);
-  const variant = landingTheme?.id === "kapiva_peaks" ? "peaks"
-    : landingTheme?.id === "abc_botanical" && product.brand === "abc"
+  const variant = landingTheme?.id === "abc_botanical" && product.brand === "abc"
     ? "botanical"
-    : landingTheme?.shopLayout ?? resolveFlexitolVariant(landingTheme?.id, product.brand);
+    : landingTheme?.kapivaLayout ?? landingTheme?.shopLayout ?? resolveFlexitolVariant(landingTheme?.id, product.brand);
   const copy = (shortDesc || longDesc || "").toString();
   const description = variant ? descriptionSnippet(copy) : copy;
   const seo = (
@@ -130,9 +130,12 @@ export default function ProductDetail() {
   // and is never handed to the legacy layout.
   if (landingTheme && variant) {
     const assets = productLandingAssets(landingTheme, product.brand, product.slug, product.landingAssets);
-    const gallery = galleryImages(assets.hero?.[0] || product.mainImage, variant === "peaks"
+    const cover = assets.hero?.[0];
+    // Routine opens on the second image and keeps the first in the round pack inset.
+    const packFirst = landingTheme.kapivaLayout === "routine";
+    const gallery = galleryImages(packFirst ? product.mainImage : cover || product.mainImage, variant === "peaks"
       ? [product.mainImage, ...assets.howToUse, ...images, ...assets.reviews, ...assets.benefits, ...assets.highlights, ...assets.ingredients]
-      : [...images, ...assets.howToUse, ...assets.benefits, ...assets.highlights, ...assets.ingredients, ...assets.reviews]);
+      : [cover, ...images, ...assets.howToUse, ...assets.benefits, ...assets.highlights, ...assets.ingredients, ...assets.reviews]);
     return (
       <SiteLayout brand={meta.themeAttr}>
         {seo}
@@ -208,7 +211,7 @@ export default function ProductDetail() {
           )}
         </div>
       </div>
-      <section className="container py-6 md:py-16 grid lg:grid-cols-2 gap-6 lg:gap-16 pb-28 lg:pb-16">
+      <section className="container py-6 md:py-16 grid grid-cols-1 lg:grid-cols-2 gap-6 lg:gap-16 pb-28 lg:pb-16">
         <DefaultGallery key={product.id} images={images} name={name} autoplay={autoplay} />
         <div>
           <p className="text-xs font-semibold uppercase tracking-wider text-brand line-clamp-1">{meta.name} · {category}</p>
@@ -268,7 +271,11 @@ export default function ProductDetail() {
           <div className="mt-8 space-y-6">
             <div><h3 className="font-semibold text-sm uppercase tracking-wider text-muted-foreground mb-3">{t("product.benefits")}</h3>
               <ul className="grid gap-2 sm:grid-cols-2">{benefits.map((b, i) => <li key={i} className="flex items-start gap-2 text-sm"><Check className="h-4 w-4 text-brand mt-0.5 shrink-0" /> <span>{b}</span></li>)}</ul></div>
-            <div><h3 className="font-semibold text-sm uppercase tracking-wider text-muted-foreground mb-3">{t("product.description")}</h3><p className="text-sm leading-relaxed text-foreground/80 whitespace-pre-line">{longDesc}</p></div>
+            <div><h3 className="font-semibold text-sm uppercase tracking-wider text-muted-foreground mb-3">{t("product.description")}</h3>
+              {product.brand === "kapiva"
+                ? <div className="text-sm text-foreground/80"><ProductDescription text={longDesc || ""} /></div>
+                : <p className="text-sm leading-relaxed text-foreground/80 whitespace-pre-line">{longDesc}</p>}
+            </div>
             <div><h3 className="font-semibold text-sm uppercase tracking-wider text-muted-foreground mb-3">{t("product.ingredients")}</h3>
               <div className="flex flex-wrap gap-2">{ingredients.map((i, idx) => <span key={idx} className="text-xs px-2.5 py-1 rounded-full bg-muted">{i}</span>)}</div></div>
             <div><h3 className="font-semibold text-sm uppercase tracking-wider text-muted-foreground mb-3">{t("product.usage")}</h3><p className="text-sm leading-relaxed text-foreground/80 whitespace-pre-line">{usage}</p></div>

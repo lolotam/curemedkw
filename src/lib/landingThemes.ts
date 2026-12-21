@@ -34,6 +34,8 @@ export interface LandingTheme {
   id: string;
   /** Brand-specific editions of the three shared shop layouts. */
   shopLayout?: "aqua" | "routine" | "quick";
+  /** Kapiva keeps square section artwork and its own cover across layouts. */
+  kapivaLayout?: "peaks" | "routine" | "quick";
   label: string;
   /** Arabic admin-facing name; falls back to `label` when absent. */
   labelAr?: string;
@@ -95,6 +97,28 @@ const LANDING_SECTIONS: LandingSection[] = [
 
 const FLEXITOL_ONLY = ["flexitol"] as const;
 
+const kapivaSections: LandingSection[] = [
+  { id: "hero", label: "Gallery cover", hint: "Square campaign image. Keep the full pack in view.", aspect: "1/1", max: 1 },
+  ...LANDING_SECTIONS.map((section): LandingSection => section.aspect === "1/1" ? section : {
+    ...section,
+    aspect: "1/1",
+    hint: section.id === "highlights" ? "Square pack photo alongside the highlights." : "Square ingredient photo.",
+  }),
+];
+
+const routineCopy = {
+  label: "Care routine",
+  labelAr: "روتين العناية",
+  description: "Start with how to use the product, then present the benefits alongside large photos.",
+  descriptionAr: "تظهر طريقة الاستخدام أولًا، ثم الفوائد بجوار صور كبيرة.",
+};
+const quickCopy = {
+  label: "Quick shop",
+  labelAr: "تسوّق سريع",
+  description: "A compact shopping view with a gallery and expandable product details.",
+  descriptionAr: "واجهة مختصرة للتسوّق مع معرض صور وتفاصيل يمكن فتحها حسب الحاجة.",
+};
+
 const campaignSections: LandingSection[] = [
   { id: "hero", label: "Gallery cover", hint: "Landscape campaign photo with the whole pack in view.", aspect: "16/9", max: 1 },
   ...LANDING_SECTIONS.map((section): LandingSection => {
@@ -154,23 +178,13 @@ export const LANDING_THEMES: LandingTheme[] = [
   },
   {
     id: "flexitol_routine",
-    label: "Care routine",
-    labelAr: "روتين العناية",
-    description:
-      "Start with how to use the product, then present the benefits alongside large photos.",
-    descriptionAr:
-      "تظهر طريقة الاستخدام أولًا، ثم الفوائد بجوار صور كبيرة.",
+    ...routineCopy,
     brands: FLEXITOL_ONLY,
     sections: LANDING_SECTIONS,
   },
   {
     id: "flexitol_quick",
-    label: "Quick shop",
-    labelAr: "تسوّق سريع",
-    description:
-      "A compact shopping view with a gallery and expandable product details.",
-    descriptionAr:
-      "واجهة مختصرة للتسوّق مع معرض صور وتفاصيل يمكن فتحها حسب الحاجة.",
+    ...quickCopy,
     brands: FLEXITOL_ONLY,
     sections: LANDING_SECTIONS,
   },
@@ -189,20 +203,16 @@ export const LANDING_THEMES: LandingTheme[] = [
   },
   {
     id: "kapiva_peaks",
+    kapivaLayout: "peaks",
     label: "Gold Peaks",
     labelAr: "القمم الذهبية",
     description: "Mountain cover, tiled product gallery, illustrated benefits and usage guide.",
     descriptionAr: "غلاف جبلي ومعرض صور شبكي وفوائد مصوّرة ودليل الاستخدام.",
     brands: ["kapiva"],
-    sections: [
-      { id: "hero", label: "Gallery cover", hint: "Square campaign image. Keep the full pack in view.", aspect: "1/1", max: 1 },
-      ...LANDING_SECTIONS.map((section): LandingSection => section.aspect === "1/1" ? section : {
-        ...section,
-        aspect: "1/1",
-        hint: section.id === "highlights" ? "Square pack photo alongside the highlights." : "Square ingredient photo.",
-      }),
-    ],
+    sections: kapivaSections,
   },
+  { id: "kapiva_routine", ...routineCopy, kapivaLayout: "routine", brands: ["kapiva"], sections: kapivaSections },
+  { id: "kapiva_quick", ...quickCopy, kapivaLayout: "quick", brands: ["kapiva"], sections: kapivaSections },
   ...campaignThemes("hartington"),
   ...campaignThemes("phytophar"),
 ];
