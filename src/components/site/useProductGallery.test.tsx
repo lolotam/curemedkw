@@ -118,6 +118,21 @@ describe("gallery motion", () => {
     expect(photo()).toBe("/c");
   });
 
+  it("resumes when a failed pack image removes the open photo zoom", () => {
+    const view = show("photo");
+    fireEvent.click(document.querySelector(".fx-art-photo img")!);
+    view.rerender(<FlexitolGallery images={[...images]} mode="photo" alt="Test" autoplay />);
+    advance(4500);
+    expect(photo()).toBe("/b");
+    expect(screen.getByRole("dialog")).toBeInTheDocument();
+    fireEvent.error(document.querySelector(".fx-medallion img")!);
+    expect(screen.queryByRole("dialog")).toBeNull();
+    advance(3999);
+    expect(photo()).toBe("/b");
+    advance(1);
+    expect(photo()).toBe("/c");
+  });
+
   it("remembers a shopper's pause for the tab and retains manual navigation", () => {
     const view = show();
     fireEvent.click(screen.getByRole("button", { name: "Pause product slideshow" }));

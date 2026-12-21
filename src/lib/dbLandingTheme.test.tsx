@@ -3,6 +3,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import type { PropsWithChildren } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import {
+  qk,
   useBulkUpdateLandingTheme,
   useCreateProduct,
   useUpdateProduct,
@@ -160,6 +161,29 @@ const newProduct = (brand: string, landingTheme: string) =>
 beforeEach(() => vi.clearAllMocks());
 
 describe("single product style writes", () => {
+  it.each(["product_categories", "tags"])("keeps committed autoplay available for retry if %s fails", async (table) => {
+    const h = setup([{ ...product("p1", "flexitol"), slug: "balm", gallery_autoplay: null }]);
+    const result = updateHook(h);
+    const keys = ["p1", "balm"].map(qk.product);
+    for (const key of keys) h.client.setQueryData(key, { id: "p1", galleryAutoplay: null, categoryIds: ["original"] });
+    const patch = table === "tags" ? { tags: ["foot"] } : { categoryIds: ["foot"] };
+    await act(async () => {
+      await expect(result.current.mutateAsync({
+        id: "p1", expectedAutoplay: null, patch: { galleryAutoplay: false, ...patch },
+      })).rejects.toThrow(`Unexpected table ${table}`);
+      expect(h.table.get("p1")?.gallery_autoplay).toBe(false);
+      for (const key of keys) {
+        expect(h.client.getQueryData(key)).toMatchObject({ galleryAutoplay: false, categoryIds: ["original"] });
+        expect(h.client.getQueryState(key)?.isInvalidated).toBe(true);
+      }
+      const cached = h.client.getQueryData<{ galleryAutoplay: boolean }>(keys[1])!;
+      await result.current.mutateAsync({
+        id: "p1", expectedAutoplay: cached.galleryAutoplay, patch: { galleryAutoplay: false },
+      });
+      expect(h.writes).toHaveLength(2);
+    });
+  });
+
   it("writes explicit gallery overrides and refuses stale edits", async () => {
     const h = setup([{ ...product("p1", "flexitol"), gallery_autoplay: null }]);
     const result = updateHook(h);
