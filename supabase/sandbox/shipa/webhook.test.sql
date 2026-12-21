@@ -144,6 +144,67 @@ BEGIN
    THEN RAISE EXCEPTION 'changed orders or submission authority'; END IF;
 END $returns$;
 ROLLBACK TO before_callbacks;
+DO $bounded_history$
+DECLARE actor uuid:='8a000000-0000-4000-8000-000000000001'; sid uuid; ref text; ship text;
+ token uuid; obs jsonb; t timestamptz:=date_trunc('second',now()-interval '1 hour');
+ checked timestamptz; n integer; history jsonb;
+BEGIN
+ SELECT id,customer_ref,shipa_ref INTO sid,ref,ship FROM public.shipments WHERE shipa_ref='tracking-accepted';
+ PERFORM public.shipa_sandbox_webhook(actor,ship,ref,'order.dropoff.failed',82,t);
+ FOREACH n IN ARRAY ARRAY[1,120] LOOP
+   UPDATE private.shipa_poll SET due_at=now()-interval '1 minute';
+   token:=(public.shipa_sandbox_due(actor)#>>'{0,lease_id}')::uuid;
+   obs:=jsonb_build_object('shipaRef',ship,'customerRef',ref,'status',null,'tracking',null,
+     'story',(select jsonb_agg(jsonb_build_object('date',extract(epoch from t)+i,'statusCode',repeat('x',n),
+        'status',repeat('y',n))) from generate_series(1,2000) i));
+   IF NOT public.shipa_sandbox_finish(sid,token,actor,obs,NULL) THEN RAISE EXCEPTION 'large Story refused'; END IF;
+   SELECT story,checked_at INTO history,checked FROM private.shipa_tracking_snapshots WHERE shipment_id=sid;
+   IF NOT history @> '[{"statusCode":"82"}]' OR jsonb_array_length(history)>2000 OR octet_length(history::text)>510000
+      THEN RAISE EXCEPTION 'trim lost exception or exceeded budget %',n; END IF;
+ END LOOP;
+ UPDATE private.shipa_poll SET due_at=now()-interval '1 minute',last_error='timeout';
+ token:=(public.shipa_sandbox_due(actor)#>>'{0,lease_id}')::uuid;
+ PERFORM public.shipa_sandbox_webhook(actor,ship,ref,'order.dropoff.initiated',16,t-interval '1 minute');
+ IF (SELECT provider_status FROM public.shipments WHERE id=sid) IS DISTINCT FROM 'DELIVERY_FAILED'
+    OR (SELECT checked_at FROM private.shipa_tracking_snapshots WHERE shipment_id=sid) IS DISTINCT FROM checked
+    OR NOT EXISTS(SELECT FROM private.shipa_poll WHERE shipment_id=sid AND lease_id=token AND last_error='timeout')
+    THEN RAISE EXCEPTION 'delayed callback suppressed a failure or superseded Story'; END IF;
+ obs:=jsonb_set(obs,'{story}',jsonb_build_array(jsonb_build_object('date',extract(epoch from t)+30,
+     'statusCode','16','status','New attempt')));
+ IF NOT public.shipa_sandbox_finish(sid,token,actor,obs,NULL) THEN RAISE EXCEPTION 'lost Story lease'; END IF;
+ IF (SELECT provider_status FROM public.shipments WHERE id=sid) IS DISTINCT FROM 'OUT_FOR_DELIVERY'
+    THEN RAISE EXCEPTION 'lost in-flight reconciliation'; END IF;
+ UPDATE private.shipa_poll SET due_at=now()-interval '1 minute';
+ token:=(public.shipa_sandbox_due(actor)#>>'{0,lease_id}')::uuid;
+ PERFORM public.shipa_sandbox_webhook(actor,ship,ref,'order.dropoff.failed',82,t+interval '1 minute');
+ obs:=jsonb_set(obs,'{story}',jsonb_build_array(jsonb_build_object('date',extract(epoch from t)+90,
+     'statusCode','19','status','Delivered')));
+ IF NOT public.shipa_sandbox_finish(sid,token,actor,obs,NULL) THEN RAISE EXCEPTION 'nonterminal callback displaced Story'; END IF;
+ IF (SELECT provider_status FROM public.shipments WHERE id=sid) IS DISTINCT FROM 'DELIVERED'
+    THEN RAISE EXCEPTION 'newer Story lost to nonterminal callback'; END IF;
+END $bounded_history$;
+ROLLBACK TO before_callbacks;
+DO $legacy_failure$
+DECLARE actor uuid:='8a000000-0000-4000-8000-000000000001'; sid uuid; ref text; ship text;
+ token uuid; obs jsonb; t timestamptz:=date_trunc('second',now()-interval '5 minutes');
+BEGIN
+ SELECT id,customer_ref,shipa_ref INTO sid,ref,ship FROM public.shipments WHERE shipa_ref='tracking-accepted';
+ PERFORM public.shipa_sandbox_webhook(actor,ship,ref,'order.dropoff.initiated',16,t);
+ UPDATE private.shipa_tracking_snapshots SET provider_status='Delivery Failed',checked_at=t+interval '1 minute'
+   WHERE shipment_id=sid;
+ UPDATE public.shipments SET provider_status='Delivery Failed' WHERE id=sid;
+ UPDATE private.shipa_poll SET due_at=now()-interval '1 minute';
+ token:=(public.shipa_sandbox_due(actor)#>>'{0,lease_id}')::uuid;
+ obs:=jsonb_build_object('shipaRef',ship,'customerRef',ref,'status',null,'tracking',null,
+    'story',(SELECT story FROM private.shipa_tracking_snapshots WHERE shipment_id=sid));
+ IF NOT public.shipa_sandbox_finish(sid,token,actor,obs,NULL) THEN RAISE EXCEPTION 'legacy merge refused'; END IF;
+ IF upper(replace((SELECT provider_status FROM public.shipments WHERE id=sid),' ','_')) IS DISTINCT FROM 'DELIVERY_FAILED'
+    THEN RAISE EXCEPTION 'unchanged Story erased Detail failure'; END IF;
+ PERFORM public.shipa_sandbox_webhook(actor,ship,ref,'order.dropoff.initiated',16,t+interval '2 minutes');
+ IF (SELECT provider_status FROM public.shipments WHERE id=sid) IS DISTINCT FROM 'OUT_FOR_DELIVERY'
+    THEN RAISE EXCEPTION 'new attempt after legacy failure'; END IF;
+END $legacy_failure$;
+ROLLBACK TO before_callbacks;
 -- Failed attempts and exceptional terminal outcomes must be visible to operators.
 DO $exceptions$
 DECLARE actor uuid:='8a000000-0000-4000-8000-000000000001'; stage text;

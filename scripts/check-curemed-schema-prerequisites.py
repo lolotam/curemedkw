@@ -11,7 +11,7 @@ INVENTORY = "docs/releases/curemed-schema-20261219c.json"
 INVENTORY_SHA256 = "f898eb5f53d245d4434d217cdbc5d7e848e5c309e5c4a9bce5044e9c0a3cc82f"
 MIGRATION_COUNT = 35
 SANDBOX_SQL = "supabase/sandbox/shipa/20261221000200_shipa_sandbox_webhooks.sql"
-SANDBOX_SHA256 = "cd7fa3a6ac4223afad9e0881dbbde850e7a2d140707f3894dd7a672cb2409910"
+SANDBOX_SHA256 = "c41048ed2909767547a6dd20bbd3277ac5555de7af124f81c98c849530778591"
 FILENAME = re.compile(r"[0-9]{14}_[a-z0-9_]+\.sql\Z")
 CONTAINER = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,199}\Z")
 
