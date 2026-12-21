@@ -161,6 +161,31 @@ const newProduct = (brand: string, landingTheme: string) =>
 beforeEach(() => vi.clearAllMocks());
 
 describe("single product style writes", () => {
+  it("does not replay a stale price on a partial-save retry", async () => {
+    const h = setup([{ ...product("p1", "flexitol"), price: 9, updated_at: "later" }]);
+    const result = updateHook(h);
+    await act(async () => {
+      await expect(result.current.mutateAsync({
+        id: "p1", patch: { price: 1 }, expectedUpdatedAt: "earlier",
+      })).rejects.toMatchObject({ code: "PGRST116" });
+      expect(h.table.get("p1")?.price).toBe(9);
+    });
+  });
+
+  it("retains a plain database error message for inline category edits", async () => {
+    const h = setup([product("p1", "flexitol")]);
+    const result = updateHook(h);
+    const error = { message: "Category no longer exists", code: "23503" };
+    const from = sdk.from.getMockImplementation()!;
+    sdk.from.mockImplementation(table => table === "product_categories"
+      ? { select: () => ({ eq: async () => ({ data: null, error }) }) }
+      : from(table));
+    await act(async () => {
+      await expect(result.current.mutateAsync({ id: "p1", patch: { categoryIds: ["missing"] } }))
+        .rejects.toMatchObject({ code: "PRODUCT_SYNC_FAILED", message: error.message, cause: error });
+    });
+  });
+
   it.each(["product_categories", "tags"])("keeps committed autoplay available for retry if %s fails", async (table) => {
     const h = setup([{ ...product("p1", "flexitol"), slug: "balm", gallery_autoplay: null }]);
     const result = updateHook(h);
@@ -170,7 +195,9 @@ describe("single product style writes", () => {
     await act(async () => {
       await expect(result.current.mutateAsync({
         id: "p1", expectedAutoplay: null, patch: { galleryAutoplay: false, ...patch },
-      })).rejects.toThrow(`Unexpected table ${table}`);
+      })).rejects.toMatchObject({
+        code: "PRODUCT_SYNC_FAILED", cause: expect.objectContaining({ message: `Unexpected table ${table}` }),
+      });
       expect(h.table.get("p1")?.gallery_autoplay).toBe(false);
       for (const key of keys) {
         expect(h.client.getQueryData(key)).toMatchObject({ galleryAutoplay: false, categoryIds: ["original"] });

@@ -403,8 +403,9 @@ async function syncProductCategories(productId: string, desired: Set<string>) {
 export function useUpdateProduct() {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: async ({ id, patch, expectedAutoplay }: {
+    mutationFn: async ({ id, patch, expectedAutoplay, expectedUpdatedAt }: {
       id: string; patch: Partial<ProductInput>; expectedAutoplay?: boolean | null;
+      expectedUpdatedAt?: string;
     }) => {
       const ids = patch.categoryIds === undefined ? undefined : new Set(patch.categoryIds);
       const patchToWrite =
@@ -450,6 +451,7 @@ export function useUpdateProduct() {
         .from("products").update(productToRow(write)).eq("id", id);
       if (brandFilter !== undefined) update = update.eq("brand", brandFilter);
       if (themeFilter !== undefined) update = update.eq("landing_theme", themeFilter);
+      if (expectedUpdatedAt) update = update.eq("updated_at", expectedUpdatedAt);
       if (expectedAutoplay !== undefined) {
         update = expectedAutoplay === null
           ? update.is("gallery_autoplay", null)
@@ -473,7 +475,15 @@ export function useUpdateProduct() {
           }
         }
         await qc.invalidateQueries({ queryKey: qk.products });
-        throw syncError;
+        // PostgREST can return plain objects. Inline edits still use the
+        // original message, while the editor translates the partial-save code.
+        const message = syncError && typeof syncError === "object" &&
+          "message" in syncError && typeof syncError.message === "string"
+          ? syncError.message : "Product category or tag sync failed";
+        throw Object.assign(new Error(message, { cause: syncError }), {
+          code: "PRODUCT_SYNC_FAILED",
+          committedAt: product.updatedAt,
+        });
       }
       return ids === undefined ? product : { ...product, categoryIds: [...ids] };
     },
