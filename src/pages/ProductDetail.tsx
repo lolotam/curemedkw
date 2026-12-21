@@ -110,7 +110,7 @@ export default function ProductDetail() {
   const variant = landingTheme?.id === "kapiva_peaks" ? "peaks"
     : landingTheme?.id === "abc_botanical" && product.brand === "abc"
     ? "botanical"
-    : resolveFlexitolVariant(landingTheme?.id, product.brand);
+    : landingTheme?.shopLayout ?? resolveFlexitolVariant(landingTheme?.id, product.brand);
   const copy = (shortDesc || longDesc || "").toString();
   const description = variant ? descriptionSnippet(copy) : copy;
   const seo = (
@@ -141,6 +141,7 @@ export default function ProductDetail() {
             autoplay={autoplay}
             key={product.id}
             variant={variant}
+            campaignLayout={!!landingTheme.shopLayout}
             salesOpen={salesOpen}
             product={product}
             meta={meta}

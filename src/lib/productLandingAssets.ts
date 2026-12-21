@@ -1,5 +1,6 @@
 import { resolveLandingAssets, type LandingAssets, type LandingTheme } from "./landingThemes";
 import { botanicalCampaign } from "./abcCampaigns";
+import { campaignArtwork } from "./productCampaigns";
 
 const heelBalm = "/landing/flexitol-heel-balm";
 const heelBalmAssets: LandingAssets = {
@@ -25,6 +26,9 @@ export function productLandingAssets(
   slug: string,
   saved: LandingAssets,
 ) {
+  if (theme?.shopLayout && theme.brands?.includes(brand)) {
+    return resolveLandingAssets(theme, { ...campaignArtwork(brand, slug), ...saved });
+  }
   if (theme?.id === "abc_botanical" && brand === "abc") {
     const campaign = botanicalCampaign(slug);
     if (campaign) {

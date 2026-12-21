@@ -2,6 +2,18 @@ import { useI18n } from "./i18n";
 
 // Keys are UI copy only. Never pass order data, stored templates or customer messages.
 const arabic: Readonly<Record<string, string>> = {
+  "Gallery cover": "غلاف المعرض",
+  "Landscape campaign photo with the whole pack in view.": "صورة أفقية تظهر فيها العبوة كاملة.",
+  "What makes it different": "أبرز المميزات",
+  "A square detail beside the key highlights.": "صورة مربعة بجوار أبرز المميزات.",
+  "Benefits that build over time": "فوائد تتراكم مع الوقت",
+  "Square images for the benefits carousel. Captions come from the product's Benefits list.": "صور مربعة للفوائد. النصوص مأخوذة من قائمة فوائد المنتج.",
+  "Ingredients": "المكونات",
+  "Square image beside the ingredients.": "صورة مربعة بجوار المكونات.",
+  "Square images for the numbered steps. The text comes from the product's How to use field.": "صور مربعة للخطوات المرقمة. النص مأخوذ من حقل طريقة الاستخدام.",
+  "Square lifestyle images shown above the real customer reviews.": "صور مربعة من الحياة اليومية تظهر فوق تقييمات العملاء.",
+  "Closing banner": "البنر الختامي",
+  "A landscape product photo beside the final shopping controls.": "صورة أفقية للمنتج بجوار خيارات التسوّق في نهاية الصفحة.",
   "Flags": "خيارات الموقع",
   "Style": "الستايل",
   "Default": "الافتراضي",

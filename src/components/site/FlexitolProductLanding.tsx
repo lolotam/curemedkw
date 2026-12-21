@@ -22,11 +22,14 @@ import type { Product } from "@/lib/db";
 import type { BrandMeta } from "@/lib/brands";
 import type { LandingAssets } from "@/lib/landingThemes";
 import { botanicalCampaign } from "@/lib/abcCampaigns";
+import { campaignDetails, campaignIngredients, productCampaign } from "@/lib/productCampaigns";
 import "./FlexitolProductLanding.css";
 import "./BotanicalLanding.css";
+import "./ProductCampaign.css";
 import { KapivaPeaks } from "./KapivaPeaks";
 
 interface Props {
+  campaignLayout?: boolean;
   autoplay?: boolean;
   variant: FlexitolVariant | "botanical" | "peaks";
   salesOpen?: boolean;
@@ -516,17 +519,17 @@ function ReviewsBlock({
   );
 }
 
-function ClosingBand({ view, banner }: { view: View; banner?: string }) {
+function ClosingBand({ view, banner, campaignName }: { view: View; banner?: string; campaignName?: string }) {
   const { t } = useI18n();
   const { product, meta, priceHidden, soldOut } = view;
   return (
-    <section className={banner ? "fx-end abc-closing" : "fx-end"}>
+    <section className={banner ? campaignName ? "fx-end campaign-closing" : "fx-end abc-closing" : "fx-end"}>
       {banner && <img className={banner.startsWith("/landing/abc-botanical/") ? "abc-campaign" : undefined}
         src={banner} alt="" loading="lazy" />}
       <div className="fx-inner fx-end-grid">
         <div className="fx-end-copy">
-          <h2>{t("landing.cta.title")}</h2>
-          <p>{t("landing.cta.subtitle")}</p>
+          <h2>{campaignName || t("landing.cta.title")}</h2>
+          {!campaignName && <p>{t("landing.cta.subtitle")}</p>}
         </div>
         {priceHidden ? (
           <Button asChild size="lg" className="fx-cta fx-cta--light">
@@ -611,6 +614,7 @@ function MobileBar({ view }: { view: View }) {
  * section images; sections without data are left out rather than filled in.
  */
 export function FlexitolProductLanding({
+  campaignLayout = false,
   autoplay,
   variant: style,
   salesOpen,
@@ -626,8 +630,10 @@ export function FlexitolProductLanding({
   const botanical = style === "botanical";
   const campaign = botanical ? botanicalCampaign(product.slug) : null;
   const variant: FlexitolVariant = style === "botanical" || style === "peaks" ? "aqua" : style;
-  const allowQuantity = (botanical || style === "peaks") && salesOpen;
+  const allowQuantity = (campaignLayout || botanical || style === "peaks") && salesOpen;
   const isAr = lang === "ar";
+  const edition = campaignLayout ? productCampaign(product.brand, product.slug) : undefined;
+  const details = campaignLayout ? campaignDetails(product.brand, product.slug, isAr) : undefined;
   const isAqua = variant === "aqua";
   const isQuick = variant === "quick";
   const pick = (en: unknown, ar: unknown) =>
@@ -638,13 +644,21 @@ export function FlexitolProductLanding({
   const shortDesc = pick(product.shortDescription, product.shortDescriptionAr);
   const longDesc = pick(product.longDescription, product.longDescriptionAr);
   const usage = pick(product.usage, product.usageAr);
-  const benefits = (
+  const savedBenefits = (
     isAr && product.benefitsAr?.length ? product.benefitsAr : product.benefits ?? []
   ).filter(Boolean);
-  const ingredients = (
+  const savedIngredients = (
     isAr && product.ingredientsAr?.length ? product.ingredientsAr : product.ingredients ?? []
   ).filter(Boolean);
   const brandName = isAr ? meta.nameAr : meta.name;
+  const benefits = campaignLayout
+    ? (savedBenefits.length ? savedBenefits : details?.benefits ?? [])
+      .flatMap(item => item.split(/\s+\|\s+/)).filter(Boolean)
+    : savedBenefits;
+  const normalizedIngredients = campaignLayout ? campaignIngredients(savedIngredients, isAr) : savedIngredients;
+  const ingredients = !normalizedIngredients.length && details?.ingredients
+    ? campaignIngredients(details.ingredients, isAr)
+    : normalizedIngredients;
   // Several ABC pack sizes are part of the name only. Never infer a size for a kit.
   const labelledSize = botanical && !/\b(set|kit|pack)\b|\+/i.test(product.name)
     ? product.name.match(/\b\d+(?:[.,]\d+)?\s?(?:ml|g)\b/gi) : null;
@@ -656,7 +670,11 @@ export function FlexitolProductLanding({
   const stepImages = assets?.howToUse ?? [];
   const reviewImages = assets?.reviews ?? [];
 
-  const steps = usageSteps(usage);
+  const savedSteps = usageSteps(usage);
+  if (campaignLayout && /^(how to use|كيفية الاستخدام|كيف تستعمل|طريقة الاستخدام)[:：]?$/i.test(savedSteps[0])) {
+    savedSteps.shift();
+  }
+  const steps = !savedSteps.length && details?.usage ? usageSteps(details.usage) : savedSteps;
   // One card per benefit; an image with no benefit still gets a card, and a
   // benefit with no image gets drawn artwork, so neither is dropped.
   const cards: Card[] = Array.from(
@@ -713,6 +731,7 @@ export function FlexitolProductLanding({
 
   const navItems = isAqua
     ? [
+        campaignLayout && highlightBanner && { id: "highlights", label: t("landing.highlights.title") },
         hasBenefits && { id: "benefits", label: t("landing.nav.benefits") },
         hasDescription && { id: "description", label: t("product.description") },
         hasIngredients && { id: "ingredients", label: t("landing.nav.ingredients") },
@@ -723,6 +742,7 @@ export function FlexitolProductLanding({
 
   return (
     <div className={`fx-shop fx-shop--${style}`} data-abc-tone={campaign?.tone}
+      data-campaign={campaignLayout ? product.brand : undefined} data-tone={edition?.tone}
       data-wide-pack={campaign?.wide || undefined}>
       <section className="fx-hero">
         <div className="fx-inner fx-hero-grid">
@@ -751,11 +771,12 @@ export function FlexitolProductLanding({
             alt={name}
             key={product.id}
             autoplay={autoplay}
-            mode={botanical ? "card" : GALLERY_MODE[variant]}
+            mode={botanical || campaignLayout ? "card" : GALLERY_MODE[variant]}
             botanical={botanical}
+            campaignLayout={campaignLayout}
             cover={assets.hero?.[0]}
             seal={
-              isAqua && size && !campaign?.wide && (!botanical || size.length <= 9)
+              isAqua && !campaignLayout && size && !campaign?.wide && (!botanical || size.length <= 9)
                 ? { value: size, label: t("product.size") }
                 : null
             }
@@ -770,11 +791,35 @@ export function FlexitolProductLanding({
       )}
 
       {isAqua && <SectionNav items={navItems} />}
-      {isAqua && <FeatureStrip items={(benefits.length ? benefits : ingredients).slice(0, 3)} />}
+      {isAqua && !campaignLayout && <FeatureStrip items={(benefits.length ? benefits : ingredients).slice(0, 3)} />}
 
       {variant === "routine" && hasUsage && <UsageBlock steps={steps} images={stepImages} />}
-      {highlightBanner && <Highlights variant={variant} banner={highlightBanner} />}
-      {hasBenefits && <Benefits variant={style} cards={cards} />}
+      {highlightBanner && (campaignLayout ? (
+        <section id="highlights" className="fx-block campaign-highlights">
+          <div className="fx-inner fx-split">
+            <img src={highlightBanner} alt="" loading="lazy" />
+            <div>
+              <Heading kicker={t("landing.highlights.title")} title={edition?.[lang] || name} />
+              {edition && <p className="campaign-caption">{brandName} · {name}</p>}
+            </div>
+          </div>
+        </section>
+      ) : <Highlights variant={variant} banner={highlightBanner} />)}
+      {hasBenefits && (campaignLayout ? (
+        <section id="benefits" className="fx-block campaign-benefits">
+          <div className={`fx-inner${benefitImages.length ? " fx-split" : ""}`}>
+            <div>
+              <Heading kicker={brandName} title={t("product.benefits")} />
+              <ul>{benefits.map((benefit, index) => (
+                <li key={index}><span aria-hidden>{pad(index + 1)}</span>{benefit}</li>
+              ))}</ul>
+            </div>
+            {!!benefitImages.length && <div className="campaign-photos">
+              {benefitImages.map((image, i) => <img key={i} src={image} alt="" loading="lazy" />)}
+            </div>}
+          </div>
+        </section>
+      ) : <Benefits variant={style} cards={cards} />)}
 
       {!isQuick && hasDescription && (
         <DescriptionBlock variant={variant} text={longDesc} />
@@ -813,7 +858,8 @@ export function FlexitolProductLanding({
       )}
 
       <ReviewsBlock productId={product.id} images={reviewImages} />
-      <ClosingBand view={view} banner={botanical ? assets.closing?.[0] : undefined} />
+      <ClosingBand view={view} banner={botanical || campaignLayout ? assets.closing?.[0] : undefined}
+        campaignName={campaignLayout ? name : undefined} />
       {related.length > 0 && <Related meta={meta} related={related} />}
       <MobileBar view={view} />
     </div>
