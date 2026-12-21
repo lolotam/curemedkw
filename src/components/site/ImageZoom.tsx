@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { ZoomIn, ZoomOut, RotateCcw, X, Maximize2 } from "lucide-react";
-import { Dialog, DialogContent } from "@/components/ui/dialog";
+import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 
@@ -9,6 +9,7 @@ interface ImageZoomProps {
   alt: string;
   className?: string;
   badgePosition?: "start" | "end" | "circle" | "default";
+  onOpenChange?: (open: boolean) => void;
 }
 
 const badgePositions = {
@@ -39,8 +40,12 @@ const noSave = {
  * Product image with click-to-open zoom lightbox.
  * Includes basic anti-save protections (right-click, drag, selection disabled).
  */
-export function ImageZoom({ src, alt, className, badgePosition = "default" }: ImageZoomProps) {
-  const [open, setOpen] = useState(false);
+export function ImageZoom({ src, alt, className, badgePosition = "default", onOpenChange }: ImageZoomProps) {
+  const [open, setDialogOpen] = useState(false);
+  const setOpen = (value: boolean) => {
+    setDialogOpen(value);
+    onOpenChange?.(value);
+  };
   const [scale, setScale] = useState(1);
   const [offset, setOffset] = useState({ x: 0, y: 0 });
   const dragRef = useRef<{ x: number; y: number; ox: number; oy: number } | null>(null);
@@ -148,9 +153,11 @@ export function ImageZoom({ src, alt, className, badgePosition = "default" }: Im
 
       <Dialog open={open} onOpenChange={setOpen}>
         <DialogContent
+          aria-describedby={undefined}
           className="max-w-[95vw] w-[95vw] h-[95vh] p-0 gap-0 overflow-hidden bg-background/95 backdrop-blur"
           onContextMenu={(e) => e.preventDefault()}
         >
+          <DialogTitle className="sr-only">{alt || "Zoom"}</DialogTitle>
           {/* Toolbar */}
           <div className="absolute top-3 left-1/2 -translate-x-1/2 z-20 flex items-center gap-1 rounded-full border border-border bg-background/90 px-2 py-1 shadow-lg">
             <Button variant="ghost" size="icon" onClick={zoomOut} aria-label="Zoom out" disabled={scale <= MIN_SCALE}>

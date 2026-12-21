@@ -1,5 +1,6 @@
 import type { ReactNode } from "react";
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { I18nPreview } from "@/lib/i18n";
 import { HelmetProvider } from "react-helmet-async";
 import { MemoryRouter, Route, Routes, useLocation } from "react-router-dom";
 import ProductDetail from "@/pages/ProductDetail";
@@ -13,6 +14,7 @@ const state = vi.hoisted(() => ({
   product: undefined as unknown,
   visibility: undefined as unknown,
   ecommerce: undefined as unknown,
+  autoplay: undefined as unknown,
   category: undefined as unknown,
 }));
 
@@ -32,7 +34,7 @@ vi.mock("@/lib/db", () => ({
   useProductsByBrand: () => ({ data: [] }),
   usePriceVisibility: () => state.visibility,
   useEcommerceGates: () => ({ canAddToCart: true }),
-  useSiteSetting: () => state.ecommerce,
+  useSiteSetting: (key: string) => key === "product_gallery_autoplay" ? state.autoplay : state.ecommerce,
   useCategoryBySlug: () => state.category,
   useProductsByCategory: () => ({ data: [baseProduct], isSuccess: true }),
   useCategories: () => ({ data: [] }),
@@ -95,7 +97,67 @@ beforeEach(() => {
   state.product = ok(baseProduct);
   state.visibility = { data: openVis };
   state.ecommerce = openSales;
+  state.autoplay = ok(true);
   state.category = ok({ id: "c1", slug: "skin", nameEn: "Skin", nameAr: "", parentId: null, isActive: true, sortOrder: 0 });
+});
+
+describe("Product hero autoplay", () => {
+  beforeEach(() => { sessionStorage.clear(); vi.useFakeTimers(); });
+  afterEach(() => { vi.useRealTimers(); sessionStorage.clear(); });
+  const advance = (ms: number) => act(() => { vi.advanceTimersByTime(ms); });
+  const cases = [
+    ["kapiva", "", ".aspect-square > img"],
+    ["kapiva", "gold_landing", "#overview .aspect-square > img"],
+    ["flexitol", "flexitol_aqua", ".fx-art img"],
+    ["flexitol", "flexitol_routine", ".fx-art img"],
+    ["flexitol", "flexitol_quick", ".fx-art img"],
+    ["abc", "abc_botanical", ".fx-art img"],
+    ["kapiva", "kapiva_peaks", ".kp-main > img"],
+  ];
+  for (const lang of ["ar", "en"] as const) {
+    it.each(cases)(lang + " loops %s %s starting with the layout's own image", (brand, landingTheme, selector) => {
+      const path = brand === "abc" ? "australian-bodycare" : brand;
+      state.product = ok({ ...baseProduct, brand, landingTheme, landingAssets: {}, usage: "",
+        mainImage: "/pack", gallery: ["/pack", "/side", "/back"] });
+      const { container } = renderAt("/" + path + "/product/rich-cream",
+        <I18nPreview lang={lang} setLang={() => {}}><ProductDetail /></I18nPreview>, PRODUCT_ROUTE);
+      const photo = () => container.querySelector(selector)?.getAttribute("src");
+      const order = landingTheme === "flexitol_routine" ? ["/side", "/back", "/pack"] : ["/pack", "/side", "/back"];
+      expect(photo()).toBe(order[0]);
+      advance(3999);
+      expect(photo()).toBe(order[0]);
+      advance(1);
+      expect(photo()).toBe(order[1]);
+      advance(4000);
+      expect(photo()).toBe(order[2]);
+      advance(4000);
+      expect(photo()).toBe(order[0]);
+      expect(screen.getByRole("button", { name: lang === "ar" ? /إيقاف عرض/ : /Pause product/ })).toBeEnabled();
+    });
+  }
+  it.each([
+    [undefined, null, false], [false, null, false], [false, true, true],
+    [true, false, false], [true, null, true], [undefined, true, true],
+  ] as const)("global %s, override %s, plays %s", (global, galleryAutoplay, play) => {
+    state.autoplay = { data: global };
+    state.product = ok({ ...baseProduct, gallery: ["/side"], galleryAutoplay });
+    const { container } = visit(baseProduct.slug);
+    advance(4000);
+    expect(container.querySelector(".aspect-square > img")).toHaveAttribute("src", play ? "/side" : baseProduct.mainImage);
+  });
+  it.each([["abc", "abc_botanical", ".fx-art img"], ["kapiva", "kapiva_peaks", ".kp-main img"]])(
+    "skips a failed image in %s and stops at one", (brand, landingTheme, selector) => {
+      state.product = ok({ ...baseProduct, brand, landingTheme, landingAssets: {}, usage: "", gallery: ["/bad", "/good"] });
+      const path = brand === "abc" ? "australian-bodycare" : brand;
+      const { container } = renderAt("/" + path + "/product/rich-cream", <ProductDetail />, PRODUCT_ROUTE);
+      fireEvent.error(container.querySelector('img[src="/bad"]')!);
+      advance(4000);
+      expect(container.querySelector(selector)).toHaveAttribute("src", "/good");
+      fireEvent.error(container.querySelector(selector)!);
+      advance(4000);
+      expect(container.querySelector(selector)).toHaveAttribute("src", baseProduct.mainImage);
+      expect(container.querySelector(".gallery-playback")).toBeNull();
+    });
 });
 
 describe("ProductDetail SEO", () => {

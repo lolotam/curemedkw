@@ -1,4 +1,5 @@
 import { useAdminText } from "@/lib/adminText";
+import { GALLERY_AUTOPLAY_KEY, galleryAutoplay } from "@/lib/galleryAutoplay";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useNavigate, useParams } from "react-router-dom";
 import { ArrowLeft, Upload, X, Star, Trash2, Plus, Languages, Download, Eye, Check, ChevronsUpDown, Sparkles, Package } from "lucide-react";
@@ -13,7 +14,7 @@ import { Checkbox } from "@/components/ui/checkbox";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { Badge } from "@/components/ui/badge";
-import { qk, useProduct, useCreateProduct, useUpdateProduct, useDeleteProduct, uploadProductImage, useCategories, useCreateCategory, slugify, type Product, type BrandKey } from "@/lib/db";
+import { qk, useProduct, useCreateProduct, useUpdateProduct, useDeleteProduct, uploadProductImage, useCategories, useCreateCategory, useSiteSetting, slugify, type Product, type BrandKey } from "@/lib/db";
 import { BRAND_LIST, BRANDS } from "@/lib/brands";
 import { placeholderImage } from "@/lib/placeholder";
 import { toast } from "sonner";
@@ -67,7 +68,10 @@ const BLANK = (brand: BrandKey = "flexitol"): Omit<Product, "id" | "slug" | "cre
 
 const DRAFT_KEY = (id: string) => `lov:product-draft:${id}`;
 
-type FormState = ReturnType<typeof BLANK>;
+type FormState = ReturnType<typeof BLANK> & {
+  // Only an intentional edit may override the latest value from the server.
+  autoplayEdit?: { base: boolean | null; value: boolean | null };
+};
 
 function loadDraft(id: string, saved?: FormState): FormState | null {
   try {
@@ -116,6 +120,7 @@ function ProductEditor({ id }: { id?: string }) {
   const draftKey = isNew ? "new" : (id as string);
 
   const { data: existing, isLoading } = useProduct(isNew ? undefined : id);
+  const { data: siteAutoplay, isError: autoplayError } = useSiteSetting(GALLERY_AUTOPLAY_KEY, true);
   const createMut = useCreateProduct();
   const updateMut = useUpdateProduct();
   const deleteMut = useDeleteProduct();
@@ -128,6 +133,15 @@ function ProductEditor({ id }: { id?: string }) {
     return draft ?? BLANK();
   });
   const latestForm = useRef(form);
+  const justSaved = useRef<FormState | null>(null);
+  const savedAutoplay = existing?.galleryAutoplay ?? null;
+  const override = form.autoplayEdit ? form.autoplayEdit.value : savedAutoplay;
+  const autoplayConflict = !!form.autoplayEdit && form.autoplayEdit.base !== savedAutoplay &&
+    form.autoplayEdit.value !== savedAutoplay;
+  const editAutoplay = (value: boolean | null) => setForm(current => ({
+    ...current,
+    autoplayEdit: value === savedAutoplay ? undefined : { base: savedAutoplay, value },
+  }));
   const savedStyle = useRef(existing?.landingTheme);
   useLayoutEffect(() => { latestForm.current = form; }, [form]);
   const [hydrated, setHydrated] = useState(isNew);
@@ -203,6 +217,7 @@ function ProductEditor({ id }: { id?: string }) {
   // survives navigation and page reload until the product is saved.
   useEffect(() => {
     if (!isNew && !hydrated) return;
+    if (form === justSaved.current) return;
     saveDraft(draftKey, form, form.landingTheme !== savedStyle.current);
   }, [form, draftKey, isNew, hydrated]);
 
@@ -460,7 +475,13 @@ function ProductEditor({ id }: { id?: string }) {
     }
     // The saved pair is always valid for the brand, even from a draft that
     // was restored with a style the brand cannot use.
-    const payload = { ...form, landingTheme: normalizeLandingThemeForBrand(form.landingTheme, form.brand) };
+    if (autoplayConflict) {
+      toast.error(tr("Gallery autoplay changed elsewhere. Review the saved setting before saving."));
+      return;
+    }
+    const { autoplayEdit, galleryAutoplay: _stored, ...fields } = form;
+    const payload = { ...fields, landingTheme: normalizeLandingThemeForBrand(form.landingTheme, form.brand),
+      ...(autoplayEdit && { galleryAutoplay: autoplayEdit.value }) };
     try {
       if (isNew) {
         const created = await createMut.mutateAsync(payload);
@@ -471,11 +492,21 @@ function ProductEditor({ id }: { id?: string }) {
         translate(created.id, { silent: true });
         navigate(`/admin/products/${created.slug || created.id}`);
       } else if (existing?.id) {
-        const updated = await updateMut.mutateAsync({ id: existing.id, patch: payload });
+        const updated = await updateMut.mutateAsync({
+          id: existing.id, patch: payload,
+          ...(autoplayEdit && { expectedAutoplay: savedAutoplay }),
+        });
         // Keep studio references current while the background refetch is pending.
         if (id && id === updated.slug) qc.setQueryData(qk.product(id), updated);
         toast.success(tr("Product updated"));
         const hasNewEdits = latestForm.current !== form;
+        if (autoplayEdit) {
+          const current = latestForm.current;
+          const next = { ...current, autoplayEdit: current.autoplayEdit === autoplayEdit
+            ? undefined : { base: autoplayEdit.value, value: current.autoplayEdit ? current.autoplayEdit.value : savedAutoplay } };
+          if (!hasNewEdits) justSaved.current = next;
+          setForm(next);
+        }
         if (!hasNewEdits) {
           clearDraft(existing.id);
           if (id) clearDraft(id);
@@ -491,7 +522,10 @@ function ProductEditor({ id }: { id?: string }) {
         }
       }
     } catch (err: any) {
-      toast.error("Save failed: " + (err.message || "unknown error"));
+      if (autoplayEdit && err.code === "PGRST116") {
+        qc.invalidateQueries({ queryKey: qk.product(draftKey) });
+        toast.error(tr("Gallery autoplay changed elsewhere. Review the saved setting before saving."));
+      } else toast.error("Save failed: " + (err.message || "unknown error"));
     }
   };
 
@@ -761,6 +795,26 @@ function ProductEditor({ id }: { id?: string }) {
           {/* Media */}
           <Card className="p-6 space-y-4">
             <h2 className="font-semibold">{tr("Media")}</h2>
+            <div className="rounded-lg border p-3 space-y-2">
+              <div className="flex items-center justify-between gap-3">
+                <Label htmlFor="gallery-autoplay">{tr("Product gallery autoplay")}</Label>
+                <Switch id="gallery-autoplay" checked={galleryAutoplay(siteAutoplay, override)}
+                  disabled={!hydrated || (override === null && siteAutoplay === undefined)}
+                  onCheckedChange={editAutoplay} />
+              </div>
+              <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground">
+                <span>{override !== null ? tr("Custom for this product") : autoplayError
+                  ? tr("Could not load the gallery default.") : tr("Using site default")}</span>
+                {override !== null && <Button type="button" size="sm" variant="outline"
+                  onClick={() => editAutoplay(null)}>{tr("Use site default")}</Button>}
+              </div>
+              {autoplayConflict && <div role="alert" className="text-sm text-destructive">
+                {tr("Gallery autoplay changed elsewhere. Review the saved setting before saving.")}
+                <Button type="button" size="sm" variant="outline" onClick={() => editAutoplay(savedAutoplay)}>
+                  {tr("Load saved setting")}
+                </Button>
+              </div>}
+            </div>
             <div className="flex items-start gap-4">
               <div className="relative h-32 w-32 rounded-lg overflow-hidden border border-border bg-muted shrink-0 group">
                 <button

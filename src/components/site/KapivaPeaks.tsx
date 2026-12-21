@@ -4,9 +4,11 @@ import type { LandingAssets } from "@/lib/landingThemes";
 import { useI18n } from "@/lib/i18n";
 import { ImageZoom } from "./ImageZoom";
 import { ProductDescription } from "./ProductDescription";
+import { useProductGallery } from "./useProductGallery";
 import "./KapivaPeaks.css";
 
 interface Props {
+  autoplay?: boolean;
   name: string;
   brand: string;
   category: string;
@@ -22,25 +24,20 @@ interface Props {
   buy: ReactNode;
 }
 
-function PeaksGallery({ images, name }: Pick<Props, "images" | "name">) {
+function PeaksGallery({ images, name, autoplay }: Pick<Props, "images" | "name" | "autoplay">) {
   const { lang } = useI18n();
   const ar = lang === "ar";
-  const [selected, select] = useState("");
   const [expanded, expand] = useState(false);
-  const [failed, setFailed] = useState<string[]>([]);
-  const list = images.filter(src => !failed.includes(src));
-  const active = Math.max(0, list.indexOf(selected));
+  const { list, active, src, select, handlers, control, setZoomed } = useProductGallery(images, !!autoplay);
   const other = [...list.slice(active + 1), ...list.slice(0, active)];
   const label = (src: string) => (ar ? "صورة " : "Image ") + (list.indexOf(src) + 1);
   if (!list.length) return null;
   return (
-    <div className="kp-gallery" dir="ltr" onErrorCapture={event => {
-      const url = event.target instanceof HTMLImageElement && event.target.getAttribute("src");
-      if (url && list.includes(url)) setFailed(prev => [...prev, url]);
-    }}>
+    <div className="kp-gallery" dir="ltr" {...handlers}>
       <div className="kp-grid" data-count={Math.min(3, list.length)}>
         <div className="kp-main">
-          <ImageZoom key={list[active]} src={list[active]} alt={name} />
+          <ImageZoom src={src} alt={name} onOpenChange={setZoomed} />
+          <div>{control}</div>
           {list.length > 1 && <>
             <button type="button" aria-label={ar ? "الصورة السابقة" : "Previous image"}
               onClick={() => select(other[other.length - 1])}><ChevronLeft /></button>
@@ -69,7 +66,7 @@ function PeaksGallery({ images, name }: Pick<Props, "images" | "name">) {
 }
 
 export function KapivaPeaks({
-  name, brand, category, size, sku, shortDesc, longDesc, usage, ingredients, benefits, images, assets, buy,
+  autoplay, name, brand, category, size, sku, shortDesc, longDesc, usage, ingredients, benefits, images, assets, buy,
 }: Props) {
   const { t } = useI18n();
   const [step, setStep] = useState(0);
@@ -92,7 +89,7 @@ export function KapivaPeaks({
             {buy}
             {sku && size && <small>{t("product.sku")} <bdi>{sku}</bdi></small>}
           </div>
-          <PeaksGallery images={images} name={name} />
+          <PeaksGallery autoplay={autoplay} images={images} name={name} />
         </div>
       </section>
       <div className="fx-inner kp-body">

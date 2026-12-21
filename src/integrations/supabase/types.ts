@@ -824,6 +824,7 @@ export type Database = {
           created_at: string
           featured: boolean
           gallery: string[]
+          gallery_autoplay: boolean | null
           id: string
           ingredients: string[]
           ingredients_ar: string[]
@@ -858,6 +859,7 @@ export type Database = {
           created_at?: string
           featured?: boolean
           gallery?: string[]
+          gallery_autoplay?: boolean | null
           id?: string
           ingredients?: string[]
           ingredients_ar?: string[]
@@ -892,6 +894,7 @@ export type Database = {
           created_at?: string
           featured?: boolean
           gallery?: string[]
+          gallery_autoplay?: boolean | null
           id?: string
           ingredients?: string[]
           ingredients_ar?: string[]

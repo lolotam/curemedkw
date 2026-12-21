@@ -20,6 +20,7 @@ interface Write {
   inIds?: string[];
 }
 interface Chain {
+  is(column: string, value: null): Chain;
   eq(column: string, value: unknown): Chain;
   in(column: string, ids: string[]): Chain;
   select(): Chain;
@@ -83,6 +84,10 @@ function setup(rows: Row[], options: { onRead?: (table: Map<string, Row>) => voi
     };
 
     const chain: Chain = {
+      is(column, value) {
+        filters.push([column, value]);
+        return chain;
+      },
       eq(column, value) {
         filters.push([column, value]);
         return chain;
@@ -155,6 +160,22 @@ const newProduct = (brand: string, landingTheme: string) =>
 beforeEach(() => vi.clearAllMocks());
 
 describe("single product style writes", () => {
+  it("writes explicit gallery overrides and refuses stale edits", async () => {
+    const h = setup([{ ...product("p1", "flexitol"), gallery_autoplay: null }]);
+    const result = updateHook(h);
+    await act(async () => {
+      const changed = await result.current.mutateAsync({
+        id: "p1", expectedAutoplay: null, patch: { galleryAutoplay: false },
+      });
+      expect(changed.galleryAutoplay).toBe(false);
+      await expect(result.current.mutateAsync({
+        id: "p1", expectedAutoplay: null, patch: { galleryAutoplay: true },
+      })).rejects.toMatchObject({ code: "PGRST116" });
+      expect(h.table.get("p1")?.gallery_autoplay).toBe(false);
+      await result.current.mutateAsync({ id: "p1", expectedAutoplay: false, patch: { galleryAutoplay: null } });
+      expect(h.table.get("p1")?.gallery_autoplay).toBeNull();
+    });
+  });
   it("writes a Flexitol style to a Flexitol product", async () => {
     const h = setup([product("p1", "flexitol")]);
     const result = updateHook(h);

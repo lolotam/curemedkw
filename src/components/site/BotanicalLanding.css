@@ -56,6 +56,10 @@
 .fx-shop--botanical .fx-art-media { inset: 0; }
 .fx-shop--botanical[data-wide-pack] .fx-art { aspect-ratio: 3 / 2; }
 .fx-shop--botanical .fx-art-media.fx-cover img { object-fit: cover; }
+.fx-shop--botanical .fx-art .gallery-playback {
+  inset-inline-start: 12px;
+  inset-inline-end: auto;
+}
 .fx-shop--botanical .fx-seal {
   top: 5%;
   bottom: auto;

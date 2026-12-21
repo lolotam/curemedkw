@@ -132,6 +132,50 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
+describe("product gallery autoplay", () => {
+  const toggle = () => screen.getByRole("switch", { name: "Product gallery autoplay" });
+  it("saves the new product's explicit choice", () => {
+    mocks.create.mockReturnValue(new Promise(() => {}));
+    renderEditor("new");
+    expect(toggle()).toBeChecked();
+    fireEvent.click(toggle());
+    edit("Name *", product.name);
+    edit("SKU *", product.sku);
+    click("Save");
+    expect(mocks.create).toHaveBeenCalledWith(expect.objectContaining({ galleryAutoplay: false }));
+  });
+  it("ignores an old draft and omits untouched settings on unrelated saves", async () => {
+    localStorage.setItem("lov:product-draft:" + product.slug, JSON.stringify(product));
+    mocks.useProduct.mockReturnValue({ data: { ...product, galleryAutoplay: false } });
+    renderEditor();
+    expect(toggle()).not.toBeChecked();
+    click("Save");
+    await waitFor(() => expect(mocks.update).toHaveBeenCalledOnce());
+    expect(mocks.update.mock.calls[0][0].patch).not.toHaveProperty("galleryAutoplay");
+  });
+  it("sends explicit null to return to the site default", async () => {
+    mocks.useProduct.mockReturnValue({ data: { ...product, galleryAutoplay: false } });
+    renderEditor();
+    click("Use site default");
+    expect(toggle()).toBeChecked();
+    click("Save");
+    await waitFor(() => expect(mocks.update).toHaveBeenCalledWith({
+      id: product.id, expectedAutoplay: false, patch: expect.objectContaining({ galleryAutoplay: null }),
+    }));
+  });
+  it("detects a conflicting saved choice when restoring a draft", () => {
+    localStorage.setItem("lov:product-draft:" + product.slug, JSON.stringify({
+      ...product, autoplayEdit: { base: false, value: true },
+    }));
+    renderEditor();
+    expect(screen.getByText(/Gallery autoplay changed elsewhere/)).toBeVisible();
+    click("Save");
+    expect(mocks.update).not.toHaveBeenCalled();
+    click("Load saved setting");
+    expect(screen.getByText("Using site default")).toBeVisible();
+  });
+});
+
 describe("product editor image studio integration", () => {
   it("opens the studio only after the new product has been saved", async () => {
     const creation = deferred<Product>();

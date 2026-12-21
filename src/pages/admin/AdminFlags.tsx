@@ -1,4 +1,5 @@
 import { useAdminText } from "@/lib/adminText";
+import { GALLERY_AUTOPLAY_KEY, galleryAutoplay } from "@/lib/galleryAutoplay";
 import { useEffect, useMemo, useState } from "react";
 import { Eye, EyeOff, Loader2, Save, MoveHorizontal, Sparkles, Images, PlayCircle, Flag, ShieldAlert, ShoppingCart, CreditCard, Store } from "lucide-react";
 import { Textarea } from "@/components/ui/textarea";
@@ -120,6 +121,8 @@ export default function AdminFlags() {
       </div>
 
       <ProductCardHoverCard />
+
+      <GalleryAutoplayCard />
 
       <PicsartEngineCard />
 
@@ -446,6 +449,28 @@ function PicsartEngineCard() {
   );
 }
 
+export function GalleryAutoplayCard() {
+  const tr = useAdminText();
+  const { data, isPending, isError } = useSiteSetting(GALLERY_AUTOPLAY_KEY, true);
+  const update = useUpdateSiteSetting();
+  return (
+    <Card className="p-5 mb-6">
+      <FlagRow
+        icon={<PlayCircle className="h-5 w-5" />}
+        title={tr("Product gallery autoplay")}
+        description={isError ? tr("Could not load the gallery default.") :
+          tr("Cycle the main image every 4 seconds on product pages. Individual product settings take priority.")}
+        value={galleryAutoplay(data)}
+        disabled={isPending || isError || update.isPending}
+        onChange={value => update.mutate({ key: GALLERY_AUTOPLAY_KEY, value }, {
+          onSuccess: () => toast.success(tr("Saved")),
+          onError: () => toast.error(tr("Could not save gallery autoplay.")),
+        })}
+      />
+    </Card>
+  );
+}
+
 function ProductCardHoverCard() {
   const tr = useAdminText();
   const { data: cfg = DEFAULT_PRODUCT_CARD_HOVER, isLoading } = useProductCardHover();
@@ -567,7 +592,7 @@ function FlagRow({
         <p className="font-semibold">{title}</p>
         <p className="text-sm text-muted-foreground mt-0.5">{description}</p>
       </div>
-      <Switch checked={value} onCheckedChange={(v) => onChange(!!v)} disabled={disabled} />
+      <Switch aria-label={title} checked={value} onCheckedChange={(v) => onChange(!!v)} disabled={disabled} />
     </div>
   );
 }
