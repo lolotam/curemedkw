@@ -65,8 +65,9 @@ const ingredientNames: Record<string, string> = {
 
 /** Preserve each imported bullet as one chip, including wrapped lines. */
 export function campaignIngredients(lines: string[], ar: boolean): string[] {
-  const list = lines.filter(line => !/^(key ingredients|المكونات الرئيسية)$/i.test(line.trim()));
-  const bullets = list[0]?.trim().startsWith("•") && list.some((line, i) => i && line.trim().startsWith("•"));
+  const list = lines.map(line => line.trim())
+    .filter(line => line && !/^(key ingredients|المكونات الرئيسية)[:：]?$/i.test(line));
+  const bullets = list[0]?.startsWith("•");
   const items = bullets ? list.join(" ").split("•").map(text => text.trim()).filter(Boolean) : list;
   return items.map(item => {
     if (!ar) return item;

@@ -32,7 +32,7 @@ import { logOperation } from "@/lib/logs";
 import { convertAndUploadImage } from "@/lib/imageConvert";
 import { ProductImageStudio } from "@/components/admin/ProductImageStudio";
 import { LandingThemeCard } from "@/components/admin/LandingThemeCard";
-import { normalizeLandingThemeForBrand } from "@/lib/landingThemes";
+import { findLandingTheme, normalizeLandingThemeForBrand } from "@/lib/landingThemes";
 
 const BLANK = (brand: BrandKey = "flexitol"): Omit<Product, "id" | "slug" | "createdAt" | "updatedAt"> => ({
   brand,
@@ -414,7 +414,7 @@ function ProductEditor({ id }: { id?: string }) {
       if (fields.name) next.name = fields.name;
       if (fields.brand) next.brand = fields.brand;
       // An imported brand must not keep a style that brand cannot use.
-      next.landingTheme = normalizeLandingThemeForBrand(next.landingTheme, next.brand);
+      if (next.brand !== f.brand) next.landingTheme = normalizeLandingThemeForBrand(next.landingTheme, next.brand);
       if (fields.category) {
         next.category = fields.category;
         // Auto-link to existing category if slug matches
@@ -574,6 +574,13 @@ function ProductEditor({ id }: { id?: string }) {
         // save from a different tab must never write those snapshots back.
         const patch: Partial<typeof payload> = { ...payload };
         for (const key of translationFields) delete patch[key];
+        // A newer editor may have saved a layout this build cannot interpret.
+        // Omit both fields: a brand-only write would also reset unknown layouts.
+        if (form.brand === existing.brand && form.landingTheme === existing.landingTheme &&
+            form.landingTheme && !findLandingTheme(form.landingTheme)) {
+          delete patch.brand;
+          delete patch.landingTheme;
+        }
         const updated = await updateMut.mutateAsync({
           id: existing.id, patch,
           ...(autoplayEdit && { expectedAutoplay: savedAutoplay }),

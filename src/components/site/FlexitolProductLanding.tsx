@@ -655,9 +655,10 @@ export function FlexitolProductLanding({
     ? (savedBenefits.length ? savedBenefits : details?.benefits ?? [])
       .flatMap(item => item.split(/\s+\|\s+/)).filter(Boolean)
     : savedBenefits;
-  const ingredients = campaignLayout
-    ? campaignIngredients(savedIngredients.length ? savedIngredients : details?.ingredients ?? [], isAr)
-    : savedIngredients;
+  const normalizedIngredients = campaignLayout ? campaignIngredients(savedIngredients, isAr) : savedIngredients;
+  const ingredients = !normalizedIngredients.length && details?.ingredients
+    ? campaignIngredients(details.ingredients, isAr)
+    : normalizedIngredients;
   // Several ABC pack sizes are part of the name only. Never infer a size for a kit.
   const labelledSize = botanical && !/\b(set|kit|pack)\b|\+/i.test(product.name)
     ? product.name.match(/\b\d+(?:[.,]\d+)?\s?(?:ml|g)\b/gi) : null;
@@ -669,8 +670,11 @@ export function FlexitolProductLanding({
   const stepImages = assets?.howToUse ?? [];
   const reviewImages = assets?.reviews ?? [];
 
-  const steps = usageSteps(usage.trim() || details?.usage || "");
-  if (campaignLayout && /^(how to use|كيفية الاستخدام|كيف تستعمل)$/i.test(steps[0])) steps.shift();
+  const savedSteps = usageSteps(usage);
+  if (campaignLayout && /^(how to use|كيفية الاستخدام|كيف تستعمل|طريقة الاستخدام)[:：]?$/i.test(savedSteps[0])) {
+    savedSteps.shift();
+  }
+  const steps = !savedSteps.length && details?.usage ? usageSteps(details.usage) : savedSteps;
   // One card per benefit; an image with no benefit still gets a card, and a
   // benefit with no image gets drawn artwork, so neither is dropped.
   const cards: Card[] = Array.from(

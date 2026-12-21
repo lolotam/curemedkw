@@ -84,6 +84,7 @@ const assets: LandingAssets = {
 const VARIANTS: FlexitolVariant[] = ["aqua", "routine", "quick"];
 
 interface Opts {
+  campaignLayout?: boolean;
   variant: FlexitolVariant | "botanical" | "peaks";
   product?: Product;
   assets?: LandingAssets;
@@ -109,6 +110,7 @@ function page(o: Opts) {
             path="/flexitol/product/:slug"
             element={
               <FlexitolProductLanding
+                campaignLayout={o.campaignLayout}
                 variant={o.variant}
                 product={product}
                 meta={BRANDS[product.brand]}
@@ -133,6 +135,32 @@ function renderLanding(o: Opts) {
 }
 
 const textOf = (container: HTMLElement) => container.textContent ?? "";
+
+it.each(["en", "ar"] as const)("uses localized campaign details after stripping empty headings (%s)", lang => {
+  const { container } = renderLanding({
+    variant: "aqua", lang, campaignLayout: true, assets,
+    product: {
+      ...base, brand: "hartington", slug: "nasodren-nasal-spray-50mg",
+      ingredients: ["Key Ingredients", "  "], ingredientsAr: ["المكونات الرئيسية"],
+      usage: "How to use", usageAr: "كيفية الاستخدام",
+    },
+  });
+  expect(container.querySelector("#ingredients")).toHaveTextContent(
+    lang === "ar" ? "خلاصة السيكلامين الأوروبي" : "Cyclamen europaeum extract",
+  );
+  expect(container.querySelector("#usage")).toHaveTextContent(
+    lang === "ar" ? "لا تستنشق" : "Do not inhale",
+  );
+});
+
+it("keeps real saved directions after a campaign heading, including in the compact layout", () => {
+  const { container } = renderLanding({
+    variant: "quick", campaignLayout: true,
+    product: { ...base, brand: "phytophar", slug: "lyso-syrup-100ml", usage: "How to use\n• Saved directions" },
+  });
+  expect(container.querySelector("#usage")).toHaveTextContent("Saved directions");
+  expect(container.querySelector("#usage")).not.toHaveTextContent("pharmacist");
+});
 
 it.each([
   ["3-piece kit", "مجموعة من 3 قطع"],

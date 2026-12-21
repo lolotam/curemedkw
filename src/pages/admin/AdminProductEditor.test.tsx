@@ -580,6 +580,18 @@ describe("product editor landing style", () => {
     await act(async () => { fireEvent.click(screen.getByRole("option", { name })); });
   }
 
+  it("does not reset a stored layout from a newer release on unrelated edits", async () => {
+    useProductFixture({ ...product, brand: "hartington", landingTheme: "hartington_future" });
+    renderEditor();
+    edit("Name *", "Updated title");
+    click("Save");
+    await waitFor(() => expect(mocks.update).toHaveBeenCalled());
+    const { patch } = mocks.update.mock.calls[0][0];
+    expect(patch.name).toBe("Updated title");
+    expect(patch).not.toHaveProperty("brand");
+    expect(patch).not.toHaveProperty("landingTheme");
+  });
+
   it("keeps draft content without undoing a more recent style change from the table", async () => {
     const view = renderEditor();
     edit("Name *", "Draft title");

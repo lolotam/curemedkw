@@ -6,6 +6,9 @@ import { ABC_PACKS, botanicalCampaign } from "./abcCampaigns";
 import { campaignDetails, campaignIngredients } from "./productCampaigns";
 
 it("groups wrapped ingredient bullets and translates only exact catalogue terms", () => {
+  expect(campaignIngredients(["• Walnut Extract"], true)).toEqual(["مستخلص الجوز"]);
+  expect(campaignIngredients(["Key Ingredients", "• Walnut Extract", "— detail"], false))
+    .toEqual(["Walnut Extract — detail"]);
   expect(campaignIngredients(["المكونات الرئيسية", "• Walnut Extract — نص", "إضافي", "• B"], true))
     .toEqual(["مستخلص الجوز — نص إضافي", "B"]);
   expect(campaignIngredients(["Walnut Extract", "C"], false)).toEqual(["Walnut Extract", "C"]);
