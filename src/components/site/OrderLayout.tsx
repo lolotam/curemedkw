@@ -1,0 +1,203 @@
+import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
+import { Link } from "react-router-dom";
+import { ArrowLeft, ArrowRight, Check, Leaf, Minus, Plus, ShoppingBag, Trash2, Zap } from "lucide-react";
+import { useCart } from "@/lib/cart";
+import { useI18n } from "@/lib/i18n";
+import type { PageStyle, ShopPage } from "@/lib/pageStyles";
+import { SiteLayout } from "./SiteLayout";
+import "./OrderLayout.css";
+
+type Design = Exclude<PageStyle, "default">;
+
+function Money({ value }: { value: number }) {
+  const { lang } = useI18n();
+  return <bdi dir="ltr">{lang === "ar" ? "د.ك" : "KD"} {value.toFixed(2)}</bdi>;
+}
+
+export function OrderLayout({ design, page, total, children }: {
+  design: Design;
+  page: ShopPage;
+  total: number;
+  children?: ReactNode;
+}) {
+  const { t, lang, dir } = useI18n();
+  const { count } = useCart();
+  const cart = page === "cart";
+  const ar = lang === "ar";
+  return (
+    <SiteLayout inlineWhatsApp>
+      <div className="order-view" data-design={design} data-page={page} dir={dir}>
+        <div className="order-banner">
+          <div className="order-width">
+            {design === "coast" && <img src="/landing/kuwait-coast.svg" alt="" />}
+            {design === "express" && <Zap className="order-flash" aria-hidden />}
+            <div>
+              {design === "oasis" && <small><Leaf size={16} />{ar ? "كيورميد الكويت" : "CureMed Kuwait"}</small>}
+              <h1>{t(cart ? "cart.title" : "checkout.title")}</h1>
+              <Link to="/curemed"><ArrowLeft size={17} className="rtl:rotate-180" />{t("checkout.continueShopping")}</Link>
+            </div>
+            {design === "express" && count > 0 && (
+              <div className="order-spot">{t("cart.total")}<Money value={total} /></div>
+            )}
+          </div>
+        </div>
+        <div className="order-width order-body">
+          {count ? children : (
+            <section className="order-panel order-empty">
+              <ShoppingBag size={42} />
+              <h2>{t("cart.empty.title")}</h2>
+              <Link className="order-action" to="/curemed">{t("cart.empty.cta")}</Link>
+            </section>
+          )}
+        </div>
+      </div>
+    </SiteLayout>
+  );
+}
+
+export function OrderItems() {
+  const { items, count, clear, setQuantity, remove } = useCart();
+  const { t, lang } = useI18n();
+  return (
+    <div className="order-items">
+      <ul>
+        {items.map(item => {
+          const name = lang === "ar" && item.nameAr ? item.nameAr : item.name;
+          return (
+            <li key={item.productId}>
+              <img src={item.image} alt="" />
+              <div className="order-name">
+                <small dir="ltr">{item.brand}</small>
+                <h3>{name}</h3>
+              </div>
+              <div className="order-quantity" dir="ltr">
+                <button type="button" disabled={item.quantity <= 1} aria-label={t("cart.decrease") + " " + name}
+                  onClick={() => setQuantity(item.productId, item.quantity - 1)}><Minus size={15} /></button>
+                <strong>{item.quantity}</strong>
+                <button type="button" aria-label={t("cart.increase") + " " + name}
+                  onClick={() => setQuantity(item.productId, item.quantity + 1)}><Plus size={15} /></button>
+              </div>
+              <Money value={item.quantity * item.price} />
+              <button type="button" className="order-remove" aria-label={t("cart.remove") + " " + name}
+                onClick={() => remove(item.productId)}><Trash2 size={17} /></button>
+            </li>
+          );
+        })}
+      </ul>
+      <div className="order-row order-foot">
+        <span>{lang === "ar" ? "عدد القطع" : "Items"} · {count}</span>
+        <button type="button" onClick={clear}>{t("cart.clear")}</button>
+      </div>
+    </div>
+  );
+}
+
+export function OrderSummary({ total, discount, coupon, children, cart = false }: {
+  total: number;
+  discount: number;
+  coupon: ReactNode;
+  children: ReactNode;
+  cart?: boolean;
+}) {
+  const { t } = useI18n();
+  const { subtotal } = useCart();
+  return (
+    <aside className="order-panel order-summary">
+      <h2>{t("cart.summary")}</h2>
+      {!cart && <OrderItems />}
+      <div className="order-coupon">{coupon}</div>
+      <div className="order-row"><span>{t("cart.subtotal")}</span><Money value={subtotal} /></div>
+      {discount > 0 && <div className="order-row"><span>{t("coupon.discount")}</span><Money value={-discount} /></div>}
+      {cart && <div className="order-row"><span>{t("cart.shipping")}</span><span>{t("cart.shippingNote")}</span></div>}
+      <div className="order-row order-total" aria-live="polite"><span>{t("cart.total")}</span><Money value={total} /></div>
+      {children}
+    </aside>
+  );
+}
+
+// Only the active step is mounted on guided layouts. Values live in Checkout,
+// and the same native controls and final order handler serve every design.
+export function CheckoutSteps({ design, contact, address, payment, summary, onSubmit }: {
+  design: Design;
+  contact: ReactNode;
+  address: ReactNode;
+  payment: ReactNode;
+  summary: (ready: boolean) => ReactNode;
+  onSubmit: (e: FormEvent<HTMLFormElement>) => void;
+}) {
+  const { t, lang } = useI18n();
+  const [step, setStep] = useState(0);
+  const current = useRef<HTMLHeadingElement>(null);
+  const guided = design !== "coast";
+  const express = design === "express";
+  const titles = [t("checkout.contact"), t("checkout.address"), t("checkout.payment")];
+  const ready = !guided || step === titles.length - 1;
+  const moved = useRef(false);
+  useEffect(() => {
+    if (moved.current) current.current?.focus();
+  }, [step]);
+
+  function goTo(next: number) {
+    moved.current = true;
+    setStep(next);
+  }
+
+  function handleSubmit(event: FormEvent<HTMLFormElement>) {
+    if (ready) return onSubmit(event);
+    event.preventDefault();
+    const fields = event.currentTarget.querySelectorAll<HTMLInputElement | HTMLSelectElement>("[required]");
+    for (const field of fields) {
+      if (!field.reportValidity()) return;
+      if (!field.value.trim()) {
+        field.focus();
+        return;
+      }
+    }
+    goTo(step + 1);
+  }
+
+  const label = (index: number) => (
+    <>
+      <span>{guided && index < step ? <Check size={16} /> : index + 1}</span>
+      {titles[index]}
+    </>
+  );
+  return (
+    <form className="order-grid" onSubmit={handleSubmit}>
+      <div className="order-sections">
+        {express && (
+          <div className="order-track">
+            {titles.map((_, i) => (
+              <button type="button" key={i} disabled={i >= step} aria-current={i === step ? "step" : undefined}
+                onClick={() => goTo(i)}>{label(i)}</button>
+            ))}
+          </div>
+        )}
+        {[contact, address, payment].map((content, i) => {
+          const open = !guided || step === i;
+          if (express && !open) return null;
+          return (
+            <section className="order-panel" key={i}>
+              {open ? (
+                <>
+                  <h2 tabIndex={-1} ref={guided ? current : undefined}>{label(i)}</h2>
+                  {content}
+                  {!ready && (
+                    <button className="order-action" type="submit" key="next">
+                      {lang === "ar" ? "التالي" : "Next"} · {titles[step + 1]} <ArrowRight className="rtl:rotate-180" size={18} />
+                    </button>
+                  )}
+                </>
+              ) : (
+                <button type="button" className="order-closed" disabled={i > step} onClick={() => goTo(i)}>
+                  {label(i)}{i < step && <u>{lang === "ar" ? "تعديل" : "Edit"}</u>}
+                </button>
+              )}
+            </section>
+          );
+        })}
+      </div>
+      {summary(ready)}
+    </form>
+  );
+}

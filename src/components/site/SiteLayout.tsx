@@ -12,9 +12,10 @@ interface SiteLayoutProps {
   contentReady?: boolean;
   header?: React.ReactNode;
   footer?: React.ReactNode;
+  inlineWhatsApp?: boolean;
 }
 
-export function SiteLayout({ brand = "curemed", children, contentReady = true, header, footer }: SiteLayoutProps) {
+export function SiteLayout({ brand = "curemed", children, contentReady = true, header, footer, inlineWhatsApp }: SiteLayoutProps) {
   const { canCheckout } = useEcommerceGates();
   useRevealStorefront(contentReady);
   return (
@@ -22,8 +23,8 @@ export function SiteLayout({ brand = "curemed", children, contentReady = true, h
       {header ?? <SiteHeader />}
       <EcommerceHoldNotice />
       <main className="flex-1">{children}</main>
+      <WhatsAppFab inline={inlineWhatsApp} />
       {footer ?? <SiteFooter brand={brand} />}
-      <WhatsAppFab />
       {/* The "someone just ordered…" social proof would be untrue while orders
           cannot be placed, so it is suppressed alongside checkout. */}
       {canCheckout && <LiveOrdersToast />}

@@ -864,6 +864,7 @@ const arabic: Readonly<Record<string, string>> = {
   "Failed to add": "تعذّرت الإضافة",
   "Delete failed": "تعذّر الحذف",
   "Hero slides —": "شرائح الواجهة —",
+  "Page Styles": "تصاميم الصفحات",
   "Landing Pages": "صفحات الهبوط",
   "Manage slides": "إدارة الشرائح",
   "Hide password": "إخفاء كلمة المرور",

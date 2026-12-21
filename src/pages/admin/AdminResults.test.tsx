@@ -184,6 +184,10 @@ it("keeps admin navigation available while Products and Users inherit RTL", asyn
   expect(menu).toHaveAttribute("aria-expanded", "false");
   fireEvent.click(menu);
   expect(menu).toHaveAttribute("aria-expanded", "true");
+  const navigation = within(screen.getByLabelText("قائمة الإدارة"));
+  const styles = navigation.getByRole("link", { name: "تصاميم الصفحات" });
+  expect(styles).toHaveAttribute("href", "/admin/page-styles");
+  expect(styles.previousElementSibling).toBe(navigation.getByRole("link", { name: "صفحات الهبوط" }));
   fireEvent.click(within(screen.getByLabelText("قائمة الإدارة")).getByRole("link", { name: "المنتجات" }));
   expect(await screen.findByLabelText("نتائج المنتجات")).toBeInTheDocument();
   expect(screen.getByLabelText("نتائج المنتجات").closest("[dir]")).toHaveAttribute("dir", "rtl");

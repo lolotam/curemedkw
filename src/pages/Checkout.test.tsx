@@ -8,6 +8,8 @@ import { I18nProvider } from "@/lib/i18n";
 import Checkout from "@/pages/Checkout";
 
 const mocks = vi.hoisted(() => ({
+  design: "default",
+  canCheckout: true,
   createOrder: vi.fn(),
   createMyFatoorahPayment: vi.fn(),
   saveGuestToken: vi.fn(),
@@ -25,6 +27,10 @@ vi.mock("@/lib/db", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@/lib/db")>();
   return {
     ...actual,
+    useEcommerceGates: () => ({
+      showCart: true, canCheckout: mocks.canCheckout, mode: { noticeEn: "Ordering paused" },
+    }),
+    useSiteSetting: (key: string) => ({ data: key === "branding_checkout_page_style" ? mocks.design : "default" }),
     useCreateOrder: () => ({ mutateAsync: mocks.createOrder, isPending: false }),
     useProfile: () => ({ data: null }),
   };
@@ -117,6 +123,8 @@ afterAll(() => {
 beforeEach(() => {
   window.localStorage.clear();
   window.sessionStorage.clear();
+  mocks.design = "default";
+  mocks.canCheckout = true;
   mocks.createOrder.mockReset();
   mocks.createOrder.mockResolvedValue({
     id: "11111111-1111-4111-8111-111111111111",
@@ -233,5 +241,71 @@ describe("Checkout cart summary", () => {
     await waitFor(() => expect(mocks.createOrder).toHaveBeenCalledWith(expect.objectContaining({
       country: "Bahrain", governorate: "Capital", city: "Capital", area: "Manama", building: "",
     })));
+  });
+});
+
+
+describe("Selectable checkout designs", () => {
+  it("shows the hold and keeps the payment action disabled", () => {
+    mocks.design = "coast";
+    mocks.canCheckout = false;
+    renderCheckout();
+    expect(screen.getByText("Ordering paused")).toBeVisible();
+    expect(screen.getByRole("button", { name: "Pay Now" })).toBeDisabled();
+    expect(mocks.createOrder).not.toHaveBeenCalled();
+  });
+
+  it("removes a cart coupon without submitting a completed checkout form", () => {
+    mocks.design = "coast";
+    sessionStorage.setItem("curemed.appliedCoupon", JSON.stringify({
+      coupon: { code: "TEST", minOrderAmount: 10 }, discount: 2,
+    }));
+    const { container } = renderCheckout();
+    fillRequiredCheckoutForm(container);
+    expect(container.querySelector(".order-total")).toHaveTextContent("KD 18.00");
+    fireEvent.click(screen.getByRole("button", { name: "Remove TEST" }));
+    expect(sessionStorage.getItem("curemed.appliedCoupon")).toBeNull();
+    expect(container.querySelector(".order-total")).toHaveTextContent("KD 20.00");
+    expect(mocks.createOrder).not.toHaveBeenCalled();
+  });
+
+  it.each(["coast", "oasis", "express"])("keeps checkout behavior for %s", async design => {
+    mocks.design = design;
+    const { container } = renderCheckout();
+    expect(container.querySelector(".order-view")).toHaveAttribute("data-design", design);
+    const guided = design !== "coast";
+    const next = () => fireEvent.click(screen.getByRole("button", { name: /^Next/ }));
+    if (guided) {
+      next();
+      expect(screen.getByLabelText(/Full name/i)).toBeRequired();
+      expect(screen.queryByRole("button", { name: "Pay Now" })).not.toBeInTheDocument();
+    }
+    const fill = (field: string, value: string) =>
+      fireEvent.change(container.querySelector("#checkout-" + field)!, { target: { value } });
+    fill("fullName", "Test buyer");
+    fill("email", "buyer@example.test");
+    fill("phone", "55683677");
+    if (guided) next();
+    fill("governorate", "Capital");
+    fill("area", "Sharq");
+    fill("block", "1");
+    fill("street", "Test Street");
+    fill("building", "12");
+    if (guided) {
+      next();
+      fireEvent.click(screen.getByRole("button", { name: /contact/i }));
+      expect(screen.getByLabelText(/Full name/i)).toHaveValue("Test buyer");
+      next();
+      expect(screen.getByLabelText(/Building/)).toHaveValue("12");
+      next();
+    }
+    expect(mocks.createOrder).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "Pay Now" }));
+    await waitFor(() => expect(mocks.createMyFatoorahPayment).toHaveBeenCalledTimes(1));
+    expect(mocks.createOrder).toHaveBeenCalledTimes(1);
+    expect(mocks.createOrder).toHaveBeenCalledWith(expect.objectContaining({
+      customerPhone: "+96555683677", city: "Sharq", area: "Sharq", building: "12",
+      paymentMethod: "pay_by_link", items: [expect.objectContaining({ quantity: 2, unitPrice: 10 })],
+    }));
   });
 });

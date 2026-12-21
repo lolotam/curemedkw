@@ -3,7 +3,7 @@ import { logOperation } from "@/lib/logs";
 
 const PHONE = "96560003759";
 
-export function WhatsAppFab() {
+export function WhatsAppFab({ inline }: { inline?: boolean }) {
   const { lang, t } = useI18n();
   const text = lang === "ar" ? "السلام عليكم، عندي استفسار عن المنتجات" : "Hello, I'd like to ask about your products";
   const href = `https://wa.me/${PHONE}?text=${encodeURIComponent(text)}`;
@@ -18,7 +18,7 @@ export function WhatsAppFab() {
       target="_blank"
       rel="noopener noreferrer"
       aria-label={t("whatsapp.label")}
-      className="fixed bottom-6 right-6 rtl:right-auto rtl:left-6 z-50 group"
+      className={inline ? "relative self-end m-6 group" : "fixed bottom-6 right-6 rtl:right-auto rtl:left-6 z-50 group"}
       onClick={handleClick}
     >
       <span className="absolute inset-0 rounded-full bg-[hsl(142,70%,49%)]/35 animate-ping" />
