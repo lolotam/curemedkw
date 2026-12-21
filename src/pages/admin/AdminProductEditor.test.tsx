@@ -17,7 +17,7 @@ const mocks = vi.hoisted(() => ({
 
 vi.mock("sonner", () => ({ toast: { error: mocks.errorToast, success: vi.fn(), info: vi.fn() } }));
 vi.mock("@/lib/db", () => ({
-  qk: { product: (id: string) => ["products", id] },
+  qk: { products: ["products"], product: (id: string) => ["products", id] },
   useProduct: mocks.useProduct,
   useCreateProduct: () => ({ mutateAsync: mocks.create }),
   useUpdateProduct: () => ({ mutateAsync: mocks.update }),
@@ -138,6 +138,82 @@ afterEach(() => {
 });
 
 describe("product draft lifecycle", () => {
+  it("serializes manual translation and save, including form submission from the keyboard", async () => {
+    const save = deferred<Product>();
+    const translation = deferred<{ data: { translation: { name_ar: string } } }>();
+    mocks.update.mockReturnValueOnce(save.promise);
+    mocks.invoke.mockReturnValueOnce(translation.promise);
+    const { container } = renderEditor();
+    edit("Name *", "Updated");
+    click("Save");
+    const translate = screen.getByText("Translate to Arabic", { selector: "button" });
+    expect(translate).toBeDisabled();
+    fireEvent.click(translate);
+    expect(mocks.invoke).not.toHaveBeenCalled();
+    await act(async () => save.resolve(product));
+    click("Translate to Arabic");
+    expect(mocks.invoke).toHaveBeenCalledWith("translate-product", {
+      body: { productId: product.id, persist: true, overwrite: true },
+    });
+    expect(screen.getByText("Save", { selector: "button" })).toBeDisabled();
+    fireEvent.submit(container.querySelector("form")!);
+    expect(mocks.update).toHaveBeenCalledOnce();
+    await act(async () => translation.resolve({ data: { translation: { name_ar: "ترجمة جديدة" } } }));
+    expect(draft()).toBeNull();
+    click("Save");
+    await waitFor(() => expect(mocks.update).toHaveBeenCalledTimes(2));
+    expect(mocks.update.mock.calls[1][0].patch).not.toHaveProperty("nameAr");
+    edit("Name *", "Keep editing");
+    expect(draft().nameAr).toBe("ترجمة جديدة");
+  });
+
+  it("moves edits during creation to the existing product and never submits a second create", async () => {
+    const creation = deferred<Product>();
+    mocks.create.mockReturnValueOnce(creation.promise);
+    renderEditor("new");
+    edit("Name *", product.name);
+    edit("SKU *", product.sku);
+    click("Save");
+    edit("Name *", "After submit");
+    await act(async () => creation.resolve(product));
+    expect(draft("new")).toBeNull();
+    expect(draft()).toMatchObject({ name: "After submit" });
+    expect(screen.getByDisplayValue("After submit")).toBeVisible();
+    click("Save");
+    await waitFor(() => expect(draft()).toBeNull());
+    expect(mocks.create).toHaveBeenCalledOnce();
+    expect(mocks.update).toHaveBeenCalledWith(expect.objectContaining({
+      id: product.id, patch: expect.objectContaining({ name: "After submit" }),
+    }));
+  });
+
+  it("preserves a legacy tab's later content even when it copied the revision", async () => {
+    const save = deferred<Product>();
+    mocks.update.mockReturnValueOnce(save.promise);
+    const view = renderEditor();
+    edit("Name *", "Submitted");
+    click("Save");
+    const newer = { ...draft(), name: "Edited in an older tab" };
+    view.unmount();
+    localStorage.setItem("lov:product-draft:" + product.slug, JSON.stringify(newer));
+    await act(async () => save.resolve(product));
+    expect(draft()).toEqual(newer);
+  });
+
+  it("hands off newer edits even if the create route unmounts before confirmation", async () => {
+    const creation = deferred<Product>();
+    mocks.create.mockReturnValueOnce(creation.promise);
+    const view = renderEditor("new");
+    edit("Name *", product.name);
+    edit("SKU *", product.sku);
+    click("Save");
+    edit("Name *", "After submit");
+    view.unmount();
+    await act(async () => creation.resolve(product));
+    expect(draft("new")).toBeNull();
+    expect(draft().name).toBe("After submit");
+  });
+
   it.each(["Save", "Discard draft"])("upgrades and clears an unedited legacy draft on %s", async action => {
     localStorage.setItem("lov:product-draft:" + product.slug, JSON.stringify({
       ...product, name: "Before revisions", styleEdited: false,
@@ -232,6 +308,7 @@ describe("product draft lifecycle", () => {
 
   it("does not count a persisted auto-translation as a new local edit", async () => {
     mocks.useProduct.mockReturnValue({ data: { ...product, nameAr: "" } });
+    mocks.update.mockResolvedValueOnce({ ...product, nameAr: "" });
     mocks.invoke.mockResolvedValueOnce({ data: { translation: { name_ar: "عنوان المنتج" } }, error: null });
     renderEditor();
     edit("Name *", "Submitted");
@@ -244,7 +321,9 @@ describe("product draft lifecycle", () => {
   });
 
   it("explains a committed update with failed sync and retains the draft for retry", async () => {
-    mocks.update.mockRejectedValueOnce({ code: "PRODUCT_SYNC_FAILED", message: "internal details" });
+    const committedAt = "2026-12-21T08:01:00Z";
+    mocks.useProduct.mockReturnValue({ data: { ...product, updatedAt: "2026-12-21T08:00:00Z" } });
+    mocks.update.mockRejectedValueOnce({ code: "PRODUCT_SYNC_FAILED", committedAt, message: "internal details" });
     renderEditor();
     edit("Name *", "Submitted");
     click("Save");
@@ -252,8 +331,29 @@ describe("product draft lifecycle", () => {
       "Product saved, but category or tag sync failed. Save again to retry.",
     ));
     expect(draft().name).toBe("Submitted");
+    expect(screen.queryByText(/Product changed after the partial save/)).toBeNull();
     click("Save");
     await waitFor(() => expect(draft()).toBeNull());
+    expect(mocks.update.mock.calls[1][0].expectedUpdatedAt).toBe(committedAt);
+    expect(mocks.update.mock.calls[1][0].patch).not.toHaveProperty("retryUpdatedAt");
+  });
+
+  it("keeps the retry guard after reopening and offers the refreshed product on conflict", async () => {
+    const committedAt = "2026-12-21T08:01:00Z";
+    mocks.update.mockRejectedValueOnce({ code: "PRODUCT_SYNC_FAILED", committedAt });
+    const view = renderEditor();
+    edit("Name *", "Submitted");
+    click("Save");
+    await waitFor(() => expect(draft().retryUpdatedAt).toBe(committedAt));
+    view.unmount();
+    mocks.useProduct.mockReturnValue({ data: { ...product, name: "Newer change", updatedAt: "2026-12-21T08:02:00Z" } });
+    renderEditor();
+    expect(screen.getByText(/Product changed after the partial save/)).toBeVisible();
+    expect(screen.getByDisplayValue("Submitted")).toBeVisible();
+    click("Discard draft");
+    expect(screen.getByDisplayValue("Newer change")).toBeVisible();
+    expect(draft()).toBeNull();
+    expect(mocks.update).toHaveBeenCalledOnce();
   });
 });
 

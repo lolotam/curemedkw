@@ -1,6 +1,6 @@
 import { useAdminText } from "@/lib/adminText";
 import { GALLERY_AUTOPLAY_KEY, galleryAutoplay } from "@/lib/galleryAutoplay";
-import { useCallback, useEffect, useMemo, useRef, useState, type SetStateAction } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type SetStateAction } from "react";
 import { useNavigate, useParams } from "react-router-dom";
 import { ArrowLeft, Upload, X, Star, Trash2, Plus, Languages, Download, Eye, Check, ChevronsUpDown, Sparkles, Package } from "lucide-react";
 import { AdminPageHeader } from "@/components/admin/AdminPageHeader";
@@ -67,8 +67,11 @@ const BLANK = (brand: BrandKey = "flexitol"): Omit<Product, "id" | "slug" | "cre
 });
 
 const DRAFT_KEY = (id: string) => `lov:product-draft:${id}`;
+const translationFields = ["nameAr", "categoryAr", "shortDescriptionAr", "longDescriptionAr",
+  "usageAr", "benefitsAr", "ingredientsAr"] as const;
 
 type FormState = ReturnType<typeof BLANK> & {
+  retryUpdatedAt?: string;
   // Only an intentional edit may override the latest value from the server.
   autoplayEdit?: { base: boolean | null; value: boolean | null };
 };
@@ -106,20 +109,30 @@ function loadDraft(id: string, saved?: FormState): EditorState | null {
   return null;
 }
 
-function saveDraft(id: string, form: FormState, styleEdited: boolean, draftRevision: string) {
+function serializeDraft(form: FormState, styleEdited: boolean, draftRevision: string) {
+  // Loading a draft over BLANK can reorder fields. Normalize the top level
+  // so reopening the editor keeps the same comparison snapshot.
+  const fields = Object.entries({ ...form, styleEdited, draftRevision });
+  return JSON.stringify(Object.fromEntries(fields.sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0)));
+}
+
+function saveDraft(id: string, snapshot: string) {
   try {
-    localStorage.setItem(DRAFT_KEY(id), JSON.stringify({ ...form, styleEdited, draftRevision }));
+    localStorage.setItem(DRAFT_KEY(id), snapshot);
+    return true;
   } catch {
-    // quota / SSR
+    return false;
   }
 }
 
-function clearDraft(id: string, revision?: string) {
+function clearDraft(id: string, snapshot?: string) {
   try {
-    if (revision && JSON.parse(localStorage.getItem(DRAFT_KEY(id)) ?? "null")?.draftRevision !== revision) return;
+    // Older tabs can preserve a revision while changing its contents.
+    if (snapshot && localStorage.getItem(DRAFT_KEY(id)) !== snapshot) return false;
     localStorage.removeItem(DRAFT_KEY(id));
+    return true;
   } catch {
-    // ignore
+    return false;
   }
 }
 
@@ -148,9 +161,10 @@ function ProductEditor({ id }: { id?: string }) {
     const revision = crypto.randomUUID();
     setEditor(current => {
       const next = typeof change === "function" ? change(current.form) : change;
-      return next === current.form ? current : { form: next, revision, restored: current.restored };
+      return next === current.form ? current : { form: next, revision, restored: current.restored,
+        canonical: isNew ? current.canonical : undefined };
     });
-  }, []);
+  }, [isNew]);
   const savedAutoplay = existing?.galleryAutoplay ?? null;
   const override = form.autoplayEdit ? form.autoplayEdit.value : savedAutoplay;
   const autoplayConflict = !!form.autoplayEdit && form.autoplayEdit.base !== savedAutoplay &&
@@ -160,7 +174,14 @@ function ProductEditor({ id }: { id?: string }) {
     autoplayEdit: value === savedAutoplay ? undefined : { base: savedAutoplay, value },
   }));
   const savedStyle = useRef(existing?.landingTheme);
+  const lastDraft = useRef<string>();
+  const mounted = useRef(false);
+  useLayoutEffect(() => {
+    mounted.current = true;
+    return () => { mounted.current = false; };
+  }, []);
   const [hydrated, setHydrated] = useState(isNew);
+  const [saving, setSaving] = useState(false);
   const [translating, setTranslating] = useState(false);
 
   const translate = async (productId: string, opts: { silent?: boolean; overwrite?: boolean } = {}) => {
@@ -171,8 +192,7 @@ function ProductEditor({ id }: { id?: string }) {
       });
       if (error) throw error;
       if ((data as any)?.error) throw new Error((data as any).error);
-      qc.invalidateQueries({ queryKey: ["products"] });
-      qc.invalidateQueries({ queryKey: ["product", productId] });
+      qc.invalidateQueries({ queryKey: qk.products });
       if (!opts.silent) {
         if ((data as any)?.skipped) toast.info(tr("Already translated. Click again to overwrite."));
         else toast.success(tr("Translated to Arabic"));
@@ -246,12 +266,23 @@ function ProductEditor({ id }: { id?: string }) {
   // Autosave the in-progress form to localStorage so scraped/edited data
   // survives navigation and page reload until the product is saved.
   useEffect(() => {
+    if (isNew && canonical) {
+      // Copy only this form's edits. Leave another tab's Add product draft alone.
+      if (revision && !saveDraft(canonical, serializeDraft(form, form.landingTheme !== savedStyle.current, revision))) {
+        toast.error(tr("Product created. Copy your unsaved edits before leaving this page."));
+        return;
+      }
+      if (lastDraft.current) clearDraft("new", lastDraft.current);
+      navigate(`/admin/products/${canonical}`, { replace: true });
+      return;
+    }
     if (revision) {
-      saveDraft(draftKey, form, form.landingTheme !== savedStyle.current, revision);
+      lastDraft.current = serializeDraft(form, form.landingTheme !== savedStyle.current, revision);
+      saveDraft(draftKey, lastDraft.current);
     } else if (canonical && draftKey !== canonical) {
       navigate(`/admin/products/${canonical}`, { replace: true });
     }
-  }, [form, revision, canonical, draftKey, navigate]);
+  }, [form, revision, canonical, draftKey, navigate, isNew, tr]);
 
   const update = <K extends keyof typeof form>(key: K, value: typeof form[K]) =>
     setForm((f) => ({ ...f, [key]: value }));
@@ -497,6 +528,7 @@ function ProductEditor({ id }: { id?: string }) {
 
   const save = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (saving || translating || (isNew && canonical)) return;
     if (!form.name.trim() || !form.sku.trim()) {
       toast.error(tr("Name and SKU are required"));
       return;
@@ -509,23 +541,43 @@ function ProductEditor({ id }: { id?: string }) {
       toast.error(tr("Gallery autoplay changed elsewhere. Review the saved setting before saving."));
       return;
     }
-    const { autoplayEdit, galleryAutoplay: _stored, ...fields } = form;
+    const { autoplayEdit, galleryAutoplay: _stored, retryUpdatedAt, ...fields } = form;
+    const submittedDraft = lastDraft.current;
     // The saved pair is always valid for the brand, even from a draft that
     // was restored with a style the brand cannot use.
     const payload = { ...fields, landingTheme: normalizeLandingThemeForBrand(form.landingTheme, form.brand),
       ...(autoplayEdit && { galleryAutoplay: autoplayEdit.value }) };
+    setSaving(true);
     try {
       if (isNew) {
         const created = await createMut.mutateAsync(payload);
         toast.success(tr("Product created"));
-        if (revision) clearDraft("new", revision);
-        // Auto-translate new product in background
+        if (submittedDraft) clearDraft("new", submittedDraft);
+        const canonical = created.slug || created.id;
+        // Back navigation can unmount the form before the create response.
+        // Only move the last snapshot this instance wrote.
+        if (!mounted.current && lastDraft.current && lastDraft.current !== submittedDraft) {
+          if (saveDraft(canonical, lastDraft.current)) clearDraft("new", lastDraft.current);
+        }
+        savedStyle.current = created.landingTheme;
+        setEditor(state => {
+          if (state.revision === revision) return { form: state.form, canonical };
+          const base = created.galleryAutoplay ?? null;
+          const value = state.form.autoplayEdit ? state.form.autoplayEdit.value : null;
+          return { ...state, canonical, form: { ...state.form,
+            autoplayEdit: value === base ? undefined : { base, value },
+          } };
+        });
         translate(created.id, { silent: true });
-        navigate(`/admin/products/${created.slug || created.id}`);
       } else if (existing?.id) {
+        // Arabic fields are persisted by translate-product. An older draft or a
+        // save from a different tab must never write those snapshots back.
+        const patch: Partial<typeof payload> = { ...payload };
+        for (const key of translationFields) delete patch[key];
         const updated = await updateMut.mutateAsync({
-          id: existing.id, patch: payload,
+          id: existing.id, patch,
           ...(autoplayEdit && { expectedAutoplay: savedAutoplay }),
+          ...(retryUpdatedAt && { expectedUpdatedAt: retryUpdatedAt }),
         });
         // Keep studio references current while the background refetch is pending.
         if (id && id === updated.slug) qc.setQueryData(qk.product(id), updated);
@@ -537,30 +589,35 @@ function ProductEditor({ id }: { id?: string }) {
           const next = state.revision === revision
             ? { form: current, canonical: updated.slug || existing.slug || existing.id }
             : state;
-          if (!autoplayEdit) return next;
+          if (!autoplayEdit) return retryUpdatedAt ? { ...next, form: { ...current, retryUpdatedAt: undefined } } : next;
           const value = current.autoplayEdit ? current.autoplayEdit.value : savedAutoplay;
           const pending = value === autoplayEdit.value ? undefined : { base: autoplayEdit.value, value };
-          return { ...next, form: { ...current, autoplayEdit: pending } };
+          return { ...next, form: { ...current, autoplayEdit: pending, retryUpdatedAt: undefined } };
         });
         // Storage cleanup must also run if the submitting editor is gone.
-        if (revision) {
-          clearDraft(draftKey, revision);
+        if (revision && submittedDraft && clearDraft(draftKey, submittedDraft)) {
           completedDrafts.dispatchEvent(new Event(revision));
         }
         // Auto-translate after edit, only if Arabic name still missing
-        if (!form.nameAr || !form.nameAr.trim()) {
+        if (!updated.nameAr?.trim()) {
           translate(existing.id, { silent: true });
         }
       }
     } catch (err: any) {
       if (err.code === "PRODUCT_SYNC_FAILED") {
+        if (err.committedAt) setForm(current => ({ ...current, retryUpdatedAt: err.committedAt }));
         toast.error(tr("Product saved, but category or tag sync failed. Save again to retry."));
+      } else if (retryUpdatedAt && err.code === "PGRST116") {
+        qc.invalidateQueries({ queryKey: qk.product(draftKey) });
+        toast.error(tr("Product changed after the partial save. Review the latest product before retrying."));
       } else if (!isNew && autoplayEdit && err.code === "PGRST116") {
         // A missing row doesn't tell us which condition failed. Only the
         // comparison against the refreshed product can confirm a conflict.
         qc.invalidateQueries({ queryKey: qk.product(draftKey) });
         toast.error(tr("Could not save this product. Review the latest settings and try again."));
       } else toast.error("Save failed: " + (err.message || "unknown error"));
+    } finally {
+      setSaving(false);
     }
   };
 
@@ -578,7 +635,7 @@ function ProductEditor({ id }: { id?: string }) {
   };
 
   const discardDraft = () => {
-    if (revision) clearDraft(draftKey, revision);
+    if (revision && lastDraft.current) clearDraft(draftKey, lastDraft.current);
     if (isNew) {
       setEditor({ form: BLANK() });
     } else if (existing) {
@@ -609,21 +666,27 @@ function ProductEditor({ id }: { id?: string }) {
               <Button
                 type="button"
                 variant="outline"
-                disabled={translating}
-                onClick={() => translate(id, { overwrite: true })}
+                disabled={saving || translating || !existing?.id}
+                onClick={() => existing && translate(existing.id, { overwrite: true })}
                 className="gap-1.5"
               >
                 <Languages className="h-4 w-4" />
                 {translating ? tr("Translating…") : tr("Translate to Arabic")}
               </Button>
             )}
-            <Button type="submit" disabled={!!priceError} className="bg-brand hover:bg-brand/90 text-white">{tr("Save")}</Button>
+            <Button type="submit" disabled={!!priceError || saving || translating || (isNew && !!canonical)} className="bg-brand hover:bg-brand/90 text-white">{tr("Save")}</Button>
           </>
         }
       />
 
 
-      {restored && (
+      {/* A cached row can predate our own partial save while the detail refetch is pending. */}
+      {form.retryUpdatedAt && existing?.updatedAt && Date.parse(existing.updatedAt) > Date.parse(form.retryUpdatedAt) ? (
+        <div role="alert" className="mb-6 flex items-center justify-between gap-3 rounded-lg border p-4">
+          <p>{tr("Product changed after the partial save. Review the latest product before retrying.")}</p>
+          <Button type="button" variant="outline" onClick={discardDraft}>{tr("Discard draft")}</Button>
+        </div>
+      ) : restored && (
         <div className="mb-6 flex items-center justify-between gap-3 rounded-lg border border-brand/40 bg-brand/5 px-4 py-2.5">
           <p className="text-sm">
             <span className="font-medium text-brand">{tr("Draft restored")}</span>

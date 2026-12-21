@@ -161,6 +161,17 @@ const newProduct = (brand: string, landingTheme: string) =>
 beforeEach(() => vi.clearAllMocks());
 
 describe("single product style writes", () => {
+  it("does not replay a stale price on a partial-save retry", async () => {
+    const h = setup([{ ...product("p1", "flexitol"), price: 9, updated_at: "later" }]);
+    const result = updateHook(h);
+    await act(async () => {
+      await expect(result.current.mutateAsync({
+        id: "p1", patch: { price: 1 }, expectedUpdatedAt: "earlier",
+      })).rejects.toMatchObject({ code: "PGRST116" });
+      expect(h.table.get("p1")?.price).toBe(9);
+    });
+  });
+
   it("retains a plain database error message for inline category edits", async () => {
     const h = setup([product("p1", "flexitol")]);
     const result = updateHook(h);
