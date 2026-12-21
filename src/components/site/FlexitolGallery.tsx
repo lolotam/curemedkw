@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useProductGallery } from "./useProductGallery";
 import { ChevronRight } from "lucide-react";
 import { ImageZoom } from "@/components/site/ImageZoom";
 import { Bubbles } from "@/components/site/FlexitolDecor";
@@ -10,7 +10,7 @@ interface Props {
   /** Main image first. Blanks and repeats are ignored. */
   images: string[];
   alt: string;
-  productId: string;
+  autoplay?: boolean;
   /**
    * pack: the image floats in the water hero (Aqua).
    * photo: a gallery image fills the frame with the pack in a medallion;
@@ -29,46 +29,19 @@ interface Props {
  * The picked image belongs to the product it was picked on: switching
  * products starts again from that product's own opening image.
  */
-export function FlexitolGallery({ images, alt, productId, mode, seal, botanical, cover }: Props) {
+export function FlexitolGallery({ images, alt, autoplay, mode, seal, botanical, cover }: Props) {
   const { lang } = useI18n();
   const isAr = lang === "ar";
-  const sources = Array.from(
-    new Set(
-      images.filter((src): src is string => typeof src === "string" && src !== ""),
-    ),
-  );
-  // Care routine opens on the first lifestyle shot, with the pack in the
-  // medallion; the other styles open on the pack itself.
-  const first = mode === "photo" && sources.length > 1 ? 1 : 0;
-  const [selection, setSelection] = useState(() => ({ productId, index: first }));
-  const [failed, setFailed] = useState<ReadonlySet<string>>(() => new Set());
-  if (selection.productId !== productId) {
-    setSelection({ productId, index: first });
-    setFailed(new Set());
-  }
-
-  // Keep the source index so a failed thumbnail before the selection
-  // never changes the photo the shopper is looking at.
-  const list = botanical ? sources.filter(url => !failed.has(url)) : sources;
-  const active = botanical
-    ? Math.max(0, list.indexOf(sources[selection.index]))
-    : Math.min(selection.index, list.length - 1);
-  const pick = (index: number) => setSelection({ productId, index: sources.indexOf(list[index]) });
-  const src = list[active] ?? "";
+  const { list, active, src, select, handlers, control, setZoomed } =
+    useProductGallery(images, !!autoplay, mode === "photo");
+  const pick = (index: number) => select(list[index]);
   const withMedallion = mode === "photo" && active > 0;
   const withSeal = !!seal && active === 0;
 
   return (
-    <div
-      className="fx-hero-art"
-      onErrorCapture={botanical ? event => {
-        const url = event.target instanceof HTMLImageElement && event.target.getAttribute("src");
-        if (url && sources.includes(url)) {
-          setFailed(prev => prev.has(url) ? prev : new Set(prev).add(url));
-        }
-      } : undefined}
-    >
+    <div className="fx-hero-art" {...handlers}>
       <div className={`fx-art ${withMedallion ? "fx-art--photo" : "fx-art--pack"}`}>
+        {control}
         {mode === "pack" && (
           <>
             <Bubbles />
@@ -77,17 +50,17 @@ export function FlexitolGallery({ images, alt, productId, mode, seal, botanical,
         )}
         {withMedallion && (
           <div className="fx-art-photo">
-            <ImageZoom src={src} alt={alt} className="fx-zoom" badgePosition="end" />
+            <ImageZoom onOpenChange={setZoomed} src={src} alt={alt} className="fx-zoom" badgePosition="end" />
           </div>
         )}
         {!withMedallion && src && (
           <div className={`fx-art-media${active === 0 ? " fx-main-pack" : ""}${src === cover ? " fx-cover" : ""}`}>
-            <ImageZoom src={src} alt={alt} className="fx-zoom" badgePosition={withSeal || botanical ? "start" : undefined} />
+            <ImageZoom onOpenChange={setZoomed} src={src} alt={alt} className="fx-zoom" badgePosition={withSeal || botanical ? "start" : undefined} />
           </div>
         )}
         {withMedallion && list[0] && (
           <div className="fx-medallion">
-            <ImageZoom src={list[0]} alt="" className="fx-zoom" badgePosition="circle" />
+            <ImageZoom onOpenChange={setZoomed} src={list[0]} alt="" className="fx-zoom" badgePosition="circle" />
           </div>
         )}
         {withSeal && (

@@ -41,6 +41,7 @@ export interface Product {
   longDescription: string;
   mainImage: string;
   gallery: string[];
+  galleryAutoplay?: boolean | null;
   ingredients: string[];
   benefits: string[];
   usage: string;
@@ -87,6 +88,7 @@ type ProductRow = {
   id: string; slug: string; brand: BrandKey; name: string; category: string; price: number;
   short_description: string; long_description: string; main_image: string;
   gallery: string[]; ingredients: string[]; benefits: string[]; usage: string;
+  gallery_autoplay: boolean | null;
   size: string; sku: string; stock_status: StockStatus; featured: boolean;
   tags: string[]; created_at: string; updated_at: string;
   category_id: string | null;
@@ -118,6 +120,7 @@ const rowToProduct = (r: ProductRow): Product => ({
   longDescription: r.long_description,
   mainImage: r.main_image,
   gallery: r.gallery ?? [],
+  galleryAutoplay: r.gallery_autoplay ?? null,
   ingredients: r.ingredients ?? [],
   benefits: r.benefits ?? [],
   usage: r.usage,
@@ -154,6 +157,7 @@ const productToRow = (p: Partial<ProductInput>): Partial<ProductRow> => {
   if (p.longDescription !== undefined) out.long_description = p.longDescription;
   if (p.mainImage !== undefined) out.main_image = p.mainImage;
   if (p.gallery !== undefined) out.gallery = p.gallery;
+  if (p.galleryAutoplay !== undefined) out.gallery_autoplay = p.galleryAutoplay;
   if (p.ingredients !== undefined) out.ingredients = p.ingredients;
   if (p.benefits !== undefined) out.benefits = p.benefits;
   if (p.usage !== undefined) out.usage = p.usage;
@@ -399,7 +403,9 @@ async function syncProductCategories(productId: string, desired: Set<string>) {
 export function useUpdateProduct() {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: async ({ id, patch }: { id: string; patch: Partial<ProductInput> }) => {
+    mutationFn: async ({ id, patch, expectedAutoplay }: {
+      id: string; patch: Partial<ProductInput>; expectedAutoplay?: boolean | null;
+    }) => {
       const ids = patch.categoryIds === undefined ? undefined : new Set(patch.categoryIds);
       const patchToWrite =
         ids !== undefined
@@ -444,6 +450,11 @@ export function useUpdateProduct() {
         .from("products").update(productToRow(write)).eq("id", id);
       if (brandFilter !== undefined) update = update.eq("brand", brandFilter);
       if (themeFilter !== undefined) update = update.eq("landing_theme", themeFilter);
+      if (expectedAutoplay !== undefined) {
+        update = expectedAutoplay === null
+          ? update.is("gallery_autoplay", null)
+          : update.eq("gallery_autoplay", expectedAutoplay);
+      }
       const { data, error } = await update.select("*").single();
       if (error) throw error;
       const product = rowToProduct(data as ProductRow);

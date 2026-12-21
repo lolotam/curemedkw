@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useProductGallery } from "./useProductGallery";
 import { Link } from "react-router-dom";
 import { Star, Check, MessageCircle, ArrowRight } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -16,6 +16,7 @@ import type { Product } from "@/lib/db";
 import type { BrandMeta } from "@/lib/brands";
 
 interface Props {
+  autoplay?: boolean;
   product: Product;
   meta: BrandMeta;
   images: string[];
@@ -46,6 +47,7 @@ const STOCK_BADGE: Record<
 const LANDING_FONT = "'Cairo', system-ui, sans-serif";
 
 export function ProductLanding({
+  autoplay,
   product,
   meta,
   images,
@@ -54,7 +56,7 @@ export function ProductLanding({
   assets,
 }: Props) {
   const { t, lang } = useI18n();
-  const [activeImg, setActiveImg] = useState(0);
+  const gallery = useProductGallery(images, !!autoplay);
   const rootRef = useScrollReveal<HTMLDivElement>(true);
   // The nav button only scrolls to the buy block, so it has to carry the same
   // label as the button waiting there — otherwise a ministry hold leaves an
@@ -152,7 +154,7 @@ export function ProductLanding({
         />
         <div className="container relative grid lg:grid-cols-2 gap-10 lg:gap-16 items-center py-10 md:py-16 lg:py-20">
           {/* image */}
-          <div className="reveal reveal-left order-2 lg:order-1">
+          <div className="reveal reveal-left order-2 lg:order-1" {...gallery.handlers}>
             <div className="relative">
               <div
                 aria-hidden
@@ -160,7 +162,8 @@ export function ProductLanding({
                 style={{ background: "hsl(var(--brand-secondary) / 0.18)" }}
               />
               <div className="relative aspect-square rounded-[1.75rem] overflow-hidden bg-background border border-border shadow-xl">
-                <ImageZoom src={images[activeImg]} alt={name} />
+                {gallery.src && <ImageZoom src={gallery.src} alt={name} onOpenChange={gallery.setZoomed} />}
+                {gallery.control}
               </div>
               {product.featured && (
                 <span className="absolute top-4 ltr:left-4 rtl:right-4 inline-flex items-center gap-1.5 rounded-full bg-brand-secondary px-3 py-1 text-xs font-bold text-white shadow-md">
@@ -168,16 +171,17 @@ export function ProductLanding({
                 </span>
               )}
             </div>
-            {images.length > 1 && (
+            {gallery.list.length > 1 && (
               <div className="mt-4 flex gap-2.5 overflow-x-auto no-scrollbar">
-                {images.map((src, i) => (
+                {gallery.list.map((src, i) => (
                   <button
-                    key={i}
-                    onClick={() => setActiveImg(i)}
-                    aria-label={`View image ${i + 1}`}
+                    key={src}
+                    onClick={() => gallery.select(src)}
+                    aria-pressed={gallery.active === i}
+                    aria-label={(isAr ? "صورة " : "View image ") + (i + 1)}
                     className={cn(
                       "shrink-0 h-20 w-20 rounded-xl overflow-hidden border-2 transition-all bg-background",
-                      activeImg === i ? "border-brand-secondary" : "border-border hover:border-brand/40",
+                      gallery.active === i ? "border-brand-secondary" : "border-border hover:border-brand/40",
                     )}
                   >
                     <img src={src} alt="" className="h-full w-full object-cover" loading="lazy" />

@@ -27,6 +27,7 @@ import "./BotanicalLanding.css";
 import { KapivaPeaks } from "./KapivaPeaks";
 
 interface Props {
+  autoplay?: boolean;
   variant: FlexitolVariant | "botanical" | "peaks";
   salesOpen?: boolean;
   product: Product;
@@ -610,6 +611,7 @@ function MobileBar({ view }: { view: View }) {
  * section images; sections without data are left out rather than filled in.
  */
 export function FlexitolProductLanding({
+  autoplay,
   variant: style,
   salesOpen,
   product,
@@ -696,6 +698,8 @@ export function FlexitolProductLanding({
     return (
       <div className="fx-shop fx-shop--peaks">
         <KapivaPeaks
+          key={product.id}
+          autoplay={autoplay}
           name={name} brand={brandName} size={size} sku={product.sku} category={category}
           shortDesc={shortDesc} longDesc={longDesc} usage={usage} ingredients={ingredients}
           benefits={benefits} images={images} assets={assets} buy={buy}
@@ -745,7 +749,8 @@ export function FlexitolProductLanding({
           <FlexitolGallery
             images={images}
             alt={name}
-            productId={product.id}
+            key={product.id}
+            autoplay={autoplay}
             mode={botanical ? "card" : GALLERY_MODE[variant]}
             botanical={botanical}
             cover={assets.hero?.[0]}

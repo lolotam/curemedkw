@@ -1,6 +1,8 @@
 import { useParams, Link, Navigate } from "react-router-dom";
 import { rememberLandingProduct } from "@/lib/landingRecents";
-import { useEffect, useState } from "react";
+import { useEffect } from "react";
+import { GALLERY_AUTOPLAY_KEY, galleryAutoplay } from "@/lib/galleryAutoplay";
+import { useProductGallery } from "@/components/site/useProductGallery";
 import { ArrowLeft, Star, Check, MessageCircle, Pencil } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { SiteLayout } from "@/components/site/SiteLayout";
@@ -32,7 +34,7 @@ import { productLandingAssets } from "@/lib/productLandingAssets";
 export default function ProductDetail() {
   const { brand: brandSlug, slug } = useParams<{ brand: string; slug: string }>();
   const { t, lang } = useI18n();
-  const [activeImg, setActiveImg] = useState(0);
+  const { data: autoplayDefault } = useSiteSetting(GALLERY_AUTOPLAY_KEY, true);
   const brandKey = brandSlug ? slugToBrand(brandSlug) : null;
   const queryBrandKey = brandKey ?? "kapiva";
   const { data: product, isLoading, isError, isSuccess } = useProduct(slug);
@@ -95,6 +97,7 @@ export default function ProductDetail() {
       includeOffer: priceKnownPublic && salesOpen,
     });
   const related = brandList.filter((p) => p.id !== product.id).slice(0, 4);
+  const autoplay = galleryAutoplay(autoplayDefault, product.galleryAutoplay);
   const images = galleryImages(product.mainImage, product.gallery);
   const isAr = lang === "ar";
   const name = isAr && product.nameAr ? product.nameAr : product.name;
@@ -135,6 +138,7 @@ export default function ProductDetail() {
         {seo}
         <div className="pb-28 lg:pb-0">
           <FlexitolProductLanding
+            autoplay={autoplay}
             key={product.id}
             variant={variant}
             salesOpen={salesOpen}
@@ -155,6 +159,8 @@ export default function ProductDetail() {
         {seo}
         <div className="pb-28 lg:pb-0">
           <ProductLanding
+            key={product.id}
+            autoplay={autoplay}
             product={product}
             meta={meta}
             images={images}
@@ -202,21 +208,7 @@ export default function ProductDetail() {
         </div>
       </div>
       <section className="container py-6 md:py-16 grid lg:grid-cols-2 gap-6 lg:gap-16 pb-28 lg:pb-16">
-        <div>
-          <div className="aspect-square rounded-2xl md:rounded-3xl overflow-hidden bg-brand-soft border border-border">
-            <ImageZoom src={images[activeImg]} alt={name} />
-          </div>
-
-          {images.length > 1 && (
-            <div className="mt-3 sm:mt-4 flex sm:grid sm:grid-cols-4 gap-2 sm:gap-3 overflow-x-auto sm:overflow-visible no-scrollbar snap-x snap-mandatory -mx-1 sm:mx-0 px-1 sm:px-0">
-              {images.map((src, i) => (
-                <button key={i} onClick={() => setActiveImg(i)} className={cn("shrink-0 w-20 h-20 sm:w-auto sm:h-auto sm:aspect-square rounded-lg sm:rounded-xl overflow-hidden border-2 transition-all bg-brand-soft snap-start", activeImg === i ? "border-brand" : "border-border hover:border-brand/40")}>
-                   <img src={src} alt="" width={200} height={200} className="h-full w-full object-cover" loading="lazy" />
-                </button>
-              ))}
-            </div>
-          )}
-        </div>
+        <DefaultGallery key={product.id} images={images} name={name} autoplay={autoplay} />
         <div>
           <p className="text-xs font-semibold uppercase tracking-wider text-brand line-clamp-1">{meta.name} · {category}</p>
           <h1 className="mt-2 text-2xl sm:text-3xl md:text-4xl font-bold leading-tight">{name}</h1>
@@ -314,5 +306,29 @@ export default function ProductDetail() {
         </section>
       )}
     </SiteLayout>
+  );
+}
+
+function DefaultGallery({ images, name, autoplay }: { images: string[]; name: string; autoplay: boolean }) {
+  const { lang } = useI18n();
+  const gallery = useProductGallery(images, autoplay);
+  return (
+    <div {...gallery.handlers}>
+      <div className="relative aspect-square rounded-2xl md:rounded-3xl overflow-hidden bg-brand-soft border border-border">
+        {gallery.src && <ImageZoom src={gallery.src} alt={name} onOpenChange={gallery.setZoomed} />}
+        {gallery.control}
+      </div>
+      {gallery.list.length > 1 && (
+        <div className="mt-3 sm:mt-4 flex sm:grid sm:grid-cols-4 gap-2 sm:gap-3 overflow-x-auto sm:overflow-visible no-scrollbar snap-x snap-mandatory -mx-1 sm:mx-0 px-1 sm:px-0">
+          {gallery.list.map((src, i) => (
+            <button key={src} type="button" onClick={() => gallery.select(src)}
+              aria-pressed={gallery.active === i} aria-label={(lang === "ar" ? "صورة " : "Image ") + (i + 1)}
+              className={cn("shrink-0 w-20 h-20 sm:w-auto sm:h-auto sm:aspect-square rounded-lg sm:rounded-xl overflow-hidden border-2 transition-all bg-brand-soft snap-start", gallery.active === i ? "border-brand" : "border-border hover:border-brand/40")}>
+              <img src={src} alt="" width={200} height={200} className="h-full w-full object-cover" loading="lazy" />
+            </button>
+          ))}
+        </div>
+      )}
+    </div>
   );
 }
