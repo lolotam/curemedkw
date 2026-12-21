@@ -679,7 +679,7 @@ export function FlexitolProductLanding({
   // Kapiva packs can have more photos than benefits. Keep extra photos in
   // the gallery instead of creating numbered chapters without captions.
   const cards: Card[] = Array.from(
-    { length: kapiva && benefits.length ? benefits.length : Math.max(benefits.length, benefitImages.length) },
+    { length: kapiva ? benefits.length : Math.max(benefits.length, benefitImages.length) },
     (_, i) => ({ image: benefitImages[i] ?? "", ...splitLead(benefits[i] ?? "") }),
   );
   const hasBenefits = cards.length > 0;

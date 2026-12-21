@@ -181,6 +181,16 @@ describe("ProductDetail SEO", () => {
     expect(container.querySelector(".fx-medallion")).toBeNull();
   });
 
+  it.each(["routine", "quick"])("keeps uncaptioned Kapiva %s photos in the gallery only", variant => {
+    state.product = ok({ ...baseProduct, landingTheme: "kapiva_" + variant,
+      benefits: [], landingAssets: { benefits: ["/first", "/second"] } });
+    const { container } = visit(baseProduct.slug);
+    const root = container.querySelector(".fx-shop--" + variant + "[data-kapiva]")!;
+    expect(root.querySelector(".fx-thumb img[src='/first']")).toBeInTheDocument();
+    expect(root.querySelector(".fx-thumb img[src='/second']")).toBeInTheDocument();
+    expect(root.querySelector("#benefits, .fx-tile, .fx-chapter")).toBeNull();
+  });
+
   it.each(["routine", "quick"])("uses the Kapiva cover, original pack and shared %s layout", variant => {
     state.product = ok({ ...baseProduct, landingTheme: "kapiva_" + variant,
       landingAssets: { hero: ["/cover"], benefits: ["/benefit", "/extra"], highlights: ["/feature"],
