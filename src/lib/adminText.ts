@@ -1242,6 +1242,7 @@ const arabic: Readonly<Record<string, string>> = {
   "Could not load the gallery default.": "تعذّر تحميل الإعداد العام لصور المنتجات.",
   "Could not save gallery autoplay.": "تعذّر حفظ إعداد التشغيل التلقائي للصور.",
   "Could not save this product. Review the latest settings and try again.": "تعذّر حفظ المنتج. راجع أحدث الإعدادات وحاول مرة أخرى.",
+  "Product saved, but category or tag sync failed. Save again to retry.": "تم حفظ المنتج، لكن تعذّرت مزامنة التصنيفات أو الوسوم. اضغط «حفظ» مرة أخرى لإعادة المحاولة.",
   "Using site default": "يتبع الإعداد العام للموقع",
   "Use site default": "استخدام الإعداد العام",
   "Custom for this product": "إعداد خاص بهذا المنتج",

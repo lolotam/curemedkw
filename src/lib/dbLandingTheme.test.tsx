@@ -170,7 +170,9 @@ describe("single product style writes", () => {
     await act(async () => {
       await expect(result.current.mutateAsync({
         id: "p1", expectedAutoplay: null, patch: { galleryAutoplay: false, ...patch },
-      })).rejects.toThrow(`Unexpected table ${table}`);
+      })).rejects.toMatchObject({
+        code: "PRODUCT_SYNC_FAILED", cause: expect.objectContaining({ message: `Unexpected table ${table}` }),
+      });
       expect(h.table.get("p1")?.gallery_autoplay).toBe(false);
       for (const key of keys) {
         expect(h.client.getQueryData(key)).toMatchObject({ galleryAutoplay: false, categoryIds: ["original"] });

@@ -473,7 +473,10 @@ export function useUpdateProduct() {
           }
         }
         await qc.invalidateQueries({ queryKey: qk.products });
-        throw syncError;
+        const message = syncError instanceof Error ? syncError.message : "Product category or tag sync failed";
+        throw Object.assign(new Error(message, { cause: syncError }), {
+          code: "PRODUCT_SYNC_FAILED",
+        });
       }
       return ids === undefined ? product : { ...product, categoryIds: [...ids] };
     },

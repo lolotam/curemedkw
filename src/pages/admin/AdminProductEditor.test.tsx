@@ -95,6 +95,9 @@ function downloadResult() {
 }
 
 async function openRecoveredJob() {
+  // These scenarios exercise preservation of an existing draft. Opening
+  // an unchanged product alone should no longer write one.
+  localStorage.setItem("lov:product-draft:" + product.slug, JSON.stringify(product));
   sessionStorage.setItem(
     higgsfieldJobStorageKey("test-admin", product.id, "curemed-product-image-job-higgsfield"), "job-id",
   );
@@ -132,6 +135,110 @@ beforeEach(() => {
 afterEach(() => {
   cleanup();
   vi.unstubAllGlobals();
+});
+
+describe("product draft lifecycle", () => {
+  it("does not manufacture a draft when opening or discarding a product", async () => {
+    const view = renderEditor();
+    expect(draft()).toBeNull();
+    edit("Name *", "Unsaved");
+    view.unmount();
+    renderEditor();
+    click("Discard draft");
+    expect(screen.getByDisplayValue(product.name)).toBeVisible();
+    expect(draft()).toBeNull();
+  });
+
+  it.each([true, false])("cleans only a confirmed save across navigation (return early: %s)", async (early) => {
+    const save = deferred<Product>();
+    mocks.update.mockReturnValueOnce(save.promise);
+    const { navigate } = renderEditor();
+    edit("Name *", "Submitted");
+    click("Save");
+    await act(async () => navigate(otherProduct.slug));
+    expect(draft().name).toBe("Submitted");
+    if (early) await act(async () => navigate(product.slug));
+    const updated = { ...product, name: "Submitted" };
+    mocks.useProduct.mockReturnValue({ data: updated });
+    await act(async () => save.resolve(updated));
+    expect(draft()).toBeNull();
+    if (!early) await act(async () => navigate(product.slug));
+    expect(screen.queryByText("Draft restored")).toBeNull();
+    expect(screen.getByDisplayValue("Submitted")).toBeVisible();
+  });
+
+  it("does not erase edits made after reopening an in-flight save", async () => {
+    const save = deferred<Product>();
+    mocks.update.mockReturnValueOnce(save.promise);
+    const { navigate } = renderEditor();
+    edit("Name *", "Submitted");
+    click("Save");
+    await act(async () => navigate(otherProduct.slug));
+    await act(async () => navigate(product.slug));
+    edit("Name *", "Later");
+    await act(async () => save.resolve({ ...product, name: "Submitted" }));
+    expect(draft().name).toBe("Later");
+  });
+
+  it("leaves another tab's version intact after success", async () => {
+    const save = deferred<Product>();
+    mocks.update.mockReturnValueOnce(save.promise);
+    renderEditor();
+    edit("Name *", "Submitted");
+    click("Save");
+    localStorage.setItem("lov:product-draft:" + product.slug, JSON.stringify({ ...product, name: "Other tab" }));
+    await act(async () => save.resolve(product));
+    expect(draft().name).toBe("Other tab");
+  });
+
+  it("keeps a failed save after leaving the editor", async () => {
+    const save = deferred<Product>();
+    mocks.update.mockReturnValueOnce(save.promise.then(() => { throw new Error("offline"); }));
+    const view = renderEditor();
+    edit("Name *", "Still needed");
+    click("Save");
+    view.unmount();
+    await act(async () => save.resolve(product));
+    expect(draft().name).toBe("Still needed");
+  });
+
+  it("does not recreate a saved draft on a remote style refresh", async () => {
+    const { navigate } = renderEditor();
+    edit("Name *", "Submitted");
+    click("Save");
+    await waitFor(() => expect(draft()).toBeNull());
+    mocks.useProduct.mockReturnValue({ data: { ...product, landingTheme: "flexitol_aqua" } });
+    await act(async () => navigate(product.slug));
+    expect(draft()).toBeNull();
+    edit("Name *", "Later");
+    expect(draft()).toMatchObject({ name: "Later", landingTheme: "flexitol_aqua", styleEdited: false });
+  });
+
+  it("does not count a persisted auto-translation as a new local edit", async () => {
+    mocks.useProduct.mockReturnValue({ data: { ...product, nameAr: "" } });
+    mocks.invoke.mockResolvedValueOnce({ data: { translation: { name_ar: "عنوان المنتج" } }, error: null });
+    renderEditor();
+    edit("Name *", "Submitted");
+    click("Save");
+    await waitFor(() => expect(mocks.invoke).toHaveBeenCalledWith("translate-product", expect.anything()));
+    expect(draft()).toBeNull();
+    expect(mocks.update.mock.calls[0][0].patch).not.toHaveProperty("draftRevision");
+    edit("Name *", "Later");
+    expect(draft().nameAr).toBe("عنوان المنتج");
+  });
+
+  it("explains a committed update with failed sync and retains the draft for retry", async () => {
+    mocks.update.mockRejectedValueOnce({ code: "PRODUCT_SYNC_FAILED", message: "internal details" });
+    renderEditor();
+    edit("Name *", "Submitted");
+    click("Save");
+    await waitFor(() => expect(mocks.errorToast).toHaveBeenCalledWith(
+      "Product saved, but category or tag sync failed. Save again to retry.",
+    ));
+    expect(draft().name).toBe("Submitted");
+    click("Save");
+    await waitFor(() => expect(draft()).toBeNull());
+  });
 });
 
 describe("product gallery autoplay", () => {
@@ -311,6 +418,7 @@ describe("product editor image studio integration", () => {
   });
 
   it.each(["download", "upload"])("discards stale imports after navigation during %s", async (phase) => {
+    localStorage.setItem("lov:product-draft:" + otherProduct.slug, JSON.stringify(otherProduct));
     const download = deferred<ReturnType<typeof downloadResult>>();
     const upload = deferred<string>();
     if (phase === "download") {
