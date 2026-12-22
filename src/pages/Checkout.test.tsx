@@ -1,5 +1,5 @@
 import type { ReactNode } from "react";
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { MemoryRouter } from "react-router-dom";
 import { toast } from "sonner";
@@ -30,7 +30,7 @@ vi.mock("@/lib/db", async (importOriginal) => {
     useEcommerceGates: () => ({
       showCart: true, canCheckout: mocks.canCheckout, mode: { noticeEn: "Ordering paused" },
     }),
-    useSiteSetting: (key: string) => ({ data: key === "branding_checkout_page_style" ? mocks.design : "default" }),
+    useSiteSetting: (key: string) => ({ data: key === "branding_checkout_page_style" ? mocks.design : "default", isPending: false }),
     useCreateOrder: () => ({ mutateAsync: mocks.createOrder, isPending: false }),
     useProfile: () => ({ data: null }),
   };
@@ -40,7 +40,7 @@ vi.mock("@/lib/payment", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@/lib/payment")>();
   return {
     ...actual,
-    sha256Hex: vi.fn(async () => "payment-token-hash"),
+    sha256Hex: vi.fn(async () => "a".repeat(64)),
     saveGuestToken: mocks.saveGuestToken,
     createMyFatoorahPayment: mocks.createMyFatoorahPayment,
   };
@@ -58,8 +58,9 @@ vi.mock("@/integrations/supabase/clientRuntime", () => ({
 }));
 
 const CART_STORAGE_KEY = "curemed.cart.v1";
+const ORDER_ID = "11111111-1111-4111-8111-111111111111";
 const CART_ITEM: CartItem = {
-  productId: "product-1",
+  productId: "22222222-2222-4222-8222-222222222222",
   name: "Test product",
   nameAr: "منتج اختباري",
   brand: "flexitol",
@@ -127,20 +128,25 @@ beforeEach(() => {
   mocks.canCheckout = true;
   mocks.createOrder.mockReset();
   mocks.createOrder.mockResolvedValue({
-    id: "11111111-1111-4111-8111-111111111111",
+    status: "created",
+    orderId: ORDER_ID,
     orderNumber: "CM-1001",
-    total: 20,
+    paymentStatus: "pending_payment",
+    subtotalFils: 20000,
+    discountFils: 0,
+    totalFils: 20000,
   });
   mocks.createMyFatoorahPayment.mockReset();
   mocks.createMyFatoorahPayment.mockResolvedValue({
     success: true,
-    order_id: "11111111-1111-4111-8111-111111111111",
-    payment_url: "#knet-gateway",
+    order_id: ORDER_ID,
+    invoice_id: "inv-1",
+    payment_url: "#hosted-gateway",
   });
   mocks.saveGuestToken.mockReset();
 });
 
-describe("Checkout cart summary", () => {
+describe("Checkout cart summary & atomic RPC contract", () => {
   it("links back to the storefront", () => {
     renderCheckout();
 
@@ -167,40 +173,44 @@ describe("Checkout cart summary", () => {
     expect(screen.queryByText("Edit your cart")).not.toBeInTheDocument();
   });
 
-  it("keeps cart items while redirecting to the payment gateway", async () => {
+  it("keeps cart items while redirecting and passes null payment method for hosted invoice", async () => {
     const { container } = renderCheckout();
     fillRequiredCheckoutForm(container);
 
     fireEvent.click(screen.getByRole("button", { name: "Pay Now" }));
 
-    await waitFor(() => expect(mocks.createMyFatoorahPayment).toHaveBeenCalled());
-
+    await waitFor(() => expect(mocks.createMyFatoorahPayment).toHaveBeenCalledTimes(1));
+    expect(mocks.createMyFatoorahPayment).toHaveBeenCalledWith(
+      ORDER_ID,
+      null,
+      expect.any(String),
+    );
+    expect(mocks.saveGuestToken).toHaveBeenCalledWith(ORDER_ID, expect.any(String));
     expect(JSON.parse(window.localStorage.getItem(CART_STORAGE_KEY) ?? "[]")).toEqual([CART_ITEM]);
   });
 
-  it("stores checkout phone with the fixed Kuwait country code", async () => {
+  it("sends only productId/quantity without client unitPrice or discountAmount authority", async () => {
     const { container } = renderCheckout();
     fillRequiredCheckoutForm(container, "55683677");
 
     fireEvent.click(screen.getByRole("button", { name: "Pay Now" }));
 
-    await waitFor(() => expect(mocks.createOrder).toHaveBeenCalled());
-
-    expect(mocks.createOrder.mock.calls[0][0]).toEqual(
-      expect.objectContaining({ customerPhone: "+96555683677" }),
+    await waitFor(() => expect(mocks.createOrder).toHaveBeenCalledTimes(1));
+    const arg = mocks.createOrder.mock.calls[0][0];
+    expect(arg.customer).toEqual(
+      expect.objectContaining({
+        phone: "+96555683677",
+        governorate: "Capital",
+        city: "Sharq",
+        area: "Sharq",
+        building: "12",
+      }),
     );
-  });
-
-  it("stores the Kuwaiti area as city and keeps the governorate and building", async () => {
-    const { container } = renderCheckout();
-    fillRequiredCheckoutForm(container);
-    expect(screen.getByLabelText(/Building \/ House/)).toBeRequired();
-
-    fireEvent.click(screen.getByRole("button", { name: "Pay Now" }));
-
-    await waitFor(() => expect(mocks.createOrder).toHaveBeenCalledWith(expect.objectContaining({
-      governorate: "Capital", city: "Sharq", area: "Sharq", building: "12",
-    })));
+    expect(arg.items).toEqual([{ productId: CART_ITEM.productId, quantity: 2 }]);
+    expect(arg.items[0]).not.toHaveProperty("unitPrice");
+    expect(arg).not.toHaveProperty("discountAmount");
+    expect(arg.expectedQuote).toEqual({ subtotalFils: 20000, discountFils: 0, totalFils: 20000 });
+    expect(arg.paymentSessionTokenHash).toBe("a".repeat(64));
   });
 
   it.each([
@@ -239,11 +249,145 @@ describe("Checkout cart summary", () => {
     fireEvent.click(screen.getByRole("button", { name: "Pay Now" }));
 
     await waitFor(() => expect(mocks.createOrder).toHaveBeenCalledWith(expect.objectContaining({
-      country: "Bahrain", governorate: "Capital", city: "Capital", area: "Manama", building: "",
+      customer: expect.objectContaining({
+        country: "Bahrain", governorate: "Capital", city: "Capital", area: "Manama", building: "",
+      }),
     })));
   });
-});
 
+  it("blocks zero-total online checkout when coupon covers 100%", () => {
+    const showError = vi.spyOn(toast, "error").mockImplementation(() => undefined);
+    try {
+      sessionStorage.setItem("curemed.appliedCoupon", JSON.stringify({
+        coupon: {
+          id: "c-free", code: "FREE100", discountType: "percent", discountValue: 100,
+          minOrderAmount: 0, maxUses: null, usedCount: 0, expiresAt: null, isActive: true, createdAt: "",
+        },
+        discount: 20,
+      }));
+      const { container } = renderCheckout();
+      fillRequiredCheckoutForm(container);
+
+      const payButton = screen.getByRole("button", { name: "Pay Now" });
+      expect(payButton).toBeDisabled();
+      fireEvent.submit(payButton.closest("form")!);
+      expect(mocks.createOrder).not.toHaveBeenCalled();
+      expect(mocks.createMyFatoorahPayment).not.toHaveBeenCalled();
+      expect(showError).toHaveBeenCalled();
+    } finally {
+      showError.mockRestore();
+    }
+  });
+
+  it("prevents double-submit with an immediate ref lock and disables controls in-flight", async () => {
+    let resolveCreate!: (value: unknown) => void;
+    mocks.createOrder.mockReturnValue(
+      new Promise((resolve) => {
+        resolveCreate = resolve;
+      }),
+    );
+    const { container } = renderCheckout();
+    fillRequiredCheckoutForm(container);
+
+    const form = screen.getByRole("button", { name: "Pay Now" }).closest("form")!;
+    fireEvent.submit(form);
+    fireEvent.submit(form);
+
+    await waitFor(() => expect(mocks.createOrder).toHaveBeenCalledTimes(1));
+    expect(screen.getByRole("button", { name: /Creating payment/i })).toBeDisabled();
+
+    await act(async () => {
+      resolveCreate({
+        status: "created",
+        orderId: ORDER_ID,
+        orderNumber: "CM-1001",
+        paymentStatus: "pending_payment",
+        subtotalFils: 20000,
+        discountFils: 0,
+        totalFils: 20000,
+      });
+    });
+    await waitFor(() => expect(mocks.createMyFatoorahPayment).toHaveBeenCalledTimes(1));
+  });
+
+  it("reuses the same checkoutKey and guestToken on retry after payment failure", async () => {
+    mocks.createMyFatoorahPayment
+      .mockResolvedValueOnce({
+        success: false,
+        order_id: ORDER_ID,
+        error_code: "payment_gateway_unreachable",
+        error: "Unreachable",
+      })
+      .mockResolvedValueOnce({
+        success: true,
+        order_id: ORDER_ID,
+        invoice_id: "inv-1",
+        payment_url: "#hosted-gateway",
+      });
+
+    const { container } = renderCheckout();
+    fillRequiredCheckoutForm(container);
+
+    fireEvent.click(screen.getByRole("button", { name: "Pay Now" }));
+    await waitFor(() => expect(mocks.createMyFatoorahPayment).toHaveBeenCalledTimes(1));
+
+    mocks.createOrder.mockResolvedValueOnce({
+      status: "reused",
+      orderId: ORDER_ID,
+      orderNumber: "CM-1001",
+      paymentStatus: "pending_payment",
+      subtotalFils: 20000,
+      discountFils: 0,
+      totalFils: 20000,
+    });
+
+    fireEvent.click(screen.getByRole("button", { name: "Pay Now" }));
+    await waitFor(() => expect(mocks.createMyFatoorahPayment).toHaveBeenCalledTimes(2));
+
+    expect(mocks.createOrder.mock.calls[0][0].checkoutKey).toBe(mocks.createOrder.mock.calls[1][0].checkoutKey);
+    expect(mocks.createOrder.mock.calls[0][0].paymentSessionTokenHash).toBe(mocks.createOrder.mock.calls[1][0].paymentSessionTokenHash);
+  });
+
+  it("rotates checkoutKey when customer edits address after an unpaid attempt", async () => {
+    mocks.createMyFatoorahPayment.mockResolvedValueOnce({
+      success: false,
+      order_id: ORDER_ID,
+      error_code: "payment_gateway_unreachable",
+    });
+
+    const { container } = renderCheckout();
+    fillRequiredCheckoutForm(container);
+    fireEvent.click(screen.getByRole("button", { name: "Pay Now" }));
+    await waitFor(() => expect(mocks.createOrder).toHaveBeenCalledTimes(1));
+
+    fireEvent.change(screen.getByLabelText(/Building \/ House/), { target: { value: "99" } });
+    fireEvent.click(screen.getByRole("button", { name: "Pay Now" }));
+    await waitFor(() => expect(mocks.createOrder).toHaveBeenCalledTimes(2));
+
+    expect(mocks.createOrder.mock.calls[1][0].checkoutKey).not.toBe(mocks.createOrder.mock.calls[0][0].checkoutKey);
+  });
+
+  it("syncs unit prices and waits for re-confirmation on quote_changed", async () => {
+    mocks.createOrder.mockResolvedValueOnce({
+      status: "quote_changed",
+      reason: "price_changed",
+      subtotalFils: 24000,
+      discountFils: 0,
+      totalFils: 24000,
+      items: [{ productId: CART_ITEM.productId, unitPriceFils: 12000 }],
+    });
+
+    const { container } = renderCheckout();
+    fillRequiredCheckoutForm(container);
+    fireEvent.click(screen.getByRole("button", { name: "Pay Now" }));
+
+    await waitFor(() => expect(mocks.createOrder).toHaveBeenCalledTimes(1));
+    expect(mocks.createMyFatoorahPayment).not.toHaveBeenCalled();
+
+    const stored = JSON.parse(window.localStorage.getItem(CART_STORAGE_KEY) ?? "[]");
+    expect(stored[0].price).toBe(12);
+  });
+});
 
 describe("Selectable checkout designs", () => {
   it("shows the hold and keeps the payment action disabled", () => {
@@ -255,22 +399,32 @@ describe("Selectable checkout designs", () => {
     expect(mocks.createOrder).not.toHaveBeenCalled();
   });
 
-  it("removes a cart coupon without submitting a completed checkout form", () => {
+  it("removes a cart coupon without submitting a completed checkout form and formats 3 decimals", () => {
     mocks.design = "coast";
     sessionStorage.setItem("curemed.appliedCoupon", JSON.stringify({
-      coupon: { code: "TEST", minOrderAmount: 10 }, discount: 2,
+      coupon: {
+        id: "c-test", code: "TEST", discountType: "percent", discountValue: 10,
+        minOrderAmount: 10, maxUses: null, usedCount: 0, expiresAt: null, isActive: true, createdAt: "",
+      },
+      discount: 2,
     }));
     const { container } = renderCheckout();
     fillRequiredCheckoutForm(container);
-    expect(container.querySelector(".order-total")).toHaveTextContent("KD 18.00");
+    expect(container.querySelector(".order-total")).toHaveTextContent("KD 18.000");
     fireEvent.click(screen.getByRole("button", { name: "Remove TEST" }));
     expect(sessionStorage.getItem("curemed.appliedCoupon")).toBeNull();
-    expect(container.querySelector(".order-total")).toHaveTextContent("KD 20.00");
+    expect(container.querySelector(".order-total")).toHaveTextContent("KD 20.000");
     expect(mocks.createOrder).not.toHaveBeenCalled();
   });
 
-  it.each(["coast", "oasis", "express"])("keeps checkout behavior for %s", async design => {
+  it.each(["coast", "oasis", "express"])("keeps hosted checkout behavior and disables controls in-flight for %s", async design => {
     mocks.design = design;
+    let resolveCreate!: (value: unknown) => void;
+    mocks.createOrder.mockReturnValueOnce(
+      new Promise((resolve) => {
+        resolveCreate = resolve;
+      }),
+    );
     const { container } = renderCheckout();
     expect(container.querySelector(".order-view")).toHaveAttribute("data-design", design);
     const guided = design !== "coast";
@@ -301,11 +455,34 @@ describe("Selectable checkout designs", () => {
     }
     expect(mocks.createOrder).not.toHaveBeenCalled();
     fireEvent.click(screen.getByRole("button", { name: "Pay Now" }));
+    await waitFor(() => expect(mocks.createOrder).toHaveBeenCalledTimes(1));
+
+    // Controls in OrderItems / OrderSummary / CouponInput must be disabled while submitting
+    expect(screen.getByRole("button", { name: /Increase quantity/ })).toBeDisabled();
+    expect(screen.getByRole("button", { name: /Remove item/ })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Clear cart" })).toBeDisabled();
+    expect(screen.getByRole("textbox", { name: /Promo code/i })).toBeDisabled();
+
+    await act(async () => {
+      resolveCreate({
+        status: "created",
+        orderId: ORDER_ID,
+        orderNumber: "CM-1001",
+        paymentStatus: "pending_payment",
+        subtotalFils: 20000,
+        discountFils: 0,
+        totalFils: 20000,
+      });
+    });
+
     await waitFor(() => expect(mocks.createMyFatoorahPayment).toHaveBeenCalledTimes(1));
-    expect(mocks.createOrder).toHaveBeenCalledTimes(1);
+    expect(mocks.createMyFatoorahPayment).toHaveBeenCalledWith(ORDER_ID, null, expect.any(String));
     expect(mocks.createOrder).toHaveBeenCalledWith(expect.objectContaining({
-      customerPhone: "+96555683677", city: "Sharq", area: "Sharq", building: "12",
-      paymentMethod: "pay_by_link", items: [expect.objectContaining({ quantity: 2, unitPrice: 10 })],
+      customer: expect.objectContaining({
+        phone: "+96555683677", city: "Sharq", area: "Sharq", building: "12",
+      }),
+      items: [{ productId: CART_ITEM.productId, quantity: 2 }],
+      expectedQuote: { subtotalFils: 20000, discountFils: 0, totalFils: 20000 },
     }));
   });
 });
