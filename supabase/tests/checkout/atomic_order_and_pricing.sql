@@ -1,5 +1,6 @@
--- Synthetic fixtures only; verifies atomic order creation, authoritative DB
--- pricing, coupon quote matching, HOLD enforcement and zero-total rejection.
+-- Synthetic fixtures only; runtime proof of atomic order creation,
+-- authoritative DB pricing, coupon quote matching, HOLD enforcement,
+-- validate_coupon blank/Infinity guards, and active coupon edit detection.
 BEGIN;
 
 INSERT INTO public.products(id, brand, name, price, sku, slug, stock_status) VALUES
@@ -10,7 +11,8 @@ ON CONFLICT (id) DO NOTHING;
 INSERT INTO public.coupons(id, code, discount_type, discount_value, min_order_amount, max_uses, used_count, is_active) VALUES
   ('91000000-0000-4000-8000-000000000011', 'CHK10', 'percent', 10, 10, 5, 0, true),
   ('91000000-0000-4000-8000-000000000012', 'CHK100', 'percent', 100, 0, 5, 0, true),
-  ('91000000-0000-4000-8000-000000000013', 'CHKOVER', 'percent', 120, 0, 5, 0, true)
+  ('91000000-0000-4000-8000-000000000013', 'CHKOVER', 'percent', 120, 0, 5, 0, true),
+  ('91000000-0000-4000-8000-000000000014', 'CHKEDIT', 'percent', 10, 0, 5, 0, true)
 ON CONFLICT (code) DO NOTHING;
 
 INSERT INTO public.site_settings(key, value)
@@ -27,20 +29,57 @@ DECLARE
   );
   v_token_hash text := repeat('a', 64);
   v_res jsonb;
+  v_row record;
+  v_bad_code text;
+  v_bad_sub numeric;
   v_orders_before bigint;
   v_items_before bigint;
 BEGIN
-  -- 1. Invalid >100% coupon rejected in validate_coupon
+  -- 1. Blank, whitespace-only and NULL _code in validate_coupon return exact invalid row
+  FOREACH v_bad_code IN ARRAY ARRAY[NULL::text, '', '   '] LOOP
+    SELECT * INTO v_row FROM public.validate_coupon(v_bad_code, 10.000);
+    IF v_row.ok IS DISTINCT FROM false
+      OR v_row.reason IS DISTINCT FROM 'Invalid coupon code'
+      OR v_row.discount_type IS NOT NULL
+      OR v_row.discount_value IS NOT NULL
+      OR v_row.discount IS NOT NULL
+      OR v_row.min_order_amount IS NOT NULL
+      OR v_row.coupon_id IS NOT NULL THEN
+      RAISE EXCEPTION 'validate_coupon blank code % returned %', quote_nullable(v_bad_code), v_row;
+    END IF;
+  END LOOP;
+
+  -- 2. NaN, Infinity, -Infinity subtotals raise invalid_checkout_subtotal in both functions
+  FOREACH v_bad_sub IN ARRAY ARRAY['NaN'::numeric, 'Infinity'::numeric, '-Infinity'::numeric, -1::numeric] LOOP
+    BEGIN
+      PERFORM * FROM public.validate_coupon('CHK10', v_bad_sub);
+      RAISE EXCEPTION 'validate_coupon accepted invalid subtotal %', v_bad_sub;
+    EXCEPTION WHEN invalid_parameter_value THEN
+      IF SQLERRM IS DISTINCT FROM 'invalid_checkout_subtotal' THEN
+        RAISE EXCEPTION 'Expected invalid_checkout_subtotal, got %', SQLERRM;
+      END IF;
+    END;
+    BEGIN
+      PERFORM private.checkout_coupon_quote('CHK10', v_bad_sub);
+      RAISE EXCEPTION 'checkout_coupon_quote accepted invalid subtotal %', v_bad_sub;
+    EXCEPTION WHEN invalid_parameter_value THEN
+      IF SQLERRM IS DISTINCT FROM 'invalid_checkout_subtotal' THEN
+        RAISE EXCEPTION 'Expected invalid_checkout_subtotal, got %', SQLERRM;
+      END IF;
+    END;
+  END LOOP;
+
+  -- 3. Invalid >100% coupon rejected in validate_coupon
   IF EXISTS (SELECT 1 FROM public.validate_coupon('CHKOVER', 10.000) WHERE ok = true) THEN
     RAISE EXCEPTION 'Percent coupon > 100 was accepted';
   END IF;
 
-  -- 2. Half-up rounding check: 12.345 * 10% = 1.235
+  -- 4. Half-up rounding check: 12.345 * 10% = 1.235
   IF (SELECT discount FROM public.validate_coupon('CHK10', 12.345)) IS DISTINCT FROM 1.235 THEN
     RAISE EXCEPTION 'validate_coupon did not round half-up to 1.235';
   END IF;
 
-  -- 3. Authoritative DB pricing: client quote mismatch returns quote_changed with zero rows inserted
+  -- 5. Authoritative DB pricing: client quote mismatch returns quote_changed with zero rows inserted
   SELECT count(*) INTO v_orders_before FROM public.orders;
   SELECT count(*) INTO v_items_before FROM public.order_items;
   v_res := public.create_checkout_order(
@@ -63,7 +102,25 @@ BEGIN
     RAISE EXCEPTION 'quote_changed wrote orphan order or items';
   END IF;
 
-  -- 4. out_of_stock item rolls back atomically (zero orphan orders/items)
+  -- 6. Active coupon edit (discount_value changed, subtotal unchanged) returns coupon_changed
+  UPDATE public.coupons SET discount_value = 25 WHERE code = 'CHKEDIT';
+  v_res := public.create_checkout_order(
+    '91000000-0000-4000-8000-000000000106',
+    v_customer,
+    jsonb_build_array(jsonb_build_object('product_id', '91000000-0000-4000-8000-000000000001', 'quantity', 2)),
+    'CHKEDIT',
+    jsonb_build_object('subtotal_millis', 20000, 'discount_millis', 2000, 'total_millis', 18000),
+    v_token_hash,
+    'en'
+  );
+  IF v_res->>'status' IS DISTINCT FROM 'quote_changed'
+    OR v_res->>'reason' IS DISTINCT FROM 'coupon_changed'
+    OR (v_res->>'discount_millis')::bigint <> 5000
+    OR (v_res->>'total_millis')::bigint <> 15000 THEN
+    RAISE EXCEPTION 'Edited active coupon did not return coupon_changed: %', v_res;
+  END IF;
+
+  -- 7. out_of_stock item rolls back atomically (zero orphan orders/items)
   BEGIN
     PERFORM public.create_checkout_order(
       '91000000-0000-4000-8000-000000000102',
@@ -85,7 +142,7 @@ BEGIN
     RAISE EXCEPTION 'Failed item left orphan order or items';
   END IF;
 
-  -- 5. Zero total (100% coupon) rejected
+  -- 8. Zero total (100% coupon) rejected
   BEGIN
     PERFORM public.create_checkout_order(
       '91000000-0000-4000-8000-000000000103',
@@ -100,7 +157,7 @@ BEGIN
   EXCEPTION WHEN invalid_parameter_value THEN NULL;
   END;
 
-  -- 6. Valid order succeeds without incrementing coupon used_count before payment
+  -- 9. Valid order succeeds without incrementing coupon used_count before payment
   v_res := public.create_checkout_order(
     '91000000-0000-4000-8000-000000000104',
     v_customer,
@@ -118,7 +175,7 @@ BEGIN
     RAISE EXCEPTION 'Coupon was consumed before payment verification';
   END IF;
 
-  -- 7. HOLD enforcement blocks create_checkout_order
+  -- 10. HOLD enforcement blocks create_checkout_order
   UPDATE public.site_settings SET value = '{"shoppingEnabled":true,"checkoutEnabled":false}'::jsonb
     WHERE key = 'ecommerce_mode';
   BEGIN

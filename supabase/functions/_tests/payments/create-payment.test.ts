@@ -1,6 +1,6 @@
 import { assertEquals, assertExists, assertThrows } from "jsr:@std/assert@1.0.19";
 import { createClient } from "npm:@supabase/supabase-js@2";
-import { MyFatoorahError } from "../../_shared/myfatoorah.ts";
+import { MyFatoorahError, myfatoorahRequest } from "../../_shared/myfatoorah.ts";
 import {
   BodySchema,
   buildHostedPaymentRequest,
@@ -275,4 +275,72 @@ Deno.test("handleCreatePayment maps claim states already_paid, order_cancelled, 
     assertExists(json.error.code);
     assertEquals(json.error.code, c.code);
   }
+}));
+
+Deno.test("HTTP 408 from myfatoorahRequest classifies as uncertain, returns 503 and records outcome_unknown", withEnv(DEFAULT_ENV, async () => {
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = async () => new Response(JSON.stringify({ IsSuccess: false, Message: "Request Timeout" }), { status: 408 });
+  try {
+    const recorded: Record<string, unknown>[] = [];
+    const admin = makeAdmin({
+      authUserId: OWNER_ID,
+      order: { id: ORDER_ID, user_id: OWNER_ID, total: 10, customer_name: "Buyer", customer_email: "b@example.test" },
+      onRpc: (name, body) => {
+        if (name === "checkout_claim_payment") {
+          return {
+            state: "created",
+            attempt_id: ATTEMPT_ID,
+            idempotency_key: `mf:checkout:${ATTEMPT_ID}`,
+            request_payload: { Order: { Amount: 10, Currency: "KWD" } },
+          };
+        }
+        if (name === "checkout_record_payment_error") {
+          recorded.push(body);
+          return { ok: true };
+        }
+        return null;
+      },
+    });
+    const res = await handleCreatePayment(makeReq({ order_id: ORDER_ID }, "jwt"), {
+      admin,
+      providerRequest: myfatoorahRequest,
+    });
+    assertEquals(res.status, 503);
+    assertEquals((await res.json()).error.code, "payment_gateway_unreachable");
+    assertEquals(recorded.length, 1);
+    assertEquals(recorded[0].p_error_class, "outcome_unknown");
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+}));
+
+Deno.test("missing invoice/URL in provider answer records outcome_unknown exactly once", withEnv(DEFAULT_ENV, async () => {
+  const recorded: Record<string, unknown>[] = [];
+  const admin = makeAdmin({
+    authUserId: OWNER_ID,
+    order: { id: ORDER_ID, user_id: OWNER_ID, total: 10, customer_name: "Buyer", customer_email: "b@example.test" },
+    onRpc: (name, body) => {
+      if (name === "checkout_claim_payment") {
+        return {
+          state: "created",
+          attempt_id: ATTEMPT_ID,
+          idempotency_key: `mf:checkout:${ATTEMPT_ID}`,
+          request_payload: { Order: { Amount: 10, Currency: "KWD" } },
+        };
+      }
+      if (name === "checkout_record_payment_error") {
+        recorded.push(body);
+        return { ok: true };
+      }
+      return null;
+    },
+  });
+  const res = await handleCreatePayment(makeReq({ order_id: ORDER_ID }, "jwt"), {
+    admin,
+    providerRequest: async () => ({ IsSuccess: true, Message: "ok", Data: { InvoiceId: "inv-77" } }) as never,
+  });
+  assertEquals(res.status, 503);
+  assertEquals((await res.json()).error.code, "payment_gateway_unreachable");
+  assertEquals(recorded.length, 1);
+  assertEquals(recorded[0].p_error_class, "outcome_unknown");
 }));

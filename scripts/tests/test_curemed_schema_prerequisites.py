@@ -53,7 +53,10 @@ class SchemaPrerequisiteTests(unittest.TestCase):
             [(item["ordinal"], item["filename"]) for item in self.items[-1:]],
             [(38, "20261222000100_atomic_checkout_and_coupon_settlement.sql")],
         )
-        self.assertEqual(checks.INVENTORY_SHA256, "76e0f26eb102293b8917183d7008f778ff501545ee74cc83199e656d29f776f3")
+        self.assertEqual(self.items[-1]["bytes"], 68891)
+        self.assertEqual(self.items[-1]["gitBlob"], "eedef92e7045dc2190985d95003ba52fd1adbf2a")
+        self.assertEqual(self.items[-1]["sha256GitBytes"], "8e856a8047dc98e8868226721f813d55a8ead0ea3e0b97b550170b860e07add4")
+        self.assertEqual(checks.INVENTORY_SHA256, "ea2c4deea7969e6a1106e7721b7e027dd15b3e6313dd99962ac411146d1358b0")
 
     def test_shipa_sandbox_manifest_uses_current_inventory_without_studio_functions(self):
         self.manifest = json.loads((ROOT / "ops/shipa-sync.sandbox.manifest.example.json").read_bytes())

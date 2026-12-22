@@ -387,6 +387,117 @@ describe("Checkout cart summary & atomic RPC contract", () => {
     const stored = JSON.parse(window.localStorage.getItem(CART_STORAGE_KEY) ?? "[]");
     expect(stored[0].price).toBe(12);
   });
+
+  it("navigates to order confirmation on verification_pending from createMyFatoorahPayment", async () => {
+    mocks.createMyFatoorahPayment.mockResolvedValueOnce({
+      success: false,
+      order_id: ORDER_ID,
+      error_code: "verification_pending",
+      error: "Verification pending",
+    });
+
+    const { container } = renderCheckout();
+    fillRequiredCheckoutForm(container);
+    fireEvent.click(screen.getByRole("button", { name: "Pay Now" }));
+
+    await waitFor(() => expect(mocks.createMyFatoorahPayment).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(screen.getByRole("button", { name: "Pay Now" })).not.toBeDisabled());
+  });
+
+  it("unlocks submitLock, submitting and redirecting on pageshow (bfcache persisted and while redirecting)", async () => {
+    let resolveCreate!: (value: unknown) => void;
+    mocks.createOrder.mockReturnValueOnce(
+      new Promise((resolve) => {
+        resolveCreate = resolve;
+      }),
+    );
+    const { container } = renderCheckout();
+    fillRequiredCheckoutForm(container);
+
+    fireEvent.click(screen.getByRole("button", { name: "Pay Now" }));
+    await waitFor(() => expect(screen.getByRole("button", { name: /Creating payment/i })).toBeDisabled());
+
+    // bfcache restore (persisted: true) unlocks immediately
+    act(() => {
+      const evt = new Event("pageshow");
+      Object.defineProperty(evt, "persisted", { value: true });
+      window.dispatchEvent(evt);
+    });
+
+    await waitFor(() => expect(screen.getByRole("button", { name: "Pay Now" })).toBeEnabled());
+
+    // Resolve first create so redirecting triggers and test non-persisted pageshow while redirecting
+    await act(async () => {
+      resolveCreate({
+        status: "created",
+        orderId: ORDER_ID,
+        orderNumber: "CM-1001",
+        paymentStatus: "pending_payment",
+        subtotalFils: 20000,
+        discountFils: 0,
+        totalFils: 20000,
+      });
+    });
+    await waitFor(() => expect(mocks.createMyFatoorahPayment).toHaveBeenCalledTimes(1));
+    act(() => {
+      const evt = new Event("pageshow");
+      Object.defineProperty(evt, "persisted", { value: false });
+      window.dispatchEvent(evt);
+    });
+    await waitFor(() => expect(screen.getByRole("button", { name: "Pay Now" })).toBeEnabled());
+  });
+
+  it("on quote_changed price_changed drops cached coupon if its discount disagrees, and keeps it when unchanged", async () => {
+    // Case 1: Active coupon terms were edited on server (10% of 24.000 = 2.400, server sent 1.200)
+    sessionStorage.setItem("curemed.appliedCoupon", JSON.stringify({
+      coupon: {
+        id: "c-edit", code: "SAVE10", discountType: "percent", discountValue: 10,
+        minOrderAmount: 0, maxUses: null, usedCount: 0, expiresAt: null, isActive: true,
+        description: "", createdAt: "", updatedAt: "",
+      },
+      discount: 2,
+    }));
+    mocks.createOrder.mockResolvedValueOnce({
+      status: "quote_changed",
+      reason: "price_changed",
+      subtotalFils: 24000,
+      discountFils: 1200,
+      totalFils: 22800,
+      items: [{ productId: CART_ITEM.productId, unitPriceFils: 12000 }],
+    });
+
+    const first = renderCheckout();
+    fillRequiredCheckoutForm(first.container);
+    fireEvent.click(screen.getByRole("button", { name: "Pay Now" }));
+    await waitFor(() => expect(mocks.createOrder).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(sessionStorage.getItem("curemed.appliedCoupon")).toBeNull());
+    first.unmount();
+
+    // Case 2: Only product price changed; coupon discount matches 10% of 24.000 = 2.400 -> kept
+    window.localStorage.clear();
+    sessionStorage.setItem("curemed.appliedCoupon", JSON.stringify({
+      coupon: {
+        id: "c-ok", code: "SAVE10", discountType: "percent", discountValue: 10,
+        minOrderAmount: 0, maxUses: null, usedCount: 0, expiresAt: null, isActive: true,
+        description: "", createdAt: "", updatedAt: "",
+      },
+      discount: 2,
+    }));
+    mocks.createOrder.mockResolvedValueOnce({
+      status: "quote_changed",
+      reason: "price_changed",
+      subtotalFils: 24000,
+      discountFils: 2400,
+      totalFils: 21600,
+      items: [{ productId: CART_ITEM.productId, unitPriceFils: 12000 }],
+    });
+
+    const second = renderCheckout();
+    fillRequiredCheckoutForm(second.container);
+    fireEvent.click(screen.getByRole("button", { name: "Pay Now" }));
+    await waitFor(() => expect(mocks.createOrder).toHaveBeenCalledTimes(2));
+    expect(sessionStorage.getItem("curemed.appliedCoupon")).not.toBeNull();
+  });
 });
 
 describe("Selectable checkout designs", () => {

@@ -146,4 +146,66 @@ describe("checkoutSession", () => {
     expect(cartMatchesItems([{ productId: "p1", quantity: 2 }], [{ productId: "p1", quantity: 2 }, { productId: "p2", quantity: 1 }])).toBe(false);
     expect(cartMatchesItems([], [])).toBe(true);
   });
+
+  it("binds customerId on CheckoutSession and rotates key, token and createdAt when shopper changes", async () => {
+    const fpGuest = await checkoutFingerprint({ ...BASE_INPUT, customerId: null });
+    const fpUserA = await checkoutFingerprint({ ...BASE_INPUT, customerId: "user-a" });
+    const fpUserB = await checkoutFingerprint({ ...BASE_INPUT, customerId: "user-b" });
+
+    // Guest (null) -> User A
+    vi.useFakeTimers();
+    try {
+      vi.setSystemTime(new Date("2026-12-22T10:00:00Z"));
+      const guest = resolveCheckoutSession(fpGuest, null);
+      expect(guest.customerId).toBeNull();
+
+      vi.setSystemTime(new Date("2026-12-22T10:05:00Z"));
+      const userA = resolveCheckoutSession(fpUserA, "user-a");
+      expect(userA.customerId).toBe("user-a");
+      expect(userA.checkoutKey).not.toBe(guest.checkoutKey);
+      expect(userA.guestToken).not.toBe(guest.guestToken);
+      expect(userA.createdAt).toBeGreaterThan(guest.createdAt);
+
+      // User A -> User B
+      vi.setSystemTime(new Date("2026-12-22T10:10:00Z"));
+      const userB = resolveCheckoutSession(fpUserB, "user-b");
+      expect(userB.customerId).toBe("user-b");
+      expect(userB.checkoutKey).not.toBe(userA.checkoutKey);
+      expect(userB.guestToken).not.toBe(userA.guestToken);
+      expect(userB.createdAt).toBeGreaterThan(userA.createdAt);
+
+      // User B -> Guest (null)
+      vi.setSystemTime(new Date("2026-12-22T10:15:00Z"));
+      const guestAgain = resolveCheckoutSession(fpGuest, null);
+      expect(guestAgain.customerId).toBeNull();
+      expect(guestAgain.checkoutKey).not.toBe(userB.checkoutKey);
+      expect(guestAgain.guestToken).not.toBe(userB.guestToken);
+      expect(guestAgain.createdAt).toBeGreaterThan(userB.createdAt);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("hides pendingOrderFor when customerId differs from the stored session", async () => {
+    const fpUserA = await checkoutFingerprint({ ...BASE_INPUT, customerId: "user-a" });
+    const session = resolveCheckoutSession(fpUserA, "user-a");
+    rememberCheckoutOrder(session, "order-user-a");
+
+    expect(pendingOrderFor(fpUserA, "user-a")).toBe("order-user-a");
+    expect(pendingOrderFor(fpUserA, null)).toBeNull();
+    expect(pendingOrderFor(fpUserA, "user-b")).toBeNull();
+  });
+
+  it("rejects legacy stored sessions missing customerId", () => {
+    window.sessionStorage.setItem(
+      "curemed.checkout.session.v1",
+      JSON.stringify({
+        checkoutKey: "11111111-1111-4111-8111-111111111111",
+        fingerprint: "a".repeat(64),
+        guestToken: "legacy-guest-token-123456",
+        createdAt: Date.now(),
+      }),
+    );
+    expect(loadCheckoutSession()).toBeNull();
+  });
 });

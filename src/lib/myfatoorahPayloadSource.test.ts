@@ -28,7 +28,7 @@ describe("create-myfatoorah-payment deployed payload", () => {
     expect(handlerSource).not.toMatch(/PaymentMethod\s*:/);
   });
 
-  it("webhook and callback use composite event_reference with ignoreDuplicates: true", () => {
+  it("webhook and callback insert payment_events with composite event_reference and tolerate 23505 (no upsert)", () => {
     const webhookSrc = readFileSync(
       join(process.cwd(), "supabase/functions/myfatoorah-webhook/index.ts"),
       "utf8",
@@ -39,11 +39,17 @@ describe("create-myfatoorah-payment deployed payload", () => {
     );
 
     expect(webhookSrc).toContain('webhook:${eventInfo.Reference}:${d.paymentId ?? ""}:${providerStatus}');
-    expect(webhookSrc).toContain("ignoreDuplicates: true");
+    expect(webhookSrc).toContain('from("payment_events").insert(');
+    expect(webhookSrc).toContain('eventError.code !== "23505"');
+    expect(webhookSrc).not.toContain(".upsert(");
+    expect(webhookSrc).not.toContain("ignoreDuplicates");
     expect(webhookSrc).toContain("receipt !== null && receipt?.handled !== false");
 
     expect(callbackSrc).toContain("callback:${payment_id}:${result.mapped.providerStatus}");
-    expect(callbackSrc).toContain("ignoreDuplicates: true");
+    expect(callbackSrc).toContain('from("payment_events").insert(');
+    expect(callbackSrc).toContain('eventError.code !== "23505"');
+    expect(callbackSrc).not.toContain(".upsert(");
+    expect(callbackSrc).not.toContain("ignoreDuplicates");
     expect(callbackSrc).toContain("const finalStatus = result.paymentStatus;");
   });
 });
