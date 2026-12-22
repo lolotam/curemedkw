@@ -13,9 +13,9 @@ import { useCartCoupon } from "@/lib/useCartCoupon";
 export default function Cart() {
   const setting = useSiteSetting<unknown>(PAGE_STYLE_KEYS.cart, "default");
   const { showCart, canCheckout, mode } = useEcommerceGates();
-  const { subtotal } = useCart();
+  const { subtotalFils } = useCart();
   const { t, lang } = useI18n();
-  const { applied, discount, total, updateCoupon } = useCartCoupon(subtotal);
+  const { applied, discountFils, totalFils, updateCoupon } = useCartCoupon(subtotalFils);
 
   if (!showCart) return <Navigate to="/curemed" replace />;
   if (setting.isPending) return <SiteLayout><div role="status" className="min-h-80 animate-pulse bg-muted" /></SiteLayout>;
@@ -23,16 +23,17 @@ export default function Cart() {
   if (design === "default") return <Navigate to="/checkout" replace />;
 
   return (
-    <OrderLayout design={design} page="cart" total={total}>
+    <OrderLayout design={design} page="cart" totalFils={totalFils}>
       <div className="order-grid">
         <OrderItems />
         <OrderSummary
           cart
-          discount={discount}
-          total={total}
+          discountFils={discountFils}
+          totalFils={totalFils}
           coupon={
             <CouponInput
-              subtotal={subtotal}
+              subtotalFils={subtotalFils}
+              discountFils={discountFils}
               applied={applied}
               onApply={updateCoupon}
               onRemove={() => updateCoupon(null)}

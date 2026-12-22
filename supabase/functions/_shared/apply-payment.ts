@@ -50,6 +50,12 @@ export interface ApplyResult {
   orderId: string;
   alreadyPaid: boolean;
   changed: boolean;
+  /**
+   * The order's payment status as the shared payment owner left it. This, not
+   * the mapped provider answer, is the order's status: the owner keeps `paid`
+   * whatever a later provider answer says.
+   */
+  paymentStatus: string;
 }
 
 /**
@@ -67,7 +73,13 @@ export async function applyPaymentToOrder(
   if (!receipt) throw new Error("payment_receipt_missing");
   const alreadyPaid = orderRow.payment_status === "paid";
   if (receipt.payment_status === "paid") await dispatchOrderNotifications(admin, orderRow.id);
-  return { mapped, orderId: orderRow.id, alreadyPaid, changed: receipt.changed === true };
+  return {
+    mapped,
+    orderId: orderRow.id,
+    alreadyPaid,
+    changed: receipt.changed === true,
+    paymentStatus: String(receipt.payment_status),
+  };
 }
 
 export { dispatchOrderNotifications };

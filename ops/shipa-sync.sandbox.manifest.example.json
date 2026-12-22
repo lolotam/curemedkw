@@ -55,7 +55,7 @@
     "shipa-webhook"
   ],
   "schemaPrerequisites": {
-    "inventory": "docs/releases/curemed-schema-20261219c.json"
+    "inventory": "docs/releases/curemed-schema-20261222.json"
   },
   "defaults": {},
   "smokeTests": []

@@ -107,15 +107,20 @@ export function getGuestToken(orderId: string): string | null {
   }
 }
 
+/**
+ * Asks for the hosted MyFatoorah payment page of an order. The shopper picks
+ * the method there, so none is sent: one invoice serves every method, and
+ * changing the mind never forks the invoice.
+ */
 export async function createMyFatoorahPayment(
   orderId: string,
-  method: OnlinePaymentMethod,
+  method?: OnlinePaymentMethod | null,
   paymentSessionToken?: string | null,
 ): Promise<CreatePaymentResult> {
   const { data, error } = await supabase.functions.invoke("create-myfatoorah-payment", {
     body: {
       order_id: orderId,
-      payment_method: method,
+      ...(method ? { payment_method: method } : {}),
       ...(paymentSessionToken ? { payment_session_token: paymentSessionToken } : {}),
     },
   });

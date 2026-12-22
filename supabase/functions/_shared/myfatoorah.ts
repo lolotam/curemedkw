@@ -9,6 +9,21 @@ export interface MyFatoorahConfig {
   mode: string;
 }
 
+/**
+ * Hosted invoice lifetime in minutes (`MYFATOORAH_PAYMENT_EXPIRY_MINUTES`).
+ * Null keeps the MyFatoorah account default. Read only where an invoice is
+ * created: a bad value must not take the webhook or the status check down.
+ */
+export function readPaymentExpiryMinutes(): number | null {
+  const raw = (Deno.env.get("MYFATOORAH_PAYMENT_EXPIRY_MINUTES") ?? "").trim();
+  if (!raw) return null;
+  const minutes = Number(raw);
+  if (!Number.isInteger(minutes) || minutes < 5 || minutes > 1440) {
+    throw new Error("MYFATOORAH_PAYMENT_EXPIRY_MINUTES must be an integer between 5 and 1440");
+  }
+  return minutes;
+}
+
 export function getMyFatoorahConfig(): MyFatoorahConfig {
   const token = Deno.env.get("MYFATOORAH_TOKEN") ?? "";
   const baseUrl = (Deno.env.get("MYFATOORAH_BASE_URL") ?? "https://apitest.myfatoorah.com")
@@ -32,13 +47,36 @@ export interface MyFatoorahResult<T> {
   Data: T;
 }
 
+/**
+ * How a failed provider call must be treated by a payment writer:
+ * - `rejected`: MyFatoorah answered and nothing was created, so the caller may start a new attempt.
+ * - `uncertain`: the outcome is unknown (timeout, network failure, server error), so the
+ *   original request must be replayed under the same Idempotency-Key instead.
+ */
+export type MyFatoorahErrorKind = "rejected" | "uncertain";
+
 export class MyFatoorahError extends Error {
   validationErrors?: unknown;
-  constructor(message: string, validationErrors?: unknown) {
+  /** Defaults to `uncertain`: an unknown outcome is never assumed to be safe to repeat. */
+  kind: MyFatoorahErrorKind;
+  status?: number;
+  constructor(
+    message: string,
+    validationErrors?: unknown,
+    kind: MyFatoorahErrorKind = "uncertain",
+    status?: number,
+  ) {
     super(message);
     this.name = "MyFatoorahError";
     this.validationErrors = validationErrors;
+    this.kind = kind;
+    this.status = status;
   }
+}
+
+/** A 5xx (or a conflict) never proves that the provider refused the request. */
+function classifyStatus(status: number): MyFatoorahErrorKind {
+  return status >= 500 || status === 409 ? "uncertain" : "rejected";
 }
 
 /**
@@ -78,13 +116,17 @@ export async function myfatoorahRequest<T>(
     try {
       parsed = JSON.parse(text);
     } catch {
+      // A non-JSON 2xx answer says nothing about what the provider did.
       throw new MyFatoorahError(
         `MyFatoorah returned a non-JSON response (HTTP ${res.status})`,
+        null,
+        res.status >= 200 && res.status < 300 ? "uncertain" : classifyStatus(res.status),
+        res.status,
       );
     }
-    if (!res.ok || parsed.IsSuccess === false) {
+    if (!res.ok || parsed?.IsSuccess === false) {
       const msg = parsed?.Message || `MyFatoorah request failed (HTTP ${res.status})`;
-      throw new MyFatoorahError(msg, parsed?.ValidationErrors ?? null);
+      throw new MyFatoorahError(msg, parsed?.ValidationErrors ?? null, classifyStatus(res.status), res.status);
     }
     return parsed;
   } catch (err) {
@@ -96,4 +138,9 @@ export async function myfatoorahRequest<T>(
   } finally {
     clearTimeout(timeout);
   }
+}
+
+/** Fixed UTC instant for a hosted invoice, in the format MyFatoorah v3 expects. */
+export function paymentExpiryUtc(minutes: number, now: Date = new Date()): string {
+  return new Date(now.getTime() + minutes * 60_000).toISOString().replace(/\.\d{3}Z$/, "Z");
 }

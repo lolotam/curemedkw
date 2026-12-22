@@ -5,6 +5,9 @@ import { Button } from "@/components/ui/button";
 import { SiteLayout } from "@/components/site/SiteLayout";
 import { useI18n } from "@/lib/i18n";
 import { verifyMyFatoorahPayment, getGuestToken, type VerifyPaymentResult } from "@/lib/payment";
+import { fetchCheckoutConfirmation } from "@/lib/db";
+import { cartMatchesItems, clearCheckoutSession, takePendingCart } from "@/lib/checkoutSession";
+import { saveCoupon } from "@/lib/useCartCoupon";
 import { ColorfulHeroBg, GlowCard, Icon3D, Reveal } from "@/components/site/ColorfulFx";
 import { cn } from "@/lib/utils";
 import { useCart } from "@/lib/cart";
@@ -15,13 +18,36 @@ export default function PaymentCallback() {
   const { t } = useI18n();
   const [params] = useSearchParams();
   const navigate = useNavigate();
-  const { clear } = useCart();
+  const { items, clear } = useCart();
   const [state, setState] = useState<State>("verifying");
   const [result, setResult] = useState<VerifyPaymentResult | null>(null);
   const ran = useRef(false);
+  // Read after the verify call, without restarting it when the cart changes.
+  const cartNow = useRef(items);
+  cartNow.current = items;
 
   const paymentId = params.get("paymentId") || params.get("payment_id");
   const orderId = params.get("order_id");
+
+  // A paid order finishes its checkout: the session and the coupon go, and the
+  // cart goes only when it still holds exactly what was paid for. A cart
+  // changed since (an item added, a quantity edited) is never wiped.
+  const finishPaidOrder = async (paidOrderId: string) => {
+    // The confirmation page keeps needing the guest token: it is retained.
+    clearCheckoutSession();
+    saveCoupon(null);
+    const snapshot = takePendingCart(paidOrderId);
+    let paidItems = snapshot?.items ?? null;
+    if (!paidItems) {
+      try {
+        const confirmation = await fetchCheckoutConfirmation(paidOrderId, getGuestToken(paidOrderId));
+        paidItems = confirmation?.items.map((i) => ({ productId: i.productId ?? "", quantity: i.quantity })) ?? null;
+      } catch {
+        paidItems = null; // Unproven cart: left untouched.
+      }
+    }
+    if (paidItems && cartMatchesItems(cartNow.current, paidItems)) clear();
+  };
 
   useEffect(() => {
     if (ran.current) return;
@@ -35,13 +61,18 @@ export default function PaymentCallback() {
       const res = await verifyMyFatoorahPayment(paymentId, orderId, guestToken);
       setResult(res);
       if (res.payment_status === "paid") {
-        clear();
+        const paidOrderId = res.order_id || orderId;
+        if (paidOrderId) await finishPaidOrder(paidOrderId);
         setState("success");
       } else if (res.payment_status === "pending_status_update" || res.payment_status === "pending_payment")
         setState("pending");
       else setState("failed");
+      // An unpaid or unconfirmed order keeps its cart, coupon and checkout
+      // session, so "retry" continues the same order instead of adding one.
     })();
-  }, [clear, paymentId, orderId]);
+    // Runs once per callback.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [paymentId, orderId]);
 
   const config = {
     verifying: { icon: Loader2, variant: "sky" as const, title: t("payment.verifying"), desc: "" },

@@ -203,6 +203,7 @@ export const qk = {
   adminReviews: ["product_reviews", "admin"] as const,
   orders: ["orders"] as const,
   order: (id: string) => ["orders", id] as const,
+  checkoutConfirmation: (id: string) => ["checkout-confirmation", id] as const,
   profile: (id: string) => ["profile", id] as const,
   myOrders: (uid: string) => ["orders", "mine", uid] as const,
   myNotifications: (uid: string) => ["notifications", "mine", uid] as const,
@@ -1665,10 +1666,10 @@ const rowToOrderItem = (r: any): OrderItem => ({
   lineTotal: Number(r.line_total),
 });
 
-export interface CreateOrderInput {
-  customerName: string;
-  customerEmail: string;
-  customerPhone: string;
+export interface CreateOrderCustomer {
+  name: string;
+  email: string;
+  phone: string;
   country: string;
   governorate: string;
   city: string;
@@ -1676,102 +1677,247 @@ export interface CreateOrderInput {
   block: string;
   street: string;
   building: string;
-  addressLine?: string;
-  notes?: string;
-  paymentMethod: PaymentMethod;
+  addressLine: string;
+  notes: string;
+}
+
+export interface CreateOrderInput {
+  /** One key per confirmed checkout request; see src/lib/checkoutSession.ts. */
+  checkoutKey: string;
+  customer: CreateOrderCustomer;
+  /** Products and quantities only. The server prices the order from the catalog. */
+  items: Array<{ productId: string; quantity: number }>;
   couponCode?: string | null;
-  discountAmount?: number;
-  /** SHA-256 hash of the guest payment session token (online payments only). */
+  /** The totals the shopper confirmed, in integer fils. */
+  expectedQuote: { subtotalFils: number; discountFils: number; totalFils: number };
+  /** SHA-256 of the guest payment session token; the raw token never leaves the browser. */
   paymentSessionTokenHash?: string | null;
   /** The storefront language at checkout; order WhatsApp messages can follow it. */
   language: "ar" | "en";
-  items: Array<{
-    productId: string;
-    productName: string;
-    productImage: string;
-    brand: string;
-    quantity: number;
-    unitPrice: number;
-  }>;
 }
 
+export type CreateOrderStatus = "created" | "reused" | "quote_changed" | "previous_order_open";
+
+export interface CreateOrderResult {
+  /**
+   * - `created`: a new order.
+   * - `reused`: the unpaid order for this exact request is used again.
+   * - `quote_changed`: nothing was ordered; `reason` says why the totals moved.
+   * - `previous_order_open`: this cart was already ordered and paid or is being verified.
+   */
+  status: CreateOrderStatus;
+  orderId?: string;
+  orderNumber?: string;
+  paymentStatus?: PaymentStatus;
+  /** Totals in integer fils: the order's, or the ones to confirm for `quote_changed`. */
+  subtotalFils: number;
+  discountFils: number;
+  totalFils: number;
+  reason?: "price_changed" | "coupon_changed";
+  /** Current catalog unit prices in fils (`quote_changed` only). */
+  items?: Array<{ productId: string; unitPriceFils: number }>;
+}
+
+/** The server refused the order. `code` is its stable reason, e.g. `checkout_key_conflict`. */
+export class CheckoutOrderError extends Error {
+  code: string;
+  constructor(code: string) {
+    super(code);
+    this.name = "CheckoutOrderError";
+    this.code = code;
+  }
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function recordFils(value: unknown): number {
+  return typeof value === "number" && Number.isFinite(value) ? value : 0;
+}
+
+function recordText(value: unknown): string | undefined {
+  return typeof value === "string" && value ? value : undefined;
+}
+
+function toCreateOrderResult(row: unknown): CreateOrderResult {
+  const r = isRecord(row) ? row : {};
+  const reason = r.reason === "price_changed" || r.reason === "coupon_changed" ? r.reason : undefined;
+  const items = Array.isArray(r.items) ? r.items : [];
+  const status = r.status;
+  return {
+    status: status === "created" || status === "reused" || status === "quote_changed" || status === "previous_order_open"
+      ? status
+      : "quote_changed",
+    orderId: recordText(r.order_id),
+    orderNumber: recordText(r.order_number),
+    paymentStatus: recordText(r.payment_status) as PaymentStatus | undefined,
+    subtotalFils: recordFils(r.subtotal_millis),
+    discountFils: recordFils(r.discount_millis),
+    totalFils: recordFils(r.total_millis),
+    reason,
+    items: status === "quote_changed"
+      ? items.filter(isRecord).map((i) => ({
+        productId: String(i.product_id ?? ""),
+        unitPriceFils: recordFils(i.unit_price_millis),
+      }))
+      : undefined,
+  };
+}
+
+/**
+ * Places an order with one server call (`create_checkout_order`). The server
+ * prices the order, quotes the coupon, and inserts the order, its items and
+ * the checkout session in one transaction, so no order is ever half-written
+ * and no client price or discount is trusted.
+ */
 export function useCreateOrder() {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: async (input: CreateOrderInput) => {
-      const subtotal = input.items.reduce((s, i) => s + i.unitPrice * i.quantity, 0);
-      const discount = input.discountAmount ?? 0;
-      const total = Math.max(0, subtotal - discount);
-      const { data: userData } = await supabase.auth.getUser();
-      const { data: orderRow, error } = await supabase
-        .from("orders")
-        .insert({
-          user_id: userData?.user?.id ?? null,
-          customer_name: input.customerName,
-          customer_email: input.customerEmail,
-          customer_phone: input.customerPhone,
-          country: input.country,
-          governorate: input.governorate,
-          city: input.city,
-          area: input.area,
-          block: input.block,
-          street: input.street,
-          building: input.building,
-          address_line: input.addressLine ?? "",
-          notes: input.notes ?? "",
-          subtotal,
-          discount_amount: discount,
-          total,
-          coupon_code: input.couponCode ?? null,
-          payment_method: input.paymentMethod,
-          payment_session_token_hash: input.paymentSessionTokenHash ?? null,
-          language: input.language,
-        } as any)
-        .select("*")
-        .single();
-      if (error) throw error;
-      const order = rowToOrder(orderRow);
-      const itemRows = input.items.map((i) => ({
-        order_id: order.id,
-        product_id: i.productId,
-        product_name_snapshot: i.productName,
-        product_image_snapshot: i.productImage,
-        brand_snapshot: i.brand,
-        quantity: i.quantity,
-        unit_price: i.unitPrice,
-        line_total: i.unitPrice * i.quantity,
-      }));
-      if (itemRows.length) {
-        const { error: itemErr } = await supabase.from("order_items").insert(itemRows);
-        if (itemErr) throw itemErr;
+    mutationFn: async (input: CreateOrderInput): Promise<CreateOrderResult> => {
+      const c = input.customer;
+      const { data, error } = await supabase.rpc("create_checkout_order", {
+        p_checkout_key: input.checkoutKey,
+        p_customer: {
+          name: c.name,
+          email: c.email,
+          phone: c.phone,
+          country: c.country,
+          governorate: c.governorate,
+          city: c.city,
+          area: c.area,
+          block: c.block,
+          street: c.street,
+          building: c.building,
+          address_line: c.addressLine,
+          notes: c.notes,
+        },
+        p_items: input.items.map((i) => ({ product_id: i.productId, quantity: i.quantity })),
+        p_coupon_code: input.couponCode ?? null,
+        p_expected_quote: {
+          subtotal_millis: input.expectedQuote.subtotalFils,
+          discount_millis: input.expectedQuote.discountFils,
+          total_millis: input.expectedQuote.totalFils,
+        },
+        p_payment_session_token_hash: input.paymentSessionTokenHash ?? null,
+        p_language: input.language,
+      });
+      if (error) {
+        // The server's own refusals are stable snake_case codes.
+        const message = (error.message ?? "").trim();
+        throw new CheckoutOrderError(/^[a-z_]+$/.test(message) ? message : "checkout_unavailable");
       }
-      // Best-effort: bump coupon usage via SECURITY DEFINER RPC.
-      if (input.couponCode) {
-        try {
-          await supabase.rpc("increment_coupon_usage", { _code: input.couponCode });
-        } catch {/* ignore */}
-      }
-
-      if (userData?.user?.id) {
-        try {
-          await supabase.from("notifications").insert({
-            user_id: userData.user.id,
-            title: `Order #${order.orderNumber} placed`,
-            body: `Thank you! We received your order and will contact you shortly.`,
-            type: "order",
-            link: `/order-confirmation/${order.id}`,
-          });
-        } catch {/* ignore */}
-      }
-      return order;
+      return toCreateOrderResult(data);
     },
-    onSuccess: (order, vars) => {
+    onSuccess: (result, vars) => {
       qc.invalidateQueries({ queryKey: qk.orders });
-      logOperation({ category: "order", operation: "order_created", status: "success", metadata: { order_number: order.orderNumber, total: order.total, payment_method: vars.paymentMethod, items_count: vars.items.length } });
+      logOperation({
+        category: "order",
+        operation: result.status === "quote_changed" ? "checkout_quote_changed" : "order_created",
+        status: result.status === "quote_changed" ? "info" : "success",
+        metadata: {
+          checkout_status: result.status,
+          reason: result.reason,
+          order_number: result.orderNumber,
+          total: result.totalFils / 1000,
+          payment_method: "pay_by_link",
+          items_count: vars.items.length,
+        },
+      });
     },
     onError: (err, vars) => {
-      logOperation({ category: "order", operation: "order_created", status: "failed", errorMessage: (err as Error).message, metadata: { payment_method: vars.paymentMethod } });
+      logOperation({
+        category: "order",
+        operation: "order_created",
+        status: "failed",
+        errorMessage: (err as Error).message,
+        metadata: { payment_method: "pay_by_link", items_count: vars.items.length },
+      });
     },
+  });
+}
+
+export interface CheckoutConfirmationItem {
+  productId: string | null;
+  name: string;
+  image: string;
+  brand: string;
+  quantity: number;
+  unitPriceFils: number;
+  lineTotalFils: number;
+}
+
+/** What the confirmation page shows. Carries no address and no token. */
+export interface CheckoutConfirmation {
+  orderId: string;
+  orderNumber: string;
+  paymentStatus: PaymentStatus;
+  orderStatus: OrderStatus;
+  paymentMethod: "cod" | "online";
+  paymentOnlineMethod: string | null;
+  currency: string;
+  subtotalFils: number;
+  discountFils: number;
+  totalFils: number;
+  couponCode: string | null;
+  language: "ar" | "en";
+  createdAt: string;
+  paidAt: string | null;
+  items: CheckoutConfirmationItem[];
+}
+
+function toCheckoutConfirmation(row: unknown): CheckoutConfirmation | null {
+  if (!isRecord(row) || typeof row.order_id !== "string") return null;
+  const items = Array.isArray(row.items) ? row.items : [];
+  return {
+    orderId: row.order_id,
+    orderNumber: String(row.order_number ?? ""),
+    paymentStatus: String(row.payment_status ?? "") as PaymentStatus,
+    orderStatus: String(row.order_status ?? "") as OrderStatus,
+    paymentMethod: row.payment_method === "cod" ? "cod" : "online",
+    paymentOnlineMethod: recordText(row.payment_online_method) ?? null,
+    currency: String(row.currency ?? "KWD"),
+    subtotalFils: recordFils(row.subtotal_millis),
+    discountFils: recordFils(row.discount_millis),
+    totalFils: recordFils(row.total_millis),
+    couponCode: recordText(row.coupon_code) ?? null,
+    language: row.language === "ar" ? "ar" : "en",
+    createdAt: String(row.created_at ?? ""),
+    paidAt: recordText(row.paid_at) ?? null,
+    items: items.filter(isRecord).map((i) => ({
+      productId: recordText(i.product_id) ?? null,
+      name: String(i.name ?? ""),
+      image: String(i.image ?? ""),
+      brand: String(i.brand ?? ""),
+      quantity: recordFils(i.quantity),
+      unitPriceFils: recordFils(i.unit_price_millis),
+      lineTotalFils: recordFils(i.line_total_millis),
+    })),
+  };
+}
+
+/**
+ * Reads an order for its confirmation page: the registered owner, an admin, or
+ * a guest presenting the order's payment session token. Returns null when the
+ * order does not exist or the caller may not see it.
+ */
+export async function fetchCheckoutConfirmation(
+  orderId: string,
+  paymentSessionToken?: string | null,
+): Promise<CheckoutConfirmation | null> {
+  const { data, error } = await supabase.rpc("get_checkout_confirmation", {
+    p_order_id: orderId,
+    p_payment_session_token: paymentSessionToken ?? null,
+  });
+  if (error) throw error;
+  return toCheckoutConfirmation(data);
+}
+
+export function useCheckoutConfirmation(orderId: string | undefined, paymentSessionToken?: string | null) {
+  return useQuery({
+    queryKey: orderId ? qk.checkoutConfirmation(orderId) : ["checkout-confirmation", "none"],
+    enabled: !!orderId,
+    queryFn: () => fetchCheckoutConfirmation(orderId!, paymentSessionToken),
   });
 }
 

@@ -348,7 +348,7 @@
     "atlascloud-models"
   ],
   "schemaPrerequisites": {
-    "inventory": "docs/releases/curemed-schema-20261219c.json"
+    "inventory": "docs/releases/curemed-schema-20261222.json"
   },
   "defaults": {
     "MYFATOORAH_BASE_URL": "https://api.myfatoorah.com",

@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { Link } from "react-router-dom";
 import { ArrowLeft, ArrowRight, Check, Leaf, Minus, Plus, ShoppingBag, Trash2, Zap } from "lucide-react";
-import { useCart } from "@/lib/cart";
+import { useCart, type CartItem } from "@/lib/cart";
+import { formatKwd, toFils } from "@/lib/checkoutMoney";
 import { useI18n } from "@/lib/i18n";
 import type { PageStyle, ShopPage } from "@/lib/pageStyles";
 import { SiteLayout } from "./SiteLayout";
@@ -9,15 +10,18 @@ import "./OrderLayout.css";
 
 type Design = Exclude<PageStyle, "default">;
 
+/** An amount in integer fils. KWD always shows its three decimals. */
 function Money({ value }: { value: number }) {
   const { lang } = useI18n();
-  return <bdi dir="ltr">{lang === "ar" ? "د.ك" : "KD"} {value.toFixed(2)}</bdi>;
+  return <bdi dir="ltr">{formatKwd(value, lang)}</bdi>;
 }
 
-export function OrderLayout({ design, page, total, children }: {
+const lineTotalFils = (item: CartItem) => toFils(item.price) * item.quantity;
+
+export function OrderLayout({ design, page, totalFils, children }: {
   design: Design;
   page: ShopPage;
-  total: number;
+  totalFils: number;
   children?: ReactNode;
 }) {
   const { t, lang, dir } = useI18n();
@@ -37,7 +41,7 @@ export function OrderLayout({ design, page, total, children }: {
               <Link to="/curemed"><ArrowLeft size={17} className="rtl:rotate-180" />{t("checkout.continueShopping")}</Link>
             </div>
             {design === "express" && count > 0 && (
-              <div className="order-spot">{t("cart.total")}<Money value={total} /></div>
+              <div className="order-spot">{t("cart.total")}<Money value={totalFils} /></div>
             )}
           </div>
         </div>
@@ -55,7 +59,8 @@ export function OrderLayout({ design, page, total, children }: {
   );
 }
 
-export function OrderItems() {
+/** `disabled` freezes the cart controls while the order is being placed. */
+export function OrderItems({ disabled = false }: { disabled?: boolean }) {
   const { items, count, clear, setQuantity, remove } = useCart();
   const { t, lang } = useI18n();
   return (
@@ -71,14 +76,14 @@ export function OrderItems() {
                 <h3>{name}</h3>
               </div>
               <div className="order-quantity" dir="ltr">
-                <button type="button" disabled={item.quantity <= 1} aria-label={t("cart.decrease") + " " + name}
+                <button type="button" disabled={disabled || item.quantity <= 1} aria-label={t("cart.decrease") + " " + name}
                   onClick={() => setQuantity(item.productId, item.quantity - 1)}><Minus size={15} /></button>
                 <strong>{item.quantity}</strong>
-                <button type="button" aria-label={t("cart.increase") + " " + name}
+                <button type="button" disabled={disabled} aria-label={t("cart.increase") + " " + name}
                   onClick={() => setQuantity(item.productId, item.quantity + 1)}><Plus size={15} /></button>
               </div>
-              <Money value={item.quantity * item.price} />
-              <button type="button" className="order-remove" aria-label={t("cart.remove") + " " + name}
+              <Money value={lineTotalFils(item)} />
+              <button type="button" className="order-remove" disabled={disabled} aria-label={t("cart.remove") + " " + name}
                 onClick={() => remove(item.productId)}><Trash2 size={17} /></button>
             </li>
           );
@@ -86,30 +91,32 @@ export function OrderItems() {
       </ul>
       <div className="order-row order-foot">
         <span>{lang === "ar" ? "عدد القطع" : "Items"} · {count}</span>
-        <button type="button" onClick={clear}>{t("cart.clear")}</button>
+        <button type="button" disabled={disabled} onClick={clear}>{t("cart.clear")}</button>
       </div>
     </div>
   );
 }
 
-export function OrderSummary({ total, discount, coupon, children, cart = false }: {
-  total: number;
-  discount: number;
+/** Amounts in integer fils. `disabled` freezes the summary while the order is being placed. */
+export function OrderSummary({ totalFils, discountFils, coupon, children, cart = false, disabled = false }: {
+  totalFils: number;
+  discountFils: number;
   coupon: ReactNode;
   children: ReactNode;
   cart?: boolean;
+  disabled?: boolean;
 }) {
   const { t } = useI18n();
-  const { subtotal } = useCart();
+  const { subtotalFils } = useCart();
   return (
     <aside className="order-panel order-summary">
       <h2>{t("cart.summary")}</h2>
-      {!cart && <OrderItems />}
+      {!cart && <OrderItems disabled={disabled} />}
       <div className="order-coupon">{coupon}</div>
-      <div className="order-row"><span>{t("cart.subtotal")}</span><Money value={subtotal} /></div>
-      {discount > 0 && <div className="order-row"><span>{t("coupon.discount")}</span><Money value={-discount} /></div>}
+      <div className="order-row"><span>{t("cart.subtotal")}</span><Money value={subtotalFils} /></div>
+      {discountFils > 0 && <div className="order-row"><span>{t("coupon.discount")}</span><Money value={-discountFils} /></div>}
       {cart && <div className="order-row"><span>{t("cart.shipping")}</span><span>{t("cart.shippingNote")}</span></div>}
-      <div className="order-row order-total" aria-live="polite"><span>{t("cart.total")}</span><Money value={total} /></div>
+      <div className="order-row order-total" aria-live="polite"><span>{t("cart.total")}</span><Money value={totalFils} /></div>
       {children}
     </aside>
   );
@@ -117,13 +124,15 @@ export function OrderSummary({ total, discount, coupon, children, cart = false }
 
 // Only the active step is mounted on guided layouts. Values live in Checkout,
 // and the same native controls and final order handler serve every design.
-export function CheckoutSteps({ design, contact, address, payment, summary, onSubmit }: {
+export function CheckoutSteps({ design, contact, address, payment, summary, onSubmit, disabled = false }: {
   design: Design;
   contact: ReactNode;
   address: ReactNode;
   payment: ReactNode;
   summary: (ready: boolean) => ReactNode;
   onSubmit: (e: FormEvent<HTMLFormElement>) => void;
+  /** Set while the order is being placed: the steps cannot be changed under it. */
+  disabled?: boolean;
 }) {
   const { t, lang } = useI18n();
   const [step, setStep] = useState(0);
@@ -143,6 +152,7 @@ export function CheckoutSteps({ design, contact, address, payment, summary, onSu
   }
 
   function handleSubmit(event: FormEvent<HTMLFormElement>) {
+    if (disabled) return event.preventDefault();
     if (ready) return onSubmit(event);
     event.preventDefault();
     const fields = event.currentTarget.querySelectorAll<HTMLInputElement | HTMLSelectElement>("[required]");
@@ -168,7 +178,7 @@ export function CheckoutSteps({ design, contact, address, payment, summary, onSu
         {express && (
           <div className="order-track">
             {titles.map((_, i) => (
-              <button type="button" key={i} disabled={i >= step} aria-current={i === step ? "step" : undefined}
+              <button type="button" key={i} disabled={disabled || i >= step} aria-current={i === step ? "step" : undefined}
                 onClick={() => goTo(i)}>{label(i)}</button>
             ))}
           </div>
@@ -183,13 +193,13 @@ export function CheckoutSteps({ design, contact, address, payment, summary, onSu
                   <h2 tabIndex={-1} ref={guided ? current : undefined}>{label(i)}</h2>
                   {content}
                   {!ready && (
-                    <button className="order-action" type="submit" key="next">
+                    <button className="order-action" type="submit" key="next" disabled={disabled}>
                       {lang === "ar" ? "التالي" : "Next"} · {titles[step + 1]} <ArrowRight className="rtl:rotate-180" size={18} />
                     </button>
                   )}
                 </>
               ) : (
-                <button type="button" className="order-closed" disabled={i > step} onClick={() => goTo(i)}>
+                <button type="button" className="order-closed" disabled={disabled || i > step} onClick={() => goTo(i)}>
                   {label(i)}{i < step && <u>{lang === "ar" ? "تعديل" : "Edit"}</u>}
                 </button>
               )}

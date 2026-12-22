@@ -15,6 +15,15 @@ const BodySchema = z.object({
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
+/** Order payment statuses that will not change by themselves. */
+const FINAL_PAYMENT_STATUSES = new Set([
+  "refunded",
+  "partially_refunded",
+  "payment_failed",
+  "payment_cancelled",
+  "payment_expired",
+]);
+
 interface PaymentDetails {
   Invoice?: { Id?: string; Status?: string; ExternalIdentifier?: string; UserDefinedField?: string };
   Transaction?: Record<string, unknown>;
@@ -144,12 +153,16 @@ Deno.serve(async (req) => {
     const d = extractDetails(details);
     const result = await applyPaymentToOrder(admin, order, details);
 
-    await admin.from("payment_events").insert({
+    // The reference carries the provider status, so a later event for the same
+    // payment (not paid, then paid on retry) gets its own row. A repeated
+    // event is dropped by the unique (provider, event_reference) index instead
+    // of failing the request after the order was already updated.
+    const { error: eventError } = await admin.from("payment_events").upsert({
       order_id: order.id,
       provider: "myfatoorah",
       event_source: "callback",
       event_type: "verify",
-      event_reference: `callback:${payment_id}`,
+      event_reference: `callback:${payment_id}:${result.mapped.providerStatus}`,
       invoice_id: d.invoiceId,
       payment_id: d.paymentId ?? payment_id,
       transaction_id: d.transactionId,
@@ -157,11 +170,20 @@ Deno.serve(async (req) => {
       is_success: result.mapped.isSuccess,
       raw_payload: details as unknown as Record<string, unknown>,
       signature_valid: null,
+      // applyPaymentToOrder throws when the shared payment owner returns no receipt.
       processed: true,
-    });
+    }, { onConflict: "provider,event_reference", ignoreDuplicates: true });
+    if (eventError) {
+      // The order is already updated; the audit row is retried by the next verify.
+      console.error(
+        `verify-myfatoorah-payment: payment_event_storage_unavailable payment_id=${payment_id}`,
+      );
+    }
 
-    const finalStatus = result.alreadyPaid ? "paid" : result.mapped.paymentStatus;
+    // The shared payment owner has the final word on the order's status.
+    const finalStatus = result.paymentStatus;
     const isPaid = finalStatus === "paid";
+    const isFinal = isPaid || FINAL_PAYMENT_STATUSES.has(finalStatus);
     return jsonResponse(req, {
       success: isPaid,
       order_id: order.id,
@@ -170,7 +192,7 @@ Deno.serve(async (req) => {
       order_status: isPaid ? "confirmed" : order.order_status,
       message: isPaid
         ? "Payment confirmed successfully."
-        : result.mapped.isFinal
+        : isFinal
           ? "Payment was not completed."
           : "Payment status is still pending. We will update your order shortly.",
     });

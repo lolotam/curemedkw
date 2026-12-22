@@ -46,7 +46,7 @@
   },
   "src/lib/db.ts": {
     "@typescript-eslint/no-explicit-any": {
-      "count": 25
+      "count": 24
     },
     "prefer-const": {
       "count": 1
