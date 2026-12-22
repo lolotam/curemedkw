@@ -21,6 +21,8 @@
       "supabase/functions/_tests/payments/",
       "supabase/functions/_tests/order-whatsapp/",
       "supabase/functions/_tests/order-inbox/",
+      "supabase/functions/curemed-higgsfield/",
+      "supabase/functions/product-atlas/",
       "supabase/functions/sync-provider-models/handler.test.ts"
     ]
   },

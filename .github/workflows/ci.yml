@@ -1,0 +1,139 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  web:
+    name: Web (lint, typecheck, test)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    env:
+      VITE_SUPABASE_URL: http://127.0.0.1:54321
+      VITE_SUPABASE_PUBLISHABLE_KEY: ci-placeholder
+      VITE_SUPABASE_PROJECT_ID: ci
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Set up Node 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci --no-audit --no-fund
+
+      - name: Lint (against CI suppression baseline)
+        run: npm run lint -- --suppressions-location .github/ci-lint-baseline.json
+
+      - name: Type-check app
+        run: ./node_modules/.bin/tsc -p tsconfig.app.json --noEmit --lib ES2022,DOM,DOM.Iterable
+
+      - name: Run tests
+        run: npm test -- --testTimeout=15000
+
+  build:
+    name: Web build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    env:
+      VITE_SUPABASE_URL: http://127.0.0.1:54321
+      VITE_SUPABASE_PUBLISHABLE_KEY: ci-placeholder
+      VITE_SUPABASE_PROJECT_ID: ci
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Set up Node 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci --no-audit --no-fund
+
+      - name: Build
+        run: npm run build
+
+  deno:
+    name: Deno (edge function tests)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Set up Deno
+        uses: denoland/setup-deno@v2
+        with:
+          deno-version: v2.9.9
+
+      - name: Run Deno tests
+        env:
+          SUPABASE_SERVICE_ROLE_KEY: ci-mock-service-role-key
+        run: deno test --config deno.shipa.json --frozen --allow-env=SUPABASE_SERVICE_ROLE_KEY
+
+  python:
+    name: Python (scripts and fixture safety)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - name: Check out repository (full history)
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Install Python dependencies
+        run: python3 -m pip install cryptography==46.0.5
+
+      - name: Require jq
+        run: jq --version
+
+      - name: Run scripts/tests
+        run: python3 -B -m unittest discover -s scripts/tests
+
+      - name: Run scripts/evolution/tests
+        run: |
+          umask 077
+          python3 -B -m unittest discover -s scripts/evolution/tests
+
+      - name: Run WhatsApp fixture safety test
+        run: python3 -B supabase/tests/whatsapp/fixture_safety_test.py
+
+  ci-gate:
+    name: CI gate
+    needs: [web, build, deno, python]
+    if: ${{ always() }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - name: Require all CI jobs to succeed
+        run: |
+          test "${{ needs.web.result }}" = success
+          test "${{ needs.build.result }}" = success
+          test "${{ needs.deno.result }}" = success
+          test "${{ needs.python.result }}" = success
