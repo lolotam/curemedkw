@@ -15,12 +15,10 @@ Waleed (@lolotam) made CodeRabbit advisory for all CureMed pull requests across 
 
 Assess findings already received under the usual severity rules. All other review, CI, approval and deployment requirements remain unchanged.
 
-
-
 ## Plan summary after every merge
 
 Report the active plan in three parts: «ما تم» (main tasks done, with PR numbers), «الباقي» (each remaining main task with its sub-tasks and status), «التوصية». Fold side tasks under their main task, and keep any roadmap/status file in sync. End every report with these headings exactly: «المطلوب منك»، «الخطوة الجاية اللي أنصح بيها»، «ملاحظة» (write «مفيش» when empty).
 
 ## Boundaries
 
-Manual production actions, migrations, server access, secrets and HOLD decisions stay Waleed's. These tiers add routing and merge-speed rules on top of the existing project gates; every gate already in force stays in force (including the CI standing rule of 2026-11-18 when it lands), and a tier never removes a coverage or review requirement the project mandates.
+Manual production actions, applying production migrations, server access, secrets and HOLD decisions stay Waleed's. These tiers add routing and merge-speed rules on top of the existing project gates; every gate already in force stays in force, and a tier never removes a coverage or review requirement the project mandates.

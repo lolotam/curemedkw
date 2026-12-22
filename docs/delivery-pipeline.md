@@ -41,3 +41,11 @@ Use Spec Kit in proportion to Medium scope. For Heavy use specify â†’ clarify â†
 ## Repository requirements
 
 Require the [CI gate](../.github/workflows/ci.yml) for the web, Deno and Python suites. The web lint check rejects increases over the recorded baseline. CodeRabbit remains advisory. Preserve checkout and shipping holds, CI measurement and independent release checks. No change to deployment settings.
+
+### CI coverage and measurement
+
+The [initial PR run](https://github.com/lolotam/curemedkw/actions/runs/50930908136) tested the first workflow before the build split. The [historical baseline](ci/standing-instruction-2026-11-18.md) contains no comparable pre-rollout application CI runs. No speedup is claimed. Record the actual rollout date on merge and review the samples two weeks later under the standing instruction.
+
+The build, web checks, Deno and Python jobs can start independently. The final gate requires all four to succeed. The workflow has no browser or container deployment stage. Run the configured frontend suite as one job until timings justify splitting it. Deno uses the locked test list in [deno.shipa.json](../deno.shipa.json). Expand that list when adding suites.
+
+The [lint baseline](../.github/ci-lint-baseline.json) records 195 existing errors by file and rule. Local lint still reports them. A replacement error within the same file and rule count can escape this check. When errors are fixed, prune unused entries with `npm run lint -- --suppressions-location .github/ci-lint-baseline.json --prune-suppressions` and review the reductions. Never increase the baseline or regenerate it in CI.

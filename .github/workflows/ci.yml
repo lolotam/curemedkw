@@ -8,9 +8,13 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   web:
-    name: Web (lint, typecheck, test, build)
+    name: Web (lint, typecheck, test)
     runs-on: ubuntu-24.04
     timeout-minutes: 25
     env:
@@ -33,13 +37,36 @@ jobs:
         run: npm ci --no-audit --no-fund
 
       - name: Lint (against CI suppression baseline)
-        run: npm run lint -- --suppressions-location .github/ci-lint-baseline.json --pass-on-unpruned-suppressions
+        run: npm run lint -- --suppressions-location .github/ci-lint-baseline.json
 
       - name: Type-check app
         run: ./node_modules/.bin/tsc -p tsconfig.app.json --noEmit --lib ES2022,DOM,DOM.Iterable
 
       - name: Run tests
         run: npm test -- --testTimeout=15000
+
+  build:
+    name: Web build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    env:
+      VITE_SUPABASE_URL: http://127.0.0.1:54321
+      VITE_SUPABASE_PUBLISHABLE_KEY: ci-placeholder
+      VITE_SUPABASE_PROJECT_ID: ci
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Set up Node 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci --no-audit --no-fund
 
       - name: Build
         run: npm run build
@@ -99,7 +126,7 @@ jobs:
 
   ci-gate:
     name: CI gate
-    needs: [web, deno, python]
+    needs: [web, build, deno, python]
     if: ${{ always() }}
     runs-on: ubuntu-24.04
     timeout-minutes: 25
@@ -107,5 +134,6 @@ jobs:
       - name: Require all CI jobs to succeed
         run: |
           test "${{ needs.web.result }}" = success
+          test "${{ needs.build.result }}" = success
           test "${{ needs.deno.result }}" = success
           test "${{ needs.python.result }}" = success
