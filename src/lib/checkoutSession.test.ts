@@ -115,13 +115,10 @@ describe("checkoutSession", () => {
     expect(loadCheckoutSession()).toBeNull();
   });
 
-  it("takes pending cart only for matching orderId and clears it afterwards", () => {
+  it("takes pending cart only for matching orderId and leaves another order's cart untouched", () => {
     savePendingCart({ orderId: "order-1", items: [{ productId: "p1", quantity: 2 }] });
+    // Mismatched orderId returns null and preserves order-1's pending cart
     expect(takePendingCart("order-2")).toBeNull();
-    // Already cleared by takePendingCart
-    expect(takePendingCart("order-1")).toBeNull();
-
-    savePendingCart({ orderId: "order-1", items: [{ productId: "p1", quantity: 2 }] });
     expect(takePendingCart("order-1")).toEqual({
       orderId: "order-1",
       items: [{ productId: "p1", quantity: 2 }],

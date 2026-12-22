@@ -61,10 +61,10 @@ DECLARE
   v_o1 uuid; v_o2 uuid; v_o3 uuid; v_hist uuid := '93000000-0000-4000-8000-000000000999';
 BEGIN
   -- Order 1 & Order 2 both approved while used_count=0 (max_uses=1)
-  v_o1 := (public.create_checkout_order('93000000-0000-4000-8000-000000000101', v_customer, v_items, 'CSLAST1', v_quote, repeat('1', 64), 'en')->>'order_id')::uuid;
-  v_o2 := (public.create_checkout_order('93000000-0000-4000-8000-000000000102', v_customer, v_items, 'CSLAST1', v_quote, repeat('2', 64), 'en')->>'order_id')::uuid;
+  v_o1 := (public.create_checkout_order('93000000-0000-4000-8000-000000000101', v_customer, v_items, 'CSLAST1', v_quote, 'coupon-guest-token-0001', 'en')->>'order_id')::uuid;
+  v_o2 := (public.create_checkout_order('93000000-0000-4000-8000-000000000102', v_customer, v_items, 'CSLAST1', v_quote, 'coupon-guest-token-0002', 'en')->>'order_id')::uuid;
   -- Order 3 uses coupon that will be deleted before verification
-  v_o3 := (public.create_checkout_order('93000000-0000-4000-8000-000000000103', v_customer, v_items, 'CSDEL', v_quote, repeat('3', 64), 'en')->>'order_id')::uuid;
+  v_o3 := (public.create_checkout_order('93000000-0000-4000-8000-000000000103', v_customer, v_items, 'CSDEL', v_quote, 'coupon-guest-token-0003', 'en')->>'order_id')::uuid;
 
   IF (SELECT used_count FROM public.coupons WHERE code = 'CSLAST1') <> 0 THEN
     RAISE EXCEPTION 'Coupon used_count incremented before payment';
@@ -100,7 +100,8 @@ BEGIN
   SELECT * INTO c FROM pg_temp.cs_orders WHERE label = 'o1';
   v_att := jsonb_build_object('invoice_id', c.inv, 'external_identifier', c.order_id, 'transaction_payment_id', c.txn, 'invoice_status', 'PAID', 'transaction_status', 'SUCCESS', 'details', '{}'::jsonb);
   v_out := public.wa_record_provider_payment_outcome(c.order_id, c.attempt_id, v_att, 'signed_webhook');
-  IF v_out - ARRAY['outcome_id','owner_snapshot','changed','payment_status','order_status','verification_pending'] <> '{}'::jsonb THEN
+  IF v_out - ARRAY['outcome_id','owner_snapshot','changed','payment_status','order_status','verification_pending'] <> '{}'::jsonb
+    OR NOT (v_out ?& ARRAY['outcome_id','owner_snapshot','changed','payment_status','order_status','verification_pending']) THEN
     RAISE EXCEPTION 'wa_record_provider_payment_outcome returned unexpected keys: %', v_out;
   END IF;
   IF (SELECT used_count FROM public.coupons WHERE code = 'CSLAST1') <> 0 THEN
@@ -109,7 +110,8 @@ BEGIN
   v_pending := public.wa_claim_pending_payment_verification(c.order_id, v_worker);
   v_ver := v_att || jsonb_build_object('pending_id', v_pending->'id', 'lease_token', v_pending->'lease_token', 'amount_millis', 8000, 'currency', 'KWD');
   v_res := public.wa_apply_verified_payment(c.order_id, c.attempt_id, v_ver, 'verified_callback');
-  IF v_res - ARRAY['evidence_id','event_id','expansion_state'] <> '{}'::jsonb THEN
+  IF v_res - ARRAY['evidence_id','event_id','expansion_state'] <> '{}'::jsonb
+    OR NOT (v_res ?& ARRAY['evidence_id','event_id','expansion_state']) THEN
     RAISE EXCEPTION 'wa_apply_verified_payment returned unexpected keys: %', v_res;
   END IF;
   IF (SELECT used_count FROM public.coupons WHERE code = 'CSLAST1') <> 1 THEN

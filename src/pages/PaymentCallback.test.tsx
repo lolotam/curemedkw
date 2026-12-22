@@ -4,7 +4,7 @@ import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { CartProvider } from "@/lib/cart";
 import { I18nProvider } from "@/lib/i18n";
-import { savePendingCart, resolveCheckoutSession, checkoutFingerprint } from "@/lib/checkoutSession";
+import { savePendingCart, resolveCheckoutSession, rememberCheckoutOrder, clearCheckoutSession, checkoutFingerprint } from "@/lib/checkoutSession";
 import { saveGuestToken } from "@/lib/payment";
 import PaymentCallback from "./PaymentCallback";
 
@@ -101,7 +101,8 @@ beforeEach(async () => {
     discountFils: 2000,
     totalFils: 18000,
   });
-  resolveCheckoutSession(fp);
+  const session = resolveCheckoutSession(fp);
+  rememberCheckoutOrder(session, ORDER_ID);
 });
 
 describe("PaymentCallback", () => {
@@ -149,5 +150,72 @@ describe("PaymentCallback", () => {
     expect(sessionStorage.getItem("curemed.checkout.session.v1")).not.toBeNull();
     expect(sessionStorage.getItem("curemed.appliedCoupon")).not.toBeNull();
     expect(JSON.parse(localStorage.getItem(CART_KEY) ?? "[]")).toEqual([PAID_ITEM]);
+  });
+
+  it.each([
+    { label: "different cart items", cartItem: NEWER_ITEM },
+    { label: "identical cart items", cartItem: PAID_ITEM },
+  ])("revisiting paid ORDER_A while session belongs to newer ORDER_B preserves ORDER_B state ($label)", async ({ cartItem }) => {
+    const ORDER_B = "22222222-2222-4222-8222-222222222222";
+    const fpB = await checkoutFingerprint({
+      customerId: null,
+      items: [{ productId: cartItem.productId, quantity: cartItem.quantity }],
+      couponCode: "SAVE10",
+      customer: {
+        name: "Test", email: "a@b.test", phone: "+96555683677", country: "Kuwait",
+        governorate: "Capital", city: "Sharq", area: "Sharq", block: "1",
+        street: "St", building: "1", addressLine: "", notes: "",
+      },
+      language: "en",
+      subtotalFils: 20000,
+      discountFils: 2000,
+      totalFils: 18000,
+    });
+    clearCheckoutSession();
+    const sessionB = rememberCheckoutOrder(resolveCheckoutSession(fpB), ORDER_B);
+    localStorage.setItem(CART_KEY, JSON.stringify([cartItem]));
+    savePendingCart({ orderId: ORDER_B, items: [{ productId: cartItem.productId, quantity: cartItem.quantity }] });
+    mocks.verifyMyFatoorahPayment.mockResolvedValue({
+      success: true, order_id: ORDER_ID, order_number: "CM-OLD", payment_status: "paid", message: "Paid",
+    });
+
+    renderCallback();
+
+    await waitFor(() => expect(screen.getByText("#CM-OLD")).toBeVisible());
+    expect(mocks.fetchCheckoutConfirmation).not.toHaveBeenCalled();
+    expect(JSON.parse(sessionStorage.getItem("curemed.checkout.session.v1") ?? "null")).toEqual(sessionB);
+    expect(JSON.parse(sessionStorage.getItem("curemed.checkout.pending-cart.v1") ?? "null")).toEqual({
+      orderId: ORDER_B,
+      items: [{ productId: cartItem.productId, quantity: cartItem.quantity }],
+    });
+    expect(sessionStorage.getItem("curemed.appliedCoupon")).not.toBeNull();
+    expect(JSON.parse(localStorage.getItem(CART_KEY) ?? "[]")).toEqual([cartItem]);
+  });
+
+  it("reopened tab (no session) clears coupon and cart only when cart matches paid order", async () => {
+    // Matching cart -> both cleared
+    clearCheckoutSession();
+    localStorage.setItem(CART_KEY, JSON.stringify([PAID_ITEM]));
+    savePendingCart({ orderId: ORDER_ID, items: [{ productId: "p1", quantity: 2 }] });
+    mocks.verifyMyFatoorahPayment.mockResolvedValue({
+      success: true, order_id: ORDER_ID, order_number: "CM-1001", payment_status: "paid", message: "Paid",
+    });
+    const first = renderCallback();
+    await waitFor(() => expect(screen.getByText("#CM-1001")).toBeVisible());
+    expect(sessionStorage.getItem("curemed.appliedCoupon")).toBeNull();
+    expect(JSON.parse(localStorage.getItem(CART_KEY) ?? "[]")).toEqual([]);
+    first.unmount();
+
+    // Differing cart -> both preserved
+    sessionStorage.setItem("curemed.appliedCoupon", JSON.stringify({
+      coupon: { id: "c1", code: "SAVE10", discountType: "percent", discountValue: 10, minOrderAmount: 0 },
+      discount: 2,
+    }));
+    localStorage.setItem(CART_KEY, JSON.stringify([NEWER_ITEM]));
+    savePendingCart({ orderId: ORDER_ID, items: [{ productId: "p1", quantity: 2 }] });
+    renderCallback();
+    await waitFor(() => expect(screen.getByText("#CM-1001")).toBeVisible());
+    expect(sessionStorage.getItem("curemed.appliedCoupon")).not.toBeNull();
+    expect(JSON.parse(localStorage.getItem(CART_KEY) ?? "[]")).toEqual([NEWER_ITEM]);
   });
 });

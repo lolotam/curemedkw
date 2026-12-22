@@ -27,7 +27,7 @@ DECLARE
     'area', 'Sharq', 'block', '1', 'street', 'Gulf St', 'building', '12',
     'address_line', '', 'notes', ''
   );
-  v_token_hash text := repeat('a', 64);
+  v_token_hash text := 'atomic-guest-token-123456';
   v_res jsonb;
   v_row record;
   v_bad_code text;

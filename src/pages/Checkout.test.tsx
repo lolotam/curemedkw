@@ -1,7 +1,7 @@
 import type { ReactNode } from "react";
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { MemoryRouter } from "react-router-dom";
+import { MemoryRouter, Route, Routes, useParams } from "react-router-dom";
 import { toast } from "sonner";
 import { CartProvider, type CartItem } from "@/lib/cart";
 import { I18nProvider } from "@/lib/i18n";
@@ -69,6 +69,11 @@ const CART_ITEM: CartItem = {
   quantity: 2,
 };
 
+function ConfirmedRoute() {
+  const { id } = useParams();
+  return <p>Confirmed route {id}</p>;
+}
+
 function renderCheckout() {
   window.localStorage.setItem(CART_STORAGE_KEY, JSON.stringify([CART_ITEM]));
   const queryClient = new QueryClient({
@@ -79,8 +84,11 @@ function renderCheckout() {
     <QueryClientProvider client={queryClient}>
       <I18nProvider>
         <CartProvider>
-          <MemoryRouter>
-            <Checkout />
+          <MemoryRouter initialEntries={["/checkout"]}>
+            <Routes>
+              <Route path="/checkout" element={<Checkout />} />
+              <Route path="/order-confirmation/:id" element={<ConfirmedRoute />} />
+            </Routes>
           </MemoryRouter>
         </CartProvider>
       </I18nProvider>
@@ -210,7 +218,9 @@ describe("Checkout cart summary & atomic RPC contract", () => {
     expect(arg.items[0]).not.toHaveProperty("unitPrice");
     expect(arg).not.toHaveProperty("discountAmount");
     expect(arg.expectedQuote).toEqual({ subtotalFils: 20000, discountFils: 0, totalFils: 20000 });
-    expect(arg.paymentSessionTokenHash).toBe("a".repeat(64));
+    expect(typeof arg.paymentSessionToken).toBe("string");
+    expect(arg.paymentSessionToken.length).toBeGreaterThanOrEqual(16);
+    expect(arg).not.toHaveProperty("paymentSessionTokenHash");
   });
 
   it.each([
@@ -345,7 +355,9 @@ describe("Checkout cart summary & atomic RPC contract", () => {
     await waitFor(() => expect(mocks.createMyFatoorahPayment).toHaveBeenCalledTimes(2));
 
     expect(mocks.createOrder.mock.calls[0][0].checkoutKey).toBe(mocks.createOrder.mock.calls[1][0].checkoutKey);
-    expect(mocks.createOrder.mock.calls[0][0].paymentSessionTokenHash).toBe(mocks.createOrder.mock.calls[1][0].paymentSessionTokenHash);
+    expect(typeof mocks.createOrder.mock.calls[0][0].paymentSessionToken).toBe("string");
+    expect(mocks.createOrder.mock.calls[0][0].paymentSessionToken.length).toBeGreaterThanOrEqual(16);
+    expect(mocks.createOrder.mock.calls[0][0].paymentSessionToken).toBe(mocks.createOrder.mock.calls[1][0].paymentSessionToken);
   });
 
   it("rotates checkoutKey when customer edits address after an unpaid attempt", async () => {
@@ -388,20 +400,26 @@ describe("Checkout cart summary & atomic RPC contract", () => {
     expect(stored[0].price).toBe(12);
   });
 
-  it("navigates to order confirmation on verification_pending from createMyFatoorahPayment", async () => {
-    mocks.createMyFatoorahPayment.mockResolvedValueOnce({
-      success: false,
-      order_id: ORDER_ID,
-      error_code: "verification_pending",
-      error: "Verification pending",
-    });
+  it("navigates to order confirmation on verification_pending from createMyFatoorahPayment without toast.error", async () => {
+    const showError = vi.spyOn(toast, "error").mockImplementation(() => undefined);
+    try {
+      mocks.createMyFatoorahPayment.mockResolvedValueOnce({
+        success: false,
+        order_id: ORDER_ID,
+        error_code: "verification_pending",
+        error: "Verification pending",
+      });
 
-    const { container } = renderCheckout();
-    fillRequiredCheckoutForm(container);
-    fireEvent.click(screen.getByRole("button", { name: "Pay Now" }));
+      const { container } = renderCheckout();
+      fillRequiredCheckoutForm(container);
+      fireEvent.click(screen.getByRole("button", { name: "Pay Now" }));
 
-    await waitFor(() => expect(mocks.createMyFatoorahPayment).toHaveBeenCalledTimes(1));
-    await waitFor(() => expect(screen.getByRole("button", { name: "Pay Now" })).not.toBeDisabled());
+      await waitFor(() => expect(mocks.createMyFatoorahPayment).toHaveBeenCalledTimes(1));
+      await waitFor(() => expect(screen.getByText(`Confirmed route ${ORDER_ID}`)).toBeVisible());
+      expect(showError).not.toHaveBeenCalled();
+    } finally {
+      showError.mockRestore();
+    }
   });
 
   it("unlocks submitLock, submitting and redirecting on pageshow (bfcache persisted and while redirecting)", async () => {
@@ -466,12 +484,23 @@ describe("Checkout cart summary & atomic RPC contract", () => {
       items: [{ productId: CART_ITEM.productId, unitPriceFils: 12000 }],
     });
 
-    const first = renderCheckout();
-    fillRequiredCheckoutForm(first.container);
-    fireEvent.click(screen.getByRole("button", { name: "Pay Now" }));
-    await waitFor(() => expect(mocks.createOrder).toHaveBeenCalledTimes(1));
-    await waitFor(() => expect(sessionStorage.getItem("curemed.appliedCoupon")).toBeNull());
-    first.unmount();
+    const showError = vi.spyOn(toast, "error").mockImplementation(() => undefined);
+    try {
+      const first = renderCheckout();
+      fillRequiredCheckoutForm(first.container);
+      fireEvent.click(screen.getByRole("button", { name: "Pay Now" }));
+      await waitFor(() => expect(mocks.createOrder).toHaveBeenCalledTimes(1));
+      await waitFor(() => expect(sessionStorage.getItem("curemed.appliedCoupon")).toBeNull());
+      expect(showError).toHaveBeenCalledWith(
+        "Prices changed since this cart was built, and the coupon no longer applies, so it was removed. The totals were updated — please review them before you pay.",
+      );
+      expect(screen.getByRole("status")).toHaveTextContent(
+        "Prices changed since this cart was built, and the coupon no longer applies, so it was removed.",
+      );
+      first.unmount();
+    } finally {
+      showError.mockRestore();
+    }
 
     // Case 2: Only product price changed; coupon discount matches 10% of 24.000 = 2.400 -> kept
     window.localStorage.clear();

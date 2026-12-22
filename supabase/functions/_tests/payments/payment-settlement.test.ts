@@ -1,4 +1,4 @@
-import { capturedHandlers } from "./_capture-serve.ts";
+import { capturedHandlers, restoreServe } from "./_capture-serve.ts";
 import "../../myfatoorah-webhook/index.ts";
 import "../../verify-myfatoorah-payment/index.ts";
 import { assertEquals } from "jsr:@std/assert@1.0.19";
@@ -81,6 +81,7 @@ Deno.test("readPaymentExpiryMinutes and paymentExpiryUtc validate bounds and for
 });
 
 const [webhookHandler, verifyHandler] = capturedHandlers();
+restoreServe();
 
 const EDGE_ENV: Record<string, string> = {
   SUPABASE_URL: "https://fixture.supabase.test",

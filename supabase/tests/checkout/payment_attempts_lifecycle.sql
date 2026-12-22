@@ -17,13 +17,28 @@ INSERT INTO public.site_settings(key, value) VALUES
   ('ecommerce_mode', '{"shoppingEnabled":true,"checkoutEnabled":true}'::jsonb)
 ON CONFLICT (key) DO UPDATE SET value = excluded.value;
 
+INSERT INTO auth.users(id, email) VALUES
+  ('94000000-0000-4000-8000-000000000001', 'lc-admin@example.test')
+ON CONFLICT (id) DO NOTHING;
+INSERT INTO public.user_roles(user_id, role) VALUES
+  ('94000000-0000-4000-8000-000000000001', 'admin')
+ON CONFLICT DO NOTHING;
+
+SELECT public.integration_activate_payment_retention('94000000-0000-4000-8000-000000000001');
+
 -- Grant boundary check
 DO $grants$
 BEGIN
   IF has_function_privilege('anon', 'public.checkout_claim_payment(uuid,text,uuid,jsonb)', 'EXECUTE')
     OR has_function_privilege('authenticated', 'public.checkout_claim_payment(uuid,text,uuid,jsonb)', 'EXECUTE')
-    OR NOT has_function_privilege('service_role', 'public.checkout_claim_payment(uuid,text,uuid,jsonb)', 'EXECUTE') THEN
-    RAISE EXCEPTION 'checkout_claim_payment grant boundary violated';
+    OR has_function_privilege('anon', 'public.checkout_finish_payment(uuid,uuid,jsonb)', 'EXECUTE')
+    OR has_function_privilege('authenticated', 'public.checkout_finish_payment(uuid,uuid,jsonb)', 'EXECUTE')
+    OR has_function_privilege('anon', 'public.checkout_record_payment_error(uuid,uuid,text)', 'EXECUTE')
+    OR has_function_privilege('authenticated', 'public.checkout_record_payment_error(uuid,uuid,text)', 'EXECUTE')
+    OR NOT has_function_privilege('service_role', 'public.checkout_claim_payment(uuid,text,uuid,jsonb)', 'EXECUTE')
+    OR NOT has_function_privilege('service_role', 'public.checkout_finish_payment(uuid,uuid,jsonb)', 'EXECUTE')
+    OR NOT has_function_privilege('service_role', 'public.checkout_record_payment_error(uuid,uuid,text)', 'EXECUTE') THEN
+    RAISE EXCEPTION 'payment attempt RPC grant boundary violated';
   END IF;
 END
 $grants$;
@@ -43,11 +58,16 @@ DECLARE
   v_quote jsonb := jsonb_build_object('subtotal_millis', 10000, 'discount_millis', 1000, 'total_millis', 9000);
   v_o1 uuid; v_o2 uuid; v_o3 uuid;
 BEGIN
-  v_o1 := (public.create_checkout_order('94000000-0000-4000-8000-000000000101', v_customer, v_items, 'LC10', v_quote, repeat('a', 64), 'en')->>'order_id')::uuid;
-  v_o2 := (public.create_checkout_order('94000000-0000-4000-8000-000000000102', v_customer, v_items, 'LC10', v_quote, repeat('b', 64), 'en')->>'order_id')::uuid;
+  v_o1 := (public.create_checkout_order('94000000-0000-4000-8000-000000000101', v_customer, v_items, 'LC10', v_quote, 'lifecycle-guest-token-01', 'en')->>'order_id')::uuid;
+  v_o2 := (public.create_checkout_order('94000000-0000-4000-8000-000000000102', v_customer, v_items, 'LC10', v_quote, 'lifecycle-guest-token-02', 'en')->>'order_id')::uuid;
   v_o3 := (public.create_checkout_order('94000000-0000-4000-8000-000000000103', v_customer, v_items, NULL,
-    jsonb_build_object('subtotal_millis', 10000, 'discount_millis', 0, 'total_millis', 10000), repeat('c', 64), 'en')->>'order_id')::uuid;
+    jsonb_build_object('subtotal_millis', 10000, 'discount_millis', 0, 'total_millis', 10000), 'lifecycle-guest-token-03', 'en')->>'order_id')::uuid;
   INSERT INTO lc_orders VALUES ('o1', v_o1), ('o2', v_o2), ('o3', v_o3);
+  -- o4 for Codex Round 2 P1 attempt-level expiry & stale webhook isolation
+  INSERT INTO lc_orders VALUES ('o4', (public.create_checkout_order(
+    '94000000-0000-4000-8000-000000000104', v_customer, v_items, NULL,
+    jsonb_build_object('subtotal_millis', 10000, 'discount_millis', 0, 'total_millis', 10000),
+    'lifecycle-guest-token-04', 'en')->>'order_id')::uuid);
 END
 $seed$;
 
@@ -155,6 +175,123 @@ BEGIN
   END IF;
 END
 $lifecycle$;
+
+-- Codex Round 2 P1: attempt-level expiry & stale webhook isolation
+DO $attempt_expiry$
+DECLARE
+  v_o4 uuid;
+  v_t1 uuid := '94000000-0000-4000-8000-000000000401';
+  v_t2 uuid := '94000000-0000-4000-8000-000000000402';
+  v_t3 uuid := '94000000-0000-4000-8000-000000000403';
+  v_t4 uuid := '94000000-0000-4000-8000-000000000404';
+  v_claim jsonb; v_fin jsonb; v_res jsonb;
+  v_att_a uuid; v_att_b uuid; v_att_c uuid;
+  v_payload jsonb;
+BEGIN
+  SELECT order_id INTO v_o4 FROM pg_temp.lc_orders WHERE label = 'o4';
+  v_payload := jsonb_build_object(
+    'Order', jsonb_build_object('Amount', 10.000, 'Currency', 'KWD', 'ExternalIdentifier', v_o4),
+    'UserDefinedField', v_o4,
+    'NotificationOption', 'LINK',
+    'IntegrationUrls', jsonb_build_object('Redirection', 'https://curemed.test/payment/callback')
+  );
+
+  -- Attempt A (INV-A) created & ready
+  v_claim := public.checkout_claim_payment(v_o4, NULL, v_t1, v_payload);
+  v_att_a := (v_claim->>'attempt_id')::uuid;
+  PERFORM public.checkout_finish_payment(v_att_a, v_t1, jsonb_build_object(
+    'invoice_id', 'INV-A', 'payment_url', 'https://pay.test/INV-A', 'response', '{}'::jsonb
+  ));
+
+  -- Attempt A expires via provider outcome -> checkout_state='expired'
+  v_res := public.wa_record_provider_payment_outcome(v_o4, v_att_a, jsonb_build_object(
+    'invoice_id', 'INV-A', 'external_identifier', v_o4, 'transaction_payment_id', 'txn-a-exp',
+    'invoice_status', 'EXPIRED', 'transaction_status', 'EXPIRED', 'details', '{}'::jsonb
+  ), 'signed_webhook');
+  IF (SELECT checkout_state FROM public.payment_attempts WHERE id = v_att_a) IS DISTINCT FROM 'expired' THEN
+    RAISE EXCEPTION 'Attempt A was not marked expired after EXPIRED outcome: %', v_res;
+  END IF;
+
+  -- Delayed checkout_finish_payment on expired attempt raises checkout_claim_lost
+  BEGIN
+    PERFORM public.checkout_finish_payment(v_att_a, v_t1, jsonb_build_object(
+      'invoice_id', 'INV-A', 'payment_url', 'https://pay.test/INV-A', 'response', '{}'::jsonb
+    ));
+    RAISE EXCEPTION 'checkout_finish_payment succeeded on expired Attempt A';
+  EXCEPTION WHEN OTHERS THEN
+    IF SQLERRM IS DISTINCT FROM 'checkout_claim_lost' THEN
+      RAISE EXCEPTION 'Expected checkout_claim_lost, got %', SQLERRM;
+    END IF;
+  END;
+
+  -- Retry creates Attempt B (INV-B, ready, pending_payment)
+  v_claim := public.checkout_claim_payment(v_o4, NULL, v_t2, v_payload);
+  v_att_b := (v_claim->>'attempt_id')::uuid;
+  IF v_claim->>'state' IS DISTINCT FROM 'created' OR v_att_b = v_att_a THEN
+    RAISE EXCEPTION 'Retry did not open Attempt B after Attempt A expired: %', v_claim;
+  END IF;
+  v_fin := public.checkout_finish_payment(v_att_b, v_t2, jsonb_build_object(
+    'invoice_id', 'INV-B', 'payment_url', 'https://pay.test/INV-B', 'response', '{}'::jsonb
+  ));
+  IF v_fin->>'state' IS DISTINCT FROM 'ready' THEN
+    RAISE EXCEPTION 'Attempt B did not become ready: %', v_fin;
+  END IF;
+
+  -- Stale EXPIRED & FAILED webhooks for Attempt A must NOT change order or Attempt B
+  v_res := public.wa_record_provider_payment_outcome(v_o4, v_att_a, jsonb_build_object(
+    'invoice_id', 'INV-A', 'external_identifier', v_o4, 'transaction_payment_id', 'txn-a-exp-stale',
+    'invoice_status', 'EXPIRED', 'transaction_status', 'EXPIRED', 'details', '{}'::jsonb
+  ), 'signed_webhook');
+  IF (v_res->>'changed')::boolean IS DISTINCT FROM false
+    OR (SELECT payment_status FROM public.orders WHERE id = v_o4) IS DISTINCT FROM 'pending_payment'
+    OR (SELECT myfatoorah_invoice_id FROM public.orders WHERE id = v_o4) IS DISTINCT FROM 'INV-B'
+    OR (SELECT checkout_state FROM public.payment_attempts WHERE id = v_att_b) IS DISTINCT FROM 'ready' THEN
+    RAISE EXCEPTION 'Stale EXPIRED webhook for Attempt A mutated order or Attempt B: %', v_res;
+  END IF;
+
+  v_res := public.wa_record_provider_payment_outcome(v_o4, v_att_a, jsonb_build_object(
+    'invoice_id', 'INV-A', 'external_identifier', v_o4, 'transaction_payment_id', 'txn-a-fail-stale',
+    'invoice_status', 'PENDING', 'transaction_status', 'FAILED', 'details', '{}'::jsonb
+  ), 'signed_webhook');
+  IF (v_res->>'changed')::boolean IS DISTINCT FROM false
+    OR (SELECT payment_status FROM public.orders WHERE id = v_o4) IS DISTINCT FROM 'pending_payment'
+    OR (SELECT myfatoorah_invoice_id FROM public.orders WHERE id = v_o4) IS DISTINCT FROM 'INV-B'
+    OR (SELECT checkout_state FROM public.payment_attempts WHERE id = v_att_b) IS DISTINCT FROM 'ready' THEN
+    RAISE EXCEPTION 'Stale FAILED webhook for Attempt A mutated order or Attempt B: %', v_res;
+  END IF;
+
+  -- Next claim returns Attempt B (never opens Attempt C)
+  v_claim := public.checkout_claim_payment(v_o4, NULL, v_t3, v_payload);
+  IF v_claim->>'state' IS DISTINCT FROM 'ready' OR (v_claim->>'attempt_id')::uuid IS DISTINCT FROM v_att_b THEN
+    RAISE EXCEPTION 'Expected reuse of Attempt B, got %', v_claim;
+  END IF;
+
+  -- Real EXPIRED on Attempt B marks B expired and allows Attempt C
+  PERFORM public.wa_record_provider_payment_outcome(v_o4, v_att_b, jsonb_build_object(
+    'invoice_id', 'INV-B', 'external_identifier', v_o4, 'transaction_payment_id', 'txn-b-exp',
+    'invoice_status', 'EXPIRED', 'transaction_status', 'EXPIRED', 'details', '{}'::jsonb
+  ), 'signed_webhook');
+  IF (SELECT checkout_state FROM public.payment_attempts WHERE id = v_att_b) IS DISTINCT FROM 'expired' THEN
+    RAISE EXCEPTION 'Attempt B was not marked expired';
+  END IF;
+
+  v_claim := public.checkout_claim_payment(v_o4, NULL, v_t4, v_payload);
+  v_att_c := (v_claim->>'attempt_id')::uuid;
+  IF v_claim->>'state' IS DISTINCT FROM 'created' OR v_att_c IN (v_att_a, v_att_b) THEN
+    RAISE EXCEPTION 'Expected Attempt C after Attempt B expired, got %', v_claim;
+  END IF;
+
+  -- Late PAID on closed Attempt A still settles the order
+  v_res := public.wa_record_provider_payment_outcome(v_o4, v_att_a, jsonb_build_object(
+    'invoice_id', 'INV-A', 'external_identifier', v_o4, 'transaction_payment_id', 'txn-a-paid-late',
+    'invoice_status', 'PAID', 'transaction_status', 'SUCCESS', 'details', '{}'::jsonb
+  ), 'signed_webhook');
+  IF v_res->>'payment_status' IS DISTINCT FROM 'paid'
+    OR (SELECT payment_status FROM public.orders WHERE id = v_o4) IS DISTINCT FROM 'paid' THEN
+    RAISE EXCEPTION 'Late PAID on closed Attempt A failed to settle order: %', v_res;
+  END IF;
+END
+$attempt_expiry$;
 RESET ROLE;
 
 ROLLBACK;

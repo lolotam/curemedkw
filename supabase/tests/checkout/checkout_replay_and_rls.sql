@@ -34,8 +34,8 @@ DECLARE
     'address_line', '', 'notes', ''
   );
   v_raw_token text := 'guest-secret-token-value-12345';
-  v_token_hash text := encode(sha256(convert_to(v_raw_token, 'UTF8')), 'hex');
-  v_wrong_hash text := repeat('f', 64);
+  v_wrong_token text := 'wrong-secret-token-value-99999';
+  v_stored_hash text;
   v_items jsonb := jsonb_build_array(jsonb_build_object('product_id', '92000000-0000-4000-8000-000000000010', 'quantity', 1));
   v_quote jsonb := jsonb_build_object('subtotal_millis', 10000, 'discount_millis', 0, 'total_millis', 10000);
   v_created jsonb;
@@ -44,21 +44,28 @@ DECLARE
 BEGIN
   PERFORM set_config('request.jwt.claims', '{}', true);
   v_created := public.create_checkout_order(
-    '92000000-0000-4000-8000-000000000101', v_customer, v_items, NULL, v_quote, v_token_hash, 'en'
+    '92000000-0000-4000-8000-000000000101', v_customer, v_items, NULL, v_quote, v_raw_token, 'en'
   );
   v_order_id := (v_created->>'order_id')::uuid;
   INSERT INTO pg_temp.replay_ids VALUES ('guest', v_order_id);
 
+  -- Stored column must be the SHA-256 digest, never the raw token
+  SELECT payment_session_token_hash INTO v_stored_hash FROM public.orders WHERE id = v_order_id;
+  IF v_stored_hash IS DISTINCT FROM encode(sha256(convert_to(v_raw_token, 'UTF8')), 'hex') THEN
+    RAISE EXCEPTION 'Server did not store SHA-256 digest of guest token';
+  END IF;
+
   v_reused := public.create_checkout_order(
-    '92000000-0000-4000-8000-000000000101', v_customer, v_items, NULL, v_quote, v_token_hash, 'en'
+    '92000000-0000-4000-8000-000000000101', v_customer, v_items, NULL, v_quote, v_raw_token, 'en'
   );
   IF v_reused->>'status' IS DISTINCT FROM 'reused' OR (v_reused->>'order_id')::uuid <> v_order_id THEN
     RAISE EXCEPTION 'Matching replay did not reuse order: %', v_reused;
   END IF;
 
+  -- Replay with wrong token fails with checkout_key_conflict
   BEGIN
     PERFORM public.create_checkout_order(
-      '92000000-0000-4000-8000-000000000101', v_customer, v_items, NULL, v_quote, v_wrong_hash, 'en'
+      '92000000-0000-4000-8000-000000000101', v_customer, v_items, NULL, v_quote, v_wrong_token, 'en'
     );
     RAISE EXCEPTION 'Replay with wrong token succeeded';
   EXCEPTION WHEN OTHERS THEN
@@ -66,6 +73,41 @@ BEGIN
       RAISE EXCEPTION 'Expected checkout_key_conflict, got %', SQLERRM;
     END IF;
   END;
+
+  -- Codex Security P2: passing Victim's stored hash as raw token must NOT authenticate or supersede
+  BEGIN
+    PERFORM public.create_checkout_order(
+      '92000000-0000-4000-8000-000000000101', v_customer, v_items, NULL, v_quote, v_stored_hash, 'en'
+    );
+    RAISE EXCEPTION 'Replay with leaked stored hash succeeded';
+  EXCEPTION WHEN OTHERS THEN
+    IF SQLERRM IS DISTINCT FROM 'checkout_key_conflict' THEN
+      RAISE EXCEPTION 'Expected checkout_key_conflict on stored-hash replay, got %', SQLERRM;
+    END IF;
+  END;
+  v_reused := public.create_checkout_order(
+    '92000000-0000-4000-8000-000000000199', v_customer, v_items, NULL, v_quote, v_stored_hash, 'en'
+  );
+  IF v_reused->>'status' IS DISTINCT FROM 'created' OR (v_reused->>'order_id')::uuid = v_order_id THEN
+    RAISE EXCEPTION 'Leaked stored hash triggered previous_order_open or reused Victim order: %', v_reused;
+  END IF;
+  IF (SELECT superseded_at FROM private.checkout_sessions WHERE order_id = v_order_id) IS NOT NULL THEN
+    RAISE EXCEPTION 'Leaked stored hash superseded Victim unpaid session';
+  END IF;
+
+  -- Short (< 16 chars) or whitespace-padded tokens raise invalid_guest_token
+  FOREACH v_wrong_token IN ARRAY ARRAY['short-token', '  guest-secret-token-value-12345', 'guest-secret-token-value-12345  '] LOOP
+    BEGIN
+      PERFORM public.create_checkout_order(
+        '92000000-0000-4000-8000-000000000198', v_customer, v_items, NULL, v_quote, v_wrong_token, 'en'
+      );
+      RAISE EXCEPTION 'Invalid guest token % was accepted', quote_literal(v_wrong_token);
+    EXCEPTION WHEN invalid_parameter_value THEN
+      IF SQLERRM IS DISTINCT FROM 'invalid_guest_token' THEN
+        RAISE EXCEPTION 'Expected invalid_guest_token, got %', SQLERRM;
+      END IF;
+    END;
+  END LOOP;
 
   IF (public.get_checkout_confirmation(v_order_id, v_raw_token)->>'order_id')::uuid IS DISTINCT FROM v_order_id THEN
     RAISE EXCEPTION 'Matching guest confirmation failed';
@@ -85,7 +127,7 @@ DECLARE
     'area', 'Sharq', 'block', '1', 'street', 'Gulf St', 'building', '12',
     'address_line', '', 'notes', ''
   );
-  v_shared_hash text := encode(sha256(convert_to('shared-tab-token-123456', 'UTF8')), 'hex');
+  v_shared_hash text := 'shared-tab-token-123456';
   v_items jsonb := jsonb_build_array(jsonb_build_object('product_id', '92000000-0000-4000-8000-000000000010', 'quantity', 1));
   v_quote jsonb := jsonb_build_object('subtotal_millis', 10000, 'discount_millis', 0, 'total_millis', 10000);
   v_a_order uuid;
@@ -140,6 +182,14 @@ BEGIN
   );
   IF v_res->>'status' = 'previous_order_open' OR (v_res->>'order_id')::uuid = v_a_paid THEN
     RAISE EXCEPTION 'Guest saw User A paid order via shared token hash: %', v_res;
+  END IF;
+
+  PERFORM set_config('request.jwt.claims', '{"sub":"92000000-0000-4000-8000-000000000003","role":"authenticated"}', true);
+  v_res := public.create_checkout_order(
+    '92000000-0000-4000-8000-000000000206', v_customer, v_items, NULL, v_quote, v_shared_hash, 'en'
+  );
+  IF v_res->>'status' = 'previous_order_open' OR (v_res->>'order_id')::uuid = v_a_paid THEN
+    RAISE EXCEPTION 'User B saw User A paid order via shared token hash: %', v_res;
   END IF;
 
   -- get_checkout_confirmation: owner and admin allowed; unrelated signed-in user denied
