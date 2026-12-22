@@ -1690,8 +1690,8 @@ export interface CreateOrderInput {
   couponCode?: string | null;
   /** The totals the shopper confirmed, in integer fils. */
   expectedQuote: { subtotalFils: number; discountFils: number; totalFils: number };
-  /** SHA-256 of the guest payment session token; the raw token never leaves the browser. */
-  paymentSessionTokenHash?: string | null;
+  /** The guest payment session token. The server digests it with SHA-256 and stores only the digest. */
+  paymentSessionToken?: string | null;
   /** The storefront language at checkout; order WhatsApp messages can follow it. */
   language: "ar" | "en";
 }
@@ -1799,7 +1799,7 @@ export function useCreateOrder() {
           discount_millis: input.expectedQuote.discountFils,
           total_millis: input.expectedQuote.totalFils,
         },
-        p_payment_session_token_hash: input.paymentSessionTokenHash ?? null,
+        p_payment_session_token: input.paymentSessionToken ?? null,
         p_language: input.language,
       });
       if (error) {

@@ -49,7 +49,6 @@ import {
 import type { LucideIcon } from "lucide-react";
 import {
   createMyFatoorahPayment,
-  sha256Hex,
   saveGuestToken,
   type CreatePaymentResult,
 } from "@/lib/payment";
@@ -149,6 +148,13 @@ const STALE_KEY_CODES = new Set(["checkout_key_conflict", "checkout_superseded",
 /** Waits for another request's lease on the same order to end. */
 const PAYMENT_RETRY_DELAY_MS = 2_000;
 const PAYMENT_RETRY_LIMIT = 2;
+/** What the shopper must confirm after the server quoted different totals. */
+type QuoteNotice = "price_changed" | "coupon_changed" | "price_and_coupon_changed";
+const QUOTE_NOTICE_KEY: Record<QuoteNotice, string> = {
+  price_changed: "checkout.quote.priceChanged",
+  coupon_changed: "checkout.quote.couponChanged",
+  price_and_coupon_changed: "checkout.quote.priceAndCouponChanged",
+};
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
@@ -172,7 +178,7 @@ export default function Checkout() {
   // two orders. `submitting` alone lags a render behind.
   const submitLock = useRef(false);
   // Set when the server quoted different totals and the shopper must confirm them.
-  const [quoteNotice, setQuoteNotice] = useState<"price_changed" | "coupon_changed" | null>(null);
+  const [quoteNotice, setQuoteNotice] = useState<QuoteNotice | null>(null);
   // The unpaid order this exact checkout already has, when the shopper comes back to it.
   const [pendingOrderId, setPendingOrderId] = useState<string | null>(null);
   const busy = submitting || redirecting;
@@ -369,15 +375,17 @@ export default function Checkout() {
     const couponDropped = reason === "coupon_changed"
       || (applied !== null && couponDiscountFils(result.subtotalFils, applied.coupon) !== result.discountFils);
     if (couponDropped) updateCoupon(null);
-    setQuoteNotice(reason);
+    // Prices moved and the coupon went with them: say both, not just one.
+    const notice: QuoteNotice = couponDropped && reason === "price_changed" ? "price_and_coupon_changed" : reason;
+    setQuoteNotice(notice);
     setPendingOrderId(null);
     logOperation({
       category: "order", operation: "checkout_quote_changed", status: "info",
       metadata: {
-        reason, coupon_dropped: couponDropped, prices_synced: changed, total: result.totalFils / 1000,
+        reason, notice, coupon_dropped: couponDropped, prices_synced: changed, total: result.totalFils / 1000,
       },
     });
-    toast.error(t(reason === "coupon_changed" ? "checkout.quote.couponChanged" : "checkout.quote.priceChanged"));
+    toast.error(t(QUOTE_NOTICE_KEY[notice]));
   };
 
   const reportPaymentError = (orderId: string, res: CreatePaymentResult) => {
@@ -479,8 +487,8 @@ export default function Checkout() {
           items: lineItems,
           couponCode,
           expectedQuote: { subtotalFils, discountFils, totalFils },
-          // Only the hash leaves the browser; the raw token stays in sessionStorage.
-          paymentSessionTokenHash: await sha256Hex(session.guestToken),
+          // The server digests the token and stores only the digest.
+          paymentSessionToken: session.guestToken,
           language: lang,
         });
       } catch (error) {
@@ -782,7 +790,7 @@ export default function Checkout() {
   // Stays until the next submit: the totals on screen are not the ones confirmed before.
   const quoteNoticePanel = quoteNotice && !busy && (
     <p role="status" className={cn(noticeClass, "border-sky-300/70 bg-sky-50 text-sky-900 dark:border-sky-500/30 dark:text-sky-100")}>
-      {t(quoteNotice === "coupon_changed" ? "checkout.quote.couponChanged" : "checkout.quote.priceChanged")}
+      {t(QUOTE_NOTICE_KEY[quoteNotice])}
     </p>
   );
   const pendingOrderNotice = pendingOrderId && !busy && !quoteNotice && (

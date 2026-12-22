@@ -12,7 +12,8 @@
 --   fixed discount   = least(subtotal, discount_value)
 --   total            = subtotal - discount        (total <= 0 is rejected)
 -- Every amount written by these functions comes from the database. A client
--- only sends product ids, quantities and the quote it confirmed.
+-- only sends product ids, quantities, the quote it confirmed and, for a guest,
+-- the session token itself: the database digests it and stores only the digest.
 --
 -- Coupon usage for orders created by public.create_checkout_order is counted
 -- once, after a verified payment. Orders without a private.checkout_sessions
@@ -247,14 +248,18 @@ $fn$;
 -- quote, orders + order_items + session insert, internal notification.
 CREATE OR REPLACE FUNCTION public.create_checkout_order(
   p_checkout_key uuid,p_customer jsonb,p_items jsonb,p_coupon_code text,
-  p_expected_quote jsonb,p_payment_session_token_hash text,p_language text)
+  p_expected_quote jsonb,p_payment_session_token text,p_language text)
 RETURNS jsonb LANGUAGE plpgsql SECURITY DEFINER
 SET search_path=pg_catalog,pg_temp AS $fn$
 DECLARE
   v_actor uuid:=auth.uid();
   v_code text:=nullif(upper(btrim(coalesce(p_coupon_code,''))),'');
   v_language text:=coalesce(nullif(btrim(coalesce(p_language,'')),''),'en');
-  v_token_hash text:=nullif(btrim(coalesce(p_payment_session_token_hash,'')),'');
+  -- The guest token arrives as the shopper holds it and is digested here.
+  -- Only the digest is compared or stored, so a digest read from a row
+  -- (the legacy guest read window still shows recent ones) is no credential.
+  v_raw_token text:=nullif(p_payment_session_token,'');
+  v_token_hash text;
   v_customer jsonb:='{}'; v_norm jsonb; v_priced jsonb; v_quote jsonb; v_exp jsonb; v_hash text;
   v_field text; v_limit integer;
   v_subtotal numeric; v_discount numeric:=0; v_total numeric;
@@ -269,8 +274,11 @@ BEGIN
   IF NOT public.ecommerce_ordering_enabled() THEN
     RAISE EXCEPTION USING ERRCODE='55000',MESSAGE='ordering_disabled';
   END IF;
-  IF v_token_hash IS NOT NULL AND v_token_hash !~ '^[a-f0-9]{64}$' THEN
-    RAISE EXCEPTION USING ERRCODE='22023',MESSAGE='invalid_guest_token';
+  IF v_raw_token IS NOT NULL THEN
+    IF length(v_raw_token) NOT BETWEEN 16 AND 200 OR v_raw_token<>btrim(v_raw_token) THEN
+      RAISE EXCEPTION USING ERRCODE='22023',MESSAGE='invalid_guest_token';
+    END IF;
+    v_token_hash:=encode(sha256(convert_to(v_raw_token,'UTF8')),'hex');
   END IF;
 
   -- Customer and address: only known keys, only trimmed text.
@@ -386,7 +394,8 @@ BEGIN
           v_discount,v_reason)->'items');
   END IF;
 
-  -- New order. A guest checkout is authorized by its token hash alone.
+  -- New order. A guest checkout is authorized by its session token alone: the
+  -- digest computed above, never anything a client hashed itself.
   IF v_actor IS NULL AND v_token_hash IS NULL THEN
     RAISE EXCEPTION USING ERRCODE='22023',MESSAGE='guest_token_required';
   END IF;
@@ -631,13 +640,11 @@ BEGIN
   SELECT * INTO v_attempt FROM public.payment_attempts
     WHERE order_id=p_order_id AND provider='myfatoorah' AND checkout_state IN ('creating','ready','unknown');
   IF FOUND THEN
+    -- A managed ready attempt is closed only by a `payment_expired` outcome
+    -- bound to its own row, which the payment owner records. Never by the
+    -- order's status: that may describe an older invoice of the same order.
     IF v_attempt.checkout_state='ready' THEN
-      IF v_order.payment_status='payment_expired' THEN
-        -- Expiry is proven by a settled provider status, never by local age.
-        UPDATE public.payment_attempts SET checkout_state='expired' WHERE id=v_attempt.id;
-      ELSE
-        RETURN private.checkout_claim_result('ready',v_order,v_attempt);
-      END IF;
+      RETURN private.checkout_claim_result('ready',v_order,v_attempt);
     ELSIF v_attempt.claim_expires_at>v_now THEN
       RETURN private.checkout_claim_result('in_progress',v_order,v_attempt);
     ELSIF v_attempt.request_payload IS NOT NULL AND v_attempt.provider_requested_at IS NOT NULL
@@ -658,11 +665,15 @@ BEGIN
   END IF;
 
   -- Attempts written before this release keep their own link when it is still
-  -- the payable one. Their rows are read, never rewritten.
+  -- the payable one. This function only reads them: the payment owner closes
+  -- one when its own invoice is proven expired. Once the order has a managed
+  -- attempt, a pre-release row is never used again.
   IF v_order.payment_status IS DISTINCT FROM 'payment_expired' THEN
     SELECT * INTO v_attempt FROM public.payment_attempts
       WHERE order_id=p_order_id AND provider='myfatoorah' AND checkout_state IS NULL AND status='created'
         AND invoice_id IS NOT NULL AND payment_url IS NOT NULL
+        AND NOT EXISTS(SELECT 1 FROM public.payment_attempts ma WHERE ma.order_id=p_order_id
+          AND ma.provider='myfatoorah' AND ma.checkout_state IS NOT NULL)
       ORDER BY created_at DESC LIMIT 1;
     IF FOUND THEN RETURN private.checkout_claim_result('ready',v_order,v_attempt); END IF;
   END IF;
@@ -714,8 +725,11 @@ BEGIN
   -- Same lock order as every payment writer: order first, then attempt.
   SELECT * INTO v_order FROM public.orders WHERE id=v_order_id FOR UPDATE;
   SELECT * INTO v_attempt FROM public.payment_attempts WHERE id=p_attempt_id FOR UPDATE;
-  -- A caller whose lease was taken over may not write its late answer.
-  IF v_attempt.claim_token IS DISTINCT FROM p_claim_token OR v_attempt.checkout_state='failed_before_create' THEN
+  -- A caller whose lease was taken over may not write its late answer. Nor
+  -- may a delayed answer make an attempt payable again that the provider
+  -- reported expired, or that failed before anything was created.
+  IF v_attempt.claim_token IS DISTINCT FROM p_claim_token
+    OR v_attempt.checkout_state IN ('failed_before_create','expired') THEN
     RAISE EXCEPTION USING ERRCODE='40001',MESSAGE='checkout_claim_lost';
   END IF;
   -- Never overwrite the invoice an attempt is already bound to.
@@ -844,8 +858,10 @@ BEGIN
 END
 $fn$;
 
--- Same contract and the same six result keys. The only change is the hook
--- that opens one coupon redemption for a paid atomic-checkout order.
+-- Same contract and the same six result keys. Three changes: the hook that
+-- opens one coupon redemption for a paid atomic-checkout order; an expired
+-- invoice closes its own attempt row; and an unpaid outcome for an attempt that
+-- is no longer the order's open one leaves the order as it is.
 CREATE OR REPLACE FUNCTION public.wa_record_provider_payment_outcome(p_order_id uuid,p_attempt_id uuid,
   p_provider_status jsonb,p_source text)
 RETURNS jsonb LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,public,private,pg_temp AS $fn$
@@ -869,12 +885,29 @@ BEGIN
   SELECT * INTO ordered FROM public.orders WHERE id=p_order_id FOR UPDATE;
   IF NOT FOUND THEN RAISE EXCEPTION USING ERRCODE='P0002',MESSAGE='payment_order_missing'; END IF;
   attempt:=private.integration_bind_invoice(p_order_id,p_attempt_id,p_provider_status,p_source);
+  -- Expiry is proven for this invoice, so it closes this attempt row alone:
+  -- a managed one in any open state, or a row written before this release.
+  -- `attempt` is not read again; what follows uses only its id and invoice_id.
+  IF mapped='payment_expired' THEN
+    UPDATE public.payment_attempts SET checkout_state='expired',claim_expires_at=NULL
+      WHERE id=attempt.id AND (checkout_state IN ('creating','ready','unknown') OR checkout_state IS NULL);
+  END IF;
   SELECT * INTO outcome FROM private.wa_payment_outcomes WHERE order_id=p_order_id;
   IF mapped='paid' AND outcome.id IS NULL THEN
     outcome:=private.integration_record_first_success(ordered,attempt,p_provider_status,p_source);
   END IF;
   IF mapped='paid' THEN PERFORM private.checkout_record_paid_coupon(p_order_id,outcome.id); END IF;
-  changed:=private.integration_order_payment_update(ordered,attempt,p_provider_status,mapped);
+  -- An unpaid outcome for an attempt that is no longer the order's open one
+  -- (an older invoice reported late) says nothing about the invoice that is
+  -- payable now: the order keeps its status and its invoice. A paid outcome
+  -- always applies, so a late real payment settles.
+  IF mapped<>'paid' AND EXISTS(SELECT 1 FROM public.payment_attempts oa
+    WHERE oa.order_id=p_order_id AND oa.provider='myfatoorah' AND oa.id<>attempt.id
+      AND oa.checkout_state IN ('creating','ready','unknown')) THEN
+    changed:=false;
+  ELSE
+    changed:=private.integration_order_payment_update(ordered,attempt,p_provider_status,mapped);
+  END IF;
   IF mapped='paid' AND outcome.id IS NOT NULL THEN
     PERFORM private.integration_schedule_verification(outcome);
   END IF;

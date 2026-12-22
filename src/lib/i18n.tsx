@@ -203,6 +203,10 @@ export const TRANSLATIONS: Dict = {
     en: "This coupon is no longer valid, so it was removed. Please review the new total.",
     ar: "لم يعد كود الخصم صالحاً وتمت إزالته. يرجى مراجعة المبلغ الجديد.",
   },
+  "checkout.quote.priceAndCouponChanged": {
+    en: "Prices changed since this cart was built, and the coupon no longer applies, so it was removed. The totals were updated — please review them before you pay.",
+    ar: "تغيّرت الأسعار منذ تجهيز هذه السلة ولم يعد كود الخصم صالحاً، فتمت إزالته. تم تحديث المبالغ — يرجى مراجعتها قبل الدفع.",
+  },
   "checkout.pendingOrder": {
     en: "You already have an unpaid order for this cart. \"Pay now\" continues that order instead of placing a new one.",
     ar: "لديك طلب غير مدفوع لهذه السلة. «ادفع الآن» يُكمل نفس الطلب بدلاً من إنشاء طلب جديد.",

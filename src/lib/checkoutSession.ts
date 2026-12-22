@@ -4,9 +4,11 @@
 // - The key identifies one request (cart, coupon, details, confirmed totals).
 //   Submitting the same request again reuses the unpaid order instead of
 //   creating another; any change gets a new key and a new order at once.
-// - The token authorizes a guest order. Only its SHA-256 ever leaves the
-//   browser. It stays the same across changes in this tab, which is how the
-//   server knows which earlier unpaid orders the new one replaces.
+// - The token authorizes a guest order. It goes to the server, which digests
+//   it with SHA-256 and stores only the digest: a digest read from a stored
+//   row is no credential. The token stays the same across changes in this tab,
+//   which is how the server knows which earlier unpaid orders the new one
+//   replaces.
 // - The shopper (`customerId`: a signed-in customer, or null for a guest)
 //   binds both to one person. The server answers, and replaces, a shopper's
 //   own orders only, so a session is never reused under another sign-in.
@@ -50,7 +52,7 @@ export interface CheckoutSession {
   checkoutKey: string;
   /** Digest of the request this key was issued for. */
   fingerprint: string;
-  /** Authorizes a guest order; only its hash is sent. */
+  /** Authorizes a guest order. The server digests it with SHA-256 and stores only the digest. */
   guestToken: string;
   /** The shopper this session belongs to: a signed-in customer id, or null for a guest. */
   customerId: string | null;
@@ -241,11 +243,20 @@ export function savePendingCart(pending: PendingCart) {
   writeJson(PENDING_CART_KEY, pending);
 }
 
-/** Returns and forgets the cart that was sent to payment for this order. */
+/**
+ * Returns and forgets the cart that was sent to payment for this order. A cart
+ * stored for another order is left where it is: it belongs to that order's own
+ * callback, and taking it here would lose it.
+ */
 export function takePendingCart(orderId: string): PendingCart | null {
   const stored = readJson(PENDING_CART_KEY);
+  // Nothing usable is stored: drop it.
+  if (!isPendingCart(stored)) {
+    removeKey(PENDING_CART_KEY);
+    return null;
+  }
+  if (stored.orderId !== orderId) return null;
   removeKey(PENDING_CART_KEY);
-  if (!isPendingCart(stored) || stored.orderId !== orderId) return null;
   return stored;
 }
 

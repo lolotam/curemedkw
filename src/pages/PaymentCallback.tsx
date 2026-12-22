@@ -6,7 +6,7 @@ import { SiteLayout } from "@/components/site/SiteLayout";
 import { useI18n } from "@/lib/i18n";
 import { verifyMyFatoorahPayment, getGuestToken, type VerifyPaymentResult } from "@/lib/payment";
 import { fetchCheckoutConfirmation } from "@/lib/db";
-import { cartMatchesItems, clearCheckoutSession, takePendingCart } from "@/lib/checkoutSession";
+import { cartMatchesItems, clearCheckoutSession, loadCheckoutSession, takePendingCart } from "@/lib/checkoutSession";
 import { saveCoupon } from "@/lib/useCartCoupon";
 import { ColorfulHeroBg, GlowCard, Icon3D, Reveal } from "@/components/site/ColorfulFx";
 import { cn } from "@/lib/utils";
@@ -29,13 +29,17 @@ export default function PaymentCallback() {
   const paymentId = params.get("paymentId") || params.get("payment_id");
   const orderId = params.get("order_id");
 
-  // A paid order finishes its checkout: the session and the coupon go, and the
+  // A paid order finishes its checkout: its session and its coupon go, and the
   // cart goes only when it still holds exactly what was paid for. A cart
-  // changed since (an item added, a quantity edited) is never wiped.
+  // changed since (an item added, a quantity edited) is never wiped. And
+  // nothing that belongs to another order in this tab is touched: this page
+  // can be revisited long after a newer order was started here.
   const finishPaidOrder = async (paidOrderId: string) => {
+    const session = loadCheckoutSession();
+    const ownsSession = session?.orderId === paidOrderId;
+    if (session && !ownsSession) return;
     // The confirmation page keeps needing the guest token: it is retained.
-    clearCheckoutSession();
-    saveCoupon(null);
+    if (ownsSession) clearCheckoutSession();
     const snapshot = takePendingCart(paidOrderId);
     let paidItems = snapshot?.items ?? null;
     if (!paidItems) {
@@ -46,7 +50,11 @@ export default function PaymentCallback() {
         paidItems = null; // Unproven cart: left untouched.
       }
     }
-    if (paidItems && cartMatchesItems(cartNow.current, paidItems)) clear();
+    const matchesCart = Boolean(paidItems && cartMatchesItems(cartNow.current, paidItems));
+    // The coupon is this order's when this tab's checkout is, or when no
+    // checkout is left here and the cart is the one that was paid for.
+    if (ownsSession || (!session && matchesCart)) saveCoupon(null);
+    if (matchesCart) clear();
   };
 
   useEffect(() => {

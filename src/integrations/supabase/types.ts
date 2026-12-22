@@ -1258,7 +1258,7 @@ export type Database = {
           p_expected_quote: Json
           p_items: Json
           p_language: string
-          p_payment_session_token_hash: string | null
+          p_payment_session_token: string | null
         }
         Returns: Json
       }

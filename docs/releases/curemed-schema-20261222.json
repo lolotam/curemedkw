@@ -386,9 +386,9 @@
       "ordinal": 38,
       "filename": "20261222000100_atomic_checkout_and_coupon_settlement.sql",
       "path": "supabase/migrations/20261222000100_atomic_checkout_and_coupon_settlement.sql",
-      "gitBlob": "eedef92e7045dc2190985d95003ba52fd1adbf2a",
-      "sha256GitBytes": "8e856a8047dc98e8868226721f813d55a8ead0ea3e0b97b550170b860e07add4",
-      "bytes": 68891,
+      "gitBlob": "b0842c76d1ecbb8aee05b7928f8c7a05d7eb416a",
+      "sha256GitBytes": "6f35ffae67388a722219e2417d7f6706eb5a1cd0b045cf7d6d85120e5d89b208",
+      "bytes": 71042,
       "header": "-- Atomic checkout and coupon settlement (schema phase).\n--",
       "activationFunctions": [
         "public.checkout_activate_legacy_lockdown"
