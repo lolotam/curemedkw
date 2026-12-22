@@ -53,7 +53,7 @@ import {
   saveGuestToken,
   type CreatePaymentResult,
 } from "@/lib/payment";
-import { formatKwd, toFils } from "@/lib/checkoutMoney";
+import { couponDiscountFils, formatKwd, toFils } from "@/lib/checkoutMoney";
 import {
   checkoutFingerprint,
   clearCheckoutSession,
@@ -176,6 +176,23 @@ export default function Checkout() {
   // The unpaid order this exact checkout already has, when the shopper comes back to it.
   const [pendingOrderId, setPendingOrderId] = useState<string | null>(null);
   const busy = submitting || redirecting;
+  // `redirecting` as the pageshow listener below sees it, between renders.
+  const redirectingRef = useRef(redirecting);
+  useEffect(() => { redirectingRef.current = redirecting; }, [redirecting]);
+  // A page restored from the back/forward cache comes back with the state it
+  // left with. One that left while following the payment link is still
+  // `redirecting`, and one that left mid-submit still holds the lock; without
+  // this, "Pay" would stay disabled until a reload.
+  useEffect(() => {
+    const onPageShow = (event: PageTransitionEvent) => {
+      if (!event.persisted && !redirectingRef.current) return;
+      submitLock.current = false;
+      setSubmitting(false);
+      setRedirecting(false);
+    };
+    window.addEventListener("pageshow", onPageShow);
+    return () => window.removeEventListener("pageshow", onPageShow);
+  }, []);
   // Persist the form as the shopper edits it.
   useEffect(() => { saveForm(form); }, [form]);
 
@@ -267,7 +284,7 @@ export default function Checkout() {
         discountFils,
         totalFils,
       })
-        .then((fingerprint) => setPendingOrderId(pendingOrderFor(fingerprint)))
+        .then((fingerprint) => setPendingOrderId(pendingOrderFor(fingerprint, user?.id ?? null)))
         .catch(() => setPendingOrderId(null));
     }, 300);
     return () => clearTimeout(timer);
@@ -338,19 +355,27 @@ export default function Checkout() {
   };
 
   // The server quoted different totals and ordered nothing. Bring the cart to
-  // the server's prices, drop a coupon that stopped being valid, and wait for
-  // the shopper to confirm the new total before ordering again.
+  // the server's prices, drop a coupon the server no longer prices as this
+  // copy of it, and wait for the shopper to confirm the new total before
+  // ordering again.
   const applyQuoteChange = (result: CreateOrderResult) => {
     const reason = result.reason ?? "price_changed";
     const changed = syncUnitPrices(
       (result.items ?? []).map((i) => ({ productId: i.productId, priceFils: i.unitPriceFils })),
     );
-    if (reason === "coupon_changed") updateCoupon(null);
+    // The server no longer gives this coupon the discount it gives here:
+    // it stopped being valid, or its terms were edited while applied. Kept,
+    // every submit would quote the same disagreement again.
+    const couponDropped = reason === "coupon_changed"
+      || (applied !== null && couponDiscountFils(result.subtotalFils, applied.coupon) !== result.discountFils);
+    if (couponDropped) updateCoupon(null);
     setQuoteNotice(reason);
     setPendingOrderId(null);
     logOperation({
       category: "order", operation: "checkout_quote_changed", status: "info",
-      metadata: { reason, prices_synced: changed, total: result.totalFils / 1000 },
+      metadata: {
+        reason, coupon_dropped: couponDropped, prices_synced: changed, total: result.totalFils / 1000,
+      },
     });
     toast.error(t(reason === "coupon_changed" ? "checkout.quote.couponChanged" : "checkout.quote.priceChanged"));
   };
@@ -369,8 +394,9 @@ export default function Checkout() {
       case "payment_creation_unresolved":
         toast.error(t("checkout.payment.unresolved"));
         break;
+      // The order's verification is under way; the confirmation page follows it.
       case "order_already_paid":
-      case "payment_status_pending":
+      case "verification_pending":
         navigate(`/order-confirmation/${orderId}`, { replace: true });
         break;
       case "order_cancelled":
@@ -430,8 +456,9 @@ export default function Checkout() {
 
   const placeOrder = async () => {
     const customer = buildCustomer();
+    const customerId = user?.id ?? null;
     const fingerprint = await checkoutFingerprint({
-      customerId: user?.id ?? null,
+      customerId,
       items: lineItems,
       couponCode,
       customer,
@@ -440,8 +467,9 @@ export default function Checkout() {
       discountFils,
       totalFils,
     });
-    // Same request as before keeps its key, so its unpaid order is reused.
-    let session = resolveCheckoutSession(fingerprint);
+    // Same request as before keeps its key, so its unpaid order is reused. The
+    // session belongs to this shopper: another sign-in in this tab gets a new one.
+    let session = resolveCheckoutSession(fingerprint, customerId);
     for (let attempt = 0; ; attempt += 1) {
       let result: CreateOrderResult;
       try {
@@ -460,7 +488,7 @@ export default function Checkout() {
         // The key was closed, expired, or issued to another request. That call
         // ordered nothing, so one retry with a fresh key is safe.
         if (STALE_KEY_CODES.has(code) && attempt === 0) {
-          session = renewCheckoutSession(fingerprint);
+          session = renewCheckoutSession(fingerprint, customerId);
           continue;
         }
         reportOrderError(code);

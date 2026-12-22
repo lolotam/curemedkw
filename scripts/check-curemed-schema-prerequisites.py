@@ -8,7 +8,7 @@ import re
 import subprocess
 
 INVENTORY = "docs/releases/curemed-schema-20261222.json"
-INVENTORY_SHA256 = "76e0f26eb102293b8917183d7008f778ff501545ee74cc83199e656d29f776f3"
+INVENTORY_SHA256 = "ea2c4deea7969e6a1106e7721b7e027dd15b3e6313dd99962ac411146d1358b0"
 MIGRATION_COUNT = 38
 # Functions that read or write the checkout and payment tables this inventory
 # freezes. A manifest that deploys any of them must declare the inventory.

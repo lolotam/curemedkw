@@ -74,9 +74,13 @@ export class MyFatoorahError extends Error {
   }
 }
 
-/** A 5xx (or a conflict) never proves that the provider refused the request. */
+/**
+ * A 5xx, a conflict or a request timeout never proves that the provider
+ * refused the request: a 408 may come from a gateway after the request was
+ * forwarded, so whether an invoice was created is unknown.
+ */
 function classifyStatus(status: number): MyFatoorahErrorKind {
-  return status >= 500 || status === 409 ? "uncertain" : "rejected";
+  return status >= 500 || status === 408 || status === 409 ? "uncertain" : "rejected";
 }
 
 /**

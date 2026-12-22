@@ -377,13 +377,9 @@ export async function handleCreatePayment(
         body: claim.request_payload,
         idempotencyKey,
       });
-      let created: CreatePaymentData;
-      try {
-        created = readCreatedPayment(result?.Data);
-      } catch (error) {
-        await recordPaymentError(admin, attemptId, claimToken, "outcome_unknown");
-        throw error;
-      }
+      // An answer without a payable invoice throws a `MyFatoorahError` of kind
+      // `uncertain`; the catch below records that once, like a failed call.
+      const created = readCreatedPayment(result?.Data);
       const finished = await paymentRpc(admin, "checkout_finish_payment", {
         p_attempt_id: attemptId,
         p_claim_token: claimToken,

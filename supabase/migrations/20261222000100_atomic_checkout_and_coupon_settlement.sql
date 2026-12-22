@@ -142,7 +142,7 @@ CREATE OR REPLACE FUNCTION private.checkout_coupon_quote(p_code text,p_subtotal 
 RETURNS jsonb LANGUAGE plpgsql STABLE SET search_path=pg_catalog,public,private,pg_temp AS $fn$
 DECLARE v_coupon public.coupons; v_reason text; v_discount numeric:=0; v_ok boolean:=false;
 BEGIN
-  IF p_subtotal IS NULL OR p_subtotal::text='NaN' OR p_subtotal<0 THEN
+  IF p_subtotal IS NULL OR p_subtotal::text IN ('NaN','Infinity','-Infinity') OR p_subtotal<0 THEN
     RAISE EXCEPTION USING ERRCODE='22023',MESSAGE='invalid_checkout_subtotal';
   END IF;
   IF nullif(btrim(coalesce(p_code,'')),'') IS NULL THEN
@@ -152,9 +152,10 @@ BEGIN
     IF NOT FOUND OR NOT v_coupon.is_active THEN v_reason:='Invalid coupon code';
     ELSIF v_coupon.expires_at IS NOT NULL AND v_coupon.expires_at<now() THEN v_reason:='Coupon has expired';
     -- public.coupons has no constraint for these: a percent above 100 or a
-    -- non-finite value is refused here instead of producing a negative total.
-    ELSIF v_coupon.discount_value::text='NaN' OR v_coupon.discount_value<0
-      OR v_coupon.min_order_amount::text='NaN' OR v_coupon.min_order_amount<0
+    -- non-finite value is refused here instead of pricing a negative total
+    -- or a whole order free.
+    ELSIF v_coupon.discount_value::text IN ('NaN','Infinity','-Infinity') OR v_coupon.discount_value<0
+      OR v_coupon.min_order_amount::text IN ('NaN','Infinity','-Infinity') OR v_coupon.min_order_amount<0
       OR (v_coupon.discount_type='percent' AND v_coupon.discount_value>100) THEN v_reason:='Invalid coupon code';
     ELSIF v_coupon.max_uses IS NOT NULL AND v_coupon.used_count>=v_coupon.max_uses THEN v_reason:='Coupon usage limit reached';
     ELSIF p_subtotal<v_coupon.min_order_amount THEN v_reason:='Minimum order amount not met';
@@ -171,14 +172,20 @@ BEGIN
 END
 $fn$;
 
--- Same signature and same outputs as before; now derived from the shared quote.
+-- Same signature as before, now derived from the shared quote. A blank code is
+-- answered as an invalid coupon: it used to answer ok = true with every other
+-- field NULL, which a caller that reads the fields cannot use.
 CREATE OR REPLACE FUNCTION public.validate_coupon(_code text,_subtotal numeric)
 RETURNS TABLE(ok boolean,reason text,discount_type text,discount_value numeric,discount numeric,
   min_order_amount numeric,coupon_id uuid)
 LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path=pg_catalog,public,private,pg_temp AS $fn$
 DECLARE q jsonb;
 BEGIN
-  IF _subtotal IS NULL OR _subtotal::text='NaN' OR _subtotal<0 THEN
+  IF nullif(btrim(coalesce(_code,'')),'') IS NULL THEN
+    RETURN QUERY SELECT false,'Invalid coupon code',NULL::text,NULL::numeric,NULL::numeric,NULL::numeric,NULL::uuid;
+    RETURN;
+  END IF;
+  IF _subtotal IS NULL OR _subtotal::text IN ('NaN','Infinity','-Infinity') OR _subtotal<0 THEN
     RAISE EXCEPTION USING ERRCODE='22023',MESSAGE='invalid_checkout_subtotal';
   END IF;
   q:=private.checkout_coupon_quote(_code,_subtotal);
@@ -354,15 +361,11 @@ BEGIN
     END IF;
     -- Still unpaid: prices and coupon terms are re-checked before the same
     -- order can be paid again. A drifted order is never repriced in place.
-    BEGIN
-      SELECT private.checkout_price_items(coalesce(jsonb_agg(jsonb_build_object('product_id',product_id,
-        'quantity',quantity)),'[]'::jsonb)) INTO v_priced
-        FROM public.order_items WHERE order_id=v_order.id;
-    EXCEPTION WHEN OTHERS THEN
-      PERFORM private.checkout_close_open_attempts(v_order.id);
-      UPDATE private.checkout_sessions SET superseded_at=now() WHERE checkout_key=p_checkout_key;
-      RAISE;
-    END;
+    -- An unavailable product raises out of here and rolls the whole call
+    -- back, which is what tells the shopper to change the cart.
+    SELECT private.checkout_price_items(coalesce(jsonb_agg(jsonb_build_object('product_id',product_id,
+      'quantity',quantity)),'[]'::jsonb)) INTO v_priced
+      FROM public.order_items WHERE order_id=v_order.id;
     v_subtotal:=(v_priced->>'subtotal')::numeric;
     v_quote:=CASE WHEN v_session.coupon_id IS NULL THEN private.checkout_coupon_quote(NULL,v_subtotal)
       ELSE private.checkout_coupon_quote(v_order.coupon_code,v_subtotal) END;
@@ -387,14 +390,19 @@ BEGIN
   IF v_actor IS NULL AND v_token_hash IS NULL THEN
     RAISE EXCEPTION USING ERRCODE='22023',MESSAGE='guest_token_required';
   END IF;
-  -- A previous order from the same checkout context (same guest
-  -- token) that is already paid or still being verified is returned instead.
+  -- A previous order from the same checkout context (same guest token) that
+  -- is already paid or still being verified is returned instead. The context
+  -- is also the same shopper: a tab keeps its token across sign-in, sign-out
+  -- and account switches, and one shopper's order must never be answered,
+  -- nor closed, for another.
   IF v_token_hash IS NOT NULL THEN
     PERFORM pg_advisory_xact_lock(20261222,hashtext('token:'||v_token_hash));
     SELECT * INTO v_prev FROM public.orders o
       WHERE o.payment_session_token_hash=v_token_hash
+        AND o.user_id IS NOT DISTINCT FROM v_actor
         AND o.payment_status IN ('paid','pending_status_update','refunded','partially_refunded')
-        AND EXISTS(SELECT 1 FROM private.checkout_sessions s WHERE s.order_id=o.id AND s.superseded_at IS NULL)
+        AND EXISTS(SELECT 1 FROM private.checkout_sessions s WHERE s.order_id=o.id AND s.superseded_at IS NULL
+          AND s.customer_id IS NOT DISTINCT FROM v_actor)
       ORDER BY o.created_at DESC LIMIT 1;
     IF FOUND THEN RETURN private.checkout_order_result('previous_order_open',v_prev); END IF;
   END IF;
@@ -409,10 +417,16 @@ BEGIN
   IF NOT (v_quote->>'ok')::boolean AND v_code IS NOT NULL THEN
     RETURN private.checkout_quote_delta(v_priced,v_subtotal,0,'coupon_changed');
   END IF;
+  -- Prices moved: `price_changed`. The prices held and only the discount or
+  -- the total moved: the coupon's terms changed (an edited, still valid
+  -- coupon), which the shopper can only resolve by dropping the coupon. Said
+  -- as `price_changed`, a shopper who keeps it is refused again and again.
   IF (v_subtotal*1000)::bigint IS DISTINCT FROM (v_exp->>'subtotal_millis')::bigint
     OR (v_discount*1000)::bigint IS DISTINCT FROM (v_exp->>'discount_millis')::bigint
     OR (v_total*1000)::bigint IS DISTINCT FROM (v_exp->>'total_millis')::bigint THEN
-    RETURN private.checkout_quote_delta(v_priced,v_subtotal,v_discount,'price_changed');
+    RETURN private.checkout_quote_delta(v_priced,v_subtotal,v_discount,
+      CASE WHEN (v_subtotal*1000)::bigint IS DISTINCT FROM (v_exp->>'subtotal_millis')::bigint
+        THEN 'price_changed' ELSE 'coupon_changed' END);
   END IF;
   -- Nothing is collected for a zero or negative total.
   IF v_total<=0 THEN
@@ -439,14 +453,16 @@ BEGIN
     VALUES(p_checkout_key,v_order.id,v_hash,v_actor,(v_quote->>'coupon_id')::uuid,
       CASE WHEN v_code IS NOT NULL THEN v_quote END,now(),now()+interval '24 hours');
 
-  -- Earlier unpaid orders of the same checkout context are superseded. Their
-  -- invoices are not cancelled at the provider; a late payment on one of them
-  -- still settles through the normal payment path.
+  -- Earlier unpaid orders of the same checkout context, and the same shopper,
+  -- are superseded. Their invoices are not cancelled at the provider; a late
+  -- payment on one of them still settles through the normal payment path.
   WITH closed AS (
     UPDATE private.checkout_sessions s SET superseded_at=now()
     WHERE s.superseded_at IS NULL AND s.checkout_key<>p_checkout_key AND v_token_hash IS NOT NULL
+      AND s.customer_id IS NOT DISTINCT FROM v_actor
       AND EXISTS(SELECT 1 FROM public.orders o WHERE o.id=s.order_id
         AND o.payment_session_token_hash IS NOT DISTINCT FROM v_token_hash
+        AND o.user_id IS NOT DISTINCT FROM v_actor
         AND o.payment_status NOT IN ('paid','pending_status_update','refunded','partially_refunded'))
     RETURNING s.order_id
   )
@@ -722,6 +738,8 @@ BEGIN
     provider_expires_at=CASE WHEN request_payload ? 'PaymentExpiry'
       THEN (request_payload->>'PaymentExpiry')::timestamptz END,
     status=CASE WHEN v_state IN ('ready','ordering_disabled') THEN 'created' ELSE status END,
+    -- An invoice was created: the earlier refusal of this attempt is history.
+    error_message=CASE WHEN v_state IN ('ready','ordering_disabled') THEN NULL ELSE error_message END,
     checkout_state=CASE WHEN v_state IN ('ready','ordering_disabled') THEN 'ready' ELSE 'superseded' END,
     claim_expires_at=NULL
     WHERE id=v_attempt.id;
@@ -1060,7 +1078,10 @@ BEGIN
 
   RETURN jsonb_build_object('checkout_lockdown_ready',true,'changed',v_dropped+v_created>0 OR v_counter_open,
     'policies_dropped',v_dropped,'policies_created',v_created,
-    'increment_coupon_usage_revoked',NOT pg_catalog.has_function_privilege('anon','public.increment_coupon_usage(text)','EXECUTE'));
+    -- True only when no client role can call it: the same three roles as above.
+    'increment_coupon_usage_revoked',NOT (pg_catalog.has_function_privilege('anon','public.increment_coupon_usage(text)','EXECUTE')
+      OR pg_catalog.has_function_privilege('authenticated','public.increment_coupon_usage(text)','EXECUTE')
+      OR pg_catalog.has_function_privilege('service_role','public.increment_coupon_usage(text)','EXECUTE')));
 END
 $fn$;
 

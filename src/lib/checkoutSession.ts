@@ -7,6 +7,9 @@
 // - The token authorizes a guest order. Only its SHA-256 ever leaves the
 //   browser. It stays the same across changes in this tab, which is how the
 //   server knows which earlier unpaid orders the new one replaces.
+// - The shopper (`customerId`: a signed-in customer, or null for a guest)
+//   binds both to one person. The server answers, and replaces, a shopper's
+//   own orders only, so a session is never reused under another sign-in.
 // Both live in sessionStorage: per tab, gone when the tab closes.
 
 export interface CheckoutCustomer {
@@ -49,6 +52,8 @@ export interface CheckoutSession {
   fingerprint: string;
   /** Authorizes a guest order; only its hash is sent. */
   guestToken: string;
+  /** The shopper this session belongs to: a signed-in customer id, or null for a guest. */
+  customerId: string | null;
   /** The order created for this key, once there is one. */
   orderId?: string;
   createdAt: number;
@@ -106,6 +111,7 @@ function isSession(value: unknown): value is CheckoutSession {
   return typeof v.checkoutKey === "string" && UUID_PATTERN.test(v.checkoutKey)
     && typeof v.fingerprint === "string" && /^[0-9a-f]{64}$/.test(v.fingerprint)
     && typeof v.guestToken === "string" && v.guestToken.length >= 16
+    && (v.customerId === null || typeof v.customerId === "string")
     && typeof v.createdAt === "number" && Number.isFinite(v.createdAt);
 }
 
@@ -151,11 +157,12 @@ export async function checkoutFingerprint(input: CheckoutFingerprintInput): Prom
   return sha256Hex(JSON.stringify(canonical));
 }
 
-function freshSession(fingerprint: string): CheckoutSession {
+function freshSession(fingerprint: string, customerId: string | null): CheckoutSession {
   return {
     checkoutKey: crypto.randomUUID(),
     fingerprint,
     guestToken: crypto.randomUUID(),
+    customerId,
     createdAt: Date.now(),
   };
 }
@@ -182,26 +189,32 @@ function activate(session: CheckoutSession): CheckoutSession {
 
 /**
  * The session to send for this request, and the tab's session from now on.
- * - Same request as before: the stored key and token, so an unpaid order for
- *   it is reused rather than duplicated.
+ * - Same request as before, by the same shopper: the stored key and token, so
+ *   an unpaid order for it is reused rather than duplicated.
  * - Changed request: a new key with the same token. The token is what lets the
  *   server replace the earlier unpaid order of this tab.
+ * - Another shopper in this tab (signed in, signed out, or a different
+ *   account; `customerId` differs): a new key, a new token and a new start
+ *   time. The old token stands for the other shopper's orders, so it is never
+ *   carried over.
  */
-export function resolveCheckoutSession(fingerprint: string): CheckoutSession {
+export function resolveCheckoutSession(fingerprint: string, customerId: string | null = null): CheckoutSession {
   const stored = loadCheckoutSession();
-  if (!stored) return activate(freshSession(fingerprint));
+  if (!stored) return activate(freshSession(fingerprint, customerId));
+  if (stored.customerId !== customerId) return activate(freshSession(fingerprint, customerId));
   if (stored.fingerprint === fingerprint) return stored;
   return activate({
     checkoutKey: crypto.randomUUID(),
     fingerprint,
     guestToken: stored.guestToken,
+    customerId: stored.customerId,
     createdAt: stored.createdAt,
   });
 }
 
 /** A fresh key and token, for a key the server refused or already closed. */
-export function renewCheckoutSession(fingerprint: string): CheckoutSession {
-  return activate(freshSession(fingerprint));
+export function renewCheckoutSession(fingerprint: string, customerId: string | null = null): CheckoutSession {
+  return activate(freshSession(fingerprint, customerId));
 }
 
 /** Links the order to its session, so a later visit can offer to continue it. */
@@ -213,11 +226,15 @@ export function rememberCheckoutOrder(session: CheckoutSession, orderId: string)
 
 /**
  * The unpaid order this exact request already has, when the shopper comes back
- * to the checkout. `fingerprint` is the digest of the request on screen.
+ * to the checkout. `fingerprint` is the digest of the request on screen. The
+ * order belongs to the stored session's shopper only: it is never offered to
+ * another one who signed in in the same tab.
  */
-export function pendingOrderFor(fingerprint: string): string | null {
+export function pendingOrderFor(fingerprint: string, customerId: string | null = null): string | null {
   const stored = loadCheckoutSession();
-  return stored && stored.fingerprint === fingerprint && stored.orderId ? stored.orderId : null;
+  return stored && stored.customerId === customerId && stored.fingerprint === fingerprint && stored.orderId
+    ? stored.orderId
+    : null;
 }
 
 export function savePendingCart(pending: PendingCart) {

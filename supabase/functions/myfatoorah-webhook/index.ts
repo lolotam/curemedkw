@@ -71,6 +71,8 @@ Deno.serve(async (req) => {
     // One audit row per status of a payment. A repeated delivery is dropped by
     // the unique (provider, event_reference) index instead of failing the
     // request, and a new status under the same Reference gets its own row.
+    // That index is partial (rows that have a reference), so it is no upsert
+    // target: this is a plain insert and its duplicate-key error is expected.
     const reference = eventInfo?.Reference
       ? `webhook:${eventInfo.Reference}:${d.paymentId ?? ""}:${providerStatus}`
       : null;
@@ -81,7 +83,7 @@ Deno.serve(async (req) => {
         ? (order ? "payment_unbound" : "order_not_found")
         : null;
 
-    const { error: eventError } = await admin.from("payment_events").upsert({
+    const { error: eventError } = await admin.from("payment_events").insert({
       order_id: order?.id ?? null,
       provider: "myfatoorah",
       event_source: "webhook",
@@ -96,9 +98,10 @@ Deno.serve(async (req) => {
       signature_valid: true,
       processed,
       processing_error: processingError,
-    }, { onConflict: "provider,event_reference", ignoreDuplicates: true });
+    });
 
-    if (eventError) throw new Error("payment_event_storage_unavailable");
+    // 23505: another delivery of this same event stored the row first.
+    if (eventError && eventError.code !== "23505") throw new Error("payment_event_storage_unavailable");
     return jsonResponse(req, { success: true, processed }, 200);
   } catch (error) {
     console.error(

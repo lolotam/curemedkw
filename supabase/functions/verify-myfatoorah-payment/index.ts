@@ -156,8 +156,10 @@ Deno.serve(async (req) => {
     // The reference carries the provider status, so a later event for the same
     // payment (not paid, then paid on retry) gets its own row. A repeated
     // event is dropped by the unique (provider, event_reference) index instead
-    // of failing the request after the order was already updated.
-    const { error: eventError } = await admin.from("payment_events").upsert({
+    // of failing the request after the order was already updated. That index
+    // is partial (rows that have a reference), so it is no upsert target: this
+    // is a plain insert and its duplicate-key error is expected.
+    const { error: eventError } = await admin.from("payment_events").insert({
       order_id: order.id,
       provider: "myfatoorah",
       event_source: "callback",
@@ -172,8 +174,8 @@ Deno.serve(async (req) => {
       signature_valid: null,
       // applyPaymentToOrder throws when the shared payment owner returns no receipt.
       processed: true,
-    }, { onConflict: "provider,event_reference", ignoreDuplicates: true });
-    if (eventError) {
+    });
+    if (eventError && eventError.code !== "23505") {
       // The order is already updated; the audit row is retried by the next verify.
       console.error(
         `verify-myfatoorah-payment: payment_event_storage_unavailable payment_id=${payment_id}`,
