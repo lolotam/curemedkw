@@ -2,6 +2,7 @@ import * as React from "react";
 import { createContext, useContext, useEffect, useMemo, useState } from "react";
 import type { Product } from "@/lib/db";
 import { logOperation } from "@/lib/logs";
+import { FILS_PER_KWD, fromFils, toFils } from "@/lib/checkoutMoney";
 
 export interface CartItem {
   productId: string;
@@ -9,6 +10,7 @@ export interface CartItem {
   nameAr: string;
   brand: string;
   image: string;
+  /** Unit price in KWD as the catalog showed it when the item was added. */
   price: number;
   quantity: number;
 }
@@ -17,10 +19,17 @@ interface CartContextValue {
   items: CartItem[];
   count: number;
   subtotal: number;
+  /** Subtotal in integer fils: the sum of every line, with no floating-point drift. */
+  subtotalFils: number;
   add: (product: Product, qty?: number) => void;
   remove: (productId: string) => void;
   setQuantity: (productId: string, qty: number) => void;
   clear: () => void;
+  /**
+   * Replaces unit prices with the server's after the catalog moved. Returns how
+   * many items changed.
+   */
+  syncUnitPrices: (prices: ReadonlyArray<{ productId: string; priceFils: number }>) => number;
 }
 
 const CartContext = createContext<CartContextValue | null>(null);
@@ -52,11 +61,12 @@ export function CartProvider({ children }: { children: React.ReactNode }) {
 
   const value = useMemo<CartContextValue>(() => {
     const count = items.reduce((sum, i) => sum + i.quantity, 0);
-    const subtotal = items.reduce((sum, i) => sum + i.quantity * i.price, 0);
+    const subtotalFils = items.reduce((sum, i) => sum + toFils(i.price) * i.quantity, 0);
     return {
       items,
       count,
-      subtotal,
+      subtotal: fromFils(subtotalFils),
+      subtotalFils,
       add: (product, qty = 1) => {
         setItems((prev) => {
           const existing = prev.find((i) => i.productId === product.id);
@@ -91,6 +101,19 @@ export function CartProvider({ children }: { children: React.ReactNode }) {
             .filter((i) => i.quantity > 0),
         ),
       clear: () => setItems([]),
+      syncUnitPrices: (prices) => {
+        const latest = new Map(prices.map((p) => [p.productId, p.priceFils]));
+        const changed = items.filter(
+          (i) => latest.has(i.productId) && latest.get(i.productId) !== toFils(i.price),
+        ).length;
+        if (changed > 0) {
+          setItems((prev) => prev.map((i) => {
+            const priceFils = latest.get(i.productId);
+            return priceFils === undefined ? i : { ...i, price: priceFils / FILS_PER_KWD };
+          }));
+        }
+        return changed;
+      },
     };
   }, [items]);
 

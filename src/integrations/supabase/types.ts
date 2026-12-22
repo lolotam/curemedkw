@@ -612,6 +612,17 @@ export type Database = {
       payment_attempts: {
         Row: {
           amount: number
+          checkout_generation: number | null
+          checkout_state:
+            | "creating"
+            | "ready"
+            | "unknown"
+            | "failed_before_create"
+            | "expired"
+            | "superseded"
+            | null
+          claim_expires_at: string | null
+          claim_token: string | null
           created_at: string
           currency: string
           error_message: string | null
@@ -623,6 +634,8 @@ export type Database = {
           payment_method: string | null
           payment_url: string | null
           provider: string
+          provider_expires_at: string | null
+          provider_requested_at: string | null
           request_payload: Json | null
           response_payload: Json | null
           status: string | null
@@ -630,6 +643,17 @@ export type Database = {
         }
         Insert: {
           amount: number
+          checkout_generation?: number | null
+          checkout_state?:
+            | "creating"
+            | "ready"
+            | "unknown"
+            | "failed_before_create"
+            | "expired"
+            | "superseded"
+            | null
+          claim_expires_at?: string | null
+          claim_token?: string | null
           created_at?: string
           currency?: string
           error_message?: string | null
@@ -641,6 +665,8 @@ export type Database = {
           payment_method?: string | null
           payment_url?: string | null
           provider?: string
+          provider_expires_at?: string | null
+          provider_requested_at?: string | null
           request_payload?: Json | null
           response_payload?: Json | null
           status?: string | null
@@ -648,6 +674,17 @@ export type Database = {
         }
         Update: {
           amount?: number
+          checkout_generation?: number | null
+          checkout_state?:
+            | "creating"
+            | "ready"
+            | "unknown"
+            | "failed_before_create"
+            | "expired"
+            | "superseded"
+            | null
+          claim_expires_at?: string | null
+          claim_token?: string | null
           created_at?: string
           currency?: string
           error_message?: string | null
@@ -659,6 +696,8 @@ export type Database = {
           payment_method?: string | null
           payment_url?: string | null
           provider?: string
+          provider_expires_at?: string | null
+          provider_requested_at?: string | null
           request_payload?: Json | null
           response_payload?: Json | null
           status?: string | null
@@ -1189,6 +1228,43 @@ export type Database = {
           _user_id: string
         }
         Returns: boolean
+      }
+      checkout_activate_legacy_lockdown: {
+        Args: { p_actor_id: string }
+        Returns: Json
+      }
+      checkout_claim_payment: {
+        Args: {
+          p_claim_token: string
+          p_order_id: string
+          p_request_payload: Json
+          p_requested_method: string | null
+        }
+        Returns: Json
+      }
+      checkout_finish_payment: {
+        Args: { p_attempt_id: string; p_claim_token: string; p_result: Json }
+        Returns: Json
+      }
+      checkout_record_payment_error: {
+        Args: { p_attempt_id: string; p_claim_token: string; p_error_class: string }
+        Returns: Json
+      }
+      create_checkout_order: {
+        Args: {
+          p_checkout_key: string
+          p_coupon_code: string | null
+          p_customer: Json
+          p_expected_quote: Json
+          p_items: Json
+          p_language: string
+          p_payment_session_token: string | null
+        }
+        Returns: Json
+      }
+      get_checkout_confirmation: {
+        Args: { p_order_id: string; p_payment_session_token?: string | null }
+        Returns: Json
       }
       increment_coupon_usage: { Args: { _code: string }; Returns: undefined }
       next_order_number: { Args: never; Returns: string }

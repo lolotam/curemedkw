@@ -43,16 +43,68 @@ beforeEach(() => {
 });
 
 describe("Cart page styles", () => {
-  it.each(["coast", "oasis", "express"])("supports cart edits and checkout with %s", design => {
+  it.each(["coast", "oasis", "express"])("supports cart edits and 3-decimal checkout totals with %s", design => {
     state.design = design;
     const { container } = view();
     expect(container.querySelector(".order-view")).toHaveAttribute("data-design", design);
     expect(screen.getByRole("link", { name: "Proceed to checkout" })).toHaveAttribute("href", "/checkout");
     fireEvent.click(screen.getByRole("button", { name: /Increase quantity/ }));
-    expect(container.querySelector(".order-total")).toHaveTextContent("KD 12.00");
+    expect(container.querySelector(".order-total")).toHaveTextContent("KD 12.000");
     fireEvent.click(screen.getByRole("button", { name: /Remove item/ }));
     expect(screen.getByText("Your cart is empty")).toBeVisible();
     expect(screen.queryByText("Proceed to checkout")).not.toBeInTheDocument();
+  });
+
+  it("recalculates percent coupon dynamically on quantity change and drops below minOrderAmount", () => {
+    state.design = "coast";
+    localStorage.setItem("curemed.cart.v1", JSON.stringify([{
+      productId: "1", name: "Balm", nameAr: "بلسم", image: "/sample.webp", brand: "flexitol", price: 10, quantity: 1,
+    }]));
+    sessionStorage.setItem("curemed.appliedCoupon", JSON.stringify({
+      coupon: {
+        id: "c1", code: "SAVE10", discountType: "percent", discountValue: 10,
+        minOrderAmount: 10, maxUses: null, usedCount: 0, expiresAt: null, isActive: true, createdAt: "",
+      },
+      discount: 1,
+    }));
+    const { container } = view();
+    expect(container.querySelector(".order-total")).toHaveTextContent("KD 9.000");
+
+    // 10.000 -> 20.000: 10% = 2.000, total = 18.000
+    fireEvent.click(screen.getByRole("button", { name: /Increase quantity/ }));
+    expect(container.querySelector(".order-total")).toHaveTextContent("KD 18.000");
+
+    // 20.000 -> 10.000: 10% = 1.000, total = 9.000
+    fireEvent.click(screen.getByRole("button", { name: /Decrease quantity/ }));
+    expect(container.querySelector(".order-total")).toHaveTextContent("KD 9.000");
+
+    // If subtotal drops below minOrderAmount (e.g. 9.999 KWD item), coupon is auto-dropped
+    localStorage.setItem("curemed.cart.v1", JSON.stringify([{
+      productId: "2", name: "Drop", nameAr: "قطرة", image: "/sample.webp", brand: "flexitol", price: 9.999, quantity: 1,
+    }]));
+    const second = view();
+    expect(second.container.querySelector(".order-total")).toHaveTextContent("KD 9.999");
+    expect(sessionStorage.getItem("curemed.appliedCoupon")).toBeNull();
+  });
+
+  it("recalculates fixed coupon upward from clamped subtotal when quantity increases", () => {
+    state.design = "coast";
+    localStorage.setItem("curemed.cart.v1", JSON.stringify([{
+      productId: "1", name: "Balm", nameAr: "بلسم", image: "/sample.webp", brand: "flexitol", price: 3, quantity: 1,
+    }]));
+    sessionStorage.setItem("curemed.appliedCoupon", JSON.stringify({
+      coupon: {
+        id: "c2", code: "FLAT5", discountType: "fixed", discountValue: 5,
+        minOrderAmount: 0, maxUses: null, usedCount: 0, expiresAt: null, isActive: true, createdAt: "",
+      },
+      discount: 3,
+    }));
+    const { container } = view();
+    expect(container.querySelector(".order-total")).toHaveTextContent("KD 0.000");
+
+    // 3.000 -> 6.000: fixed 5.000 applies fully -> total = 1.000
+    fireEvent.click(screen.getByRole("button", { name: /Increase quantity/ }));
+    expect(container.querySelector(".order-total")).toHaveTextContent("KD 1.000");
   });
 
   it("preserves the checkout hold in Arabic", () => {

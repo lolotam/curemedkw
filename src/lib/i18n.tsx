@@ -163,8 +163,16 @@ export const TRANSLATIONS: Dict = {
   "checkout.addressLine": { en: "Additional details", ar: "تفاصيل إضافية" },
   "checkout.addressLinePh": { en: "Floor, apartment, landmark…", ar: "الدور، الشقة، علامة مميزة…" },
   "checkout.notes": { en: "Order notes (optional)", ar: "ملاحظات الطلب (اختياري)" },
-  "checkout.payment": { en: "Select Payment Method", ar: "اختر وسيلة الدفع" },
-  "checkout.paymentDesc": { en: "Pay securely. You'll be redirected to a secure page to complete your payment.", ar: "ادفع بأمان. سيتم تحويلك إلى صفحة آمنة لإتمام عملية الدفع." },
+  "checkout.payment": { en: "Payment", ar: "الدفع" },
+  // One hosted MyFatoorah page: the shopper picks the method there.
+  "checkout.paymentDesc": {
+    en: "Pay on MyFatoorah's secure page. You pick the method there: KNET or Visa / Mastercard.",
+    ar: "ادفع على صفحة ماي فاتورة الآمنة وتختار طريقة الدفع هناك: كي نت أو فيزا / ماستر كارد.",
+  },
+  "checkout.payment.walletDesc": {
+    en: "Pay on MyFatoorah's secure page. You pick the method there: KNET, Visa / Mastercard, Apple Pay or Google Pay.",
+    ar: "ادفع على صفحة ماي فاتورة الآمنة وتختار طريقة الدفع هناك: كي نت أو فيزا / ماستر كارد أو أبل باي أو جوجل باي.",
+  },
   "checkout.payByLink": { en: "Pay by link", ar: "الدفع برابط" },
   "checkout.payByLinkDesc": { en: "We'll send you a secure payment link.", ar: "سنرسل لك رابط دفع آمن." },
   "checkout.method.knet": { en: "KNET", ar: "كي نت" },
@@ -178,6 +186,36 @@ export const TRANSLATIONS: Dict = {
   "checkout.paymentFailed": { en: "Could not start payment. Please try again.", ar: "تعذّر بدء الدفع. حاول مرة أخرى." },
   "checkout.payment.gatewayUnreachable": { en: "Payment gateway unreachable", ar: "بوابة الدفع غير متاحة" },
   "checkout.payment.gatewayUnreachableDesc": { en: "We couldn't reach the payment provider. If the problem persists, our team has been notified — please try again shortly.", ar: "تعذّر الوصول إلى مزوّد الدفع. تم إبلاغ فريقنا — يرجى المحاولة مرة أخرى بعد قليل." },
+  "checkout.payment.inProgress": { en: "Payment setup is already in progress. Please try again in a minute.", ar: "إعداد الدفع جارٍ بالفعل. يرجى المحاولة بعد دقيقة." },
+  "checkout.payment.unresolved": { en: "We could not confirm the payment setup for this order. Please contact support.", ar: "تعذّر تأكيد إعداد الدفع لهذا الطلب. يرجى التواصل مع الدعم." },
+  "checkout.payment.orderCancelled": {
+    en: "This order was cancelled. Place it again to get a new payment link.",
+    ar: "تم إلغاء هذا الطلب. أكّده مرة أخرى للحصول على رابط دفع جديد.",
+  },
+  "checkout.payment.superseded": { en: "This checkout was replaced by a newer one. Please place the order again.", ar: "تم استبدال عملية الشراء هذه بأخرى أحدث. يرجى تأكيد الطلب مرة أخرى." },
+  "checkout.payment.couponNoLongerValid": { en: "The coupon is no longer valid. Please review your order and confirm the new total.", ar: "لم يعد كود الخصم صالحاً. يرجى مراجعة طلبك وتأكيد المبلغ الجديد." },
+  "checkout.confirmNewTotal": { en: "Confirm new total and pay", ar: "تأكيد المبلغ الجديد والدفع" },
+  "checkout.quote.priceChanged": {
+    en: "Prices changed since this cart was built. The totals were updated — please review them before you pay.",
+    ar: "تغيّرت الأسعار منذ تجهيز هذه السلة. تم تحديث المبالغ — يرجى مراجعتها قبل الدفع.",
+  },
+  "checkout.quote.couponChanged": {
+    en: "This coupon is no longer valid, so it was removed. Please review the new total.",
+    ar: "لم يعد كود الخصم صالحاً وتمت إزالته. يرجى مراجعة المبلغ الجديد.",
+  },
+  "checkout.quote.priceAndCouponChanged": {
+    en: "Prices changed since this cart was built, and the coupon no longer applies, so it was removed. The totals were updated — please review them before you pay.",
+    ar: "تغيّرت الأسعار منذ تجهيز هذه السلة ولم يعد كود الخصم صالحاً، فتمت إزالته. تم تحديث المبالغ — يرجى مراجعتها قبل الدفع.",
+  },
+  "checkout.pendingOrder": {
+    en: "You already have an unpaid order for this cart. \"Pay now\" continues that order instead of placing a new one.",
+    ar: "لديك طلب غير مدفوع لهذه السلة. «ادفع الآن» يُكمل نفس الطلب بدلاً من إنشاء طلب جديد.",
+  },
+  "checkout.zeroTotal": {
+    en: "The discount covers the whole order, so there is nothing to pay online. Contact us to complete this order.",
+    ar: "الخصم يغطي قيمة الطلب بالكامل، فلا يوجد مبلغ للدفع عبر الموقع. تواصل معنا لإتمام هذا الطلب.",
+  },
+  "checkout.cod": { en: "Cash on delivery", ar: "الدفع عند الاستلام" },
 
   
   "payment.verifying": { en: "Verifying your payment…", ar: "جارٍ التحقق من الدفع…" },
@@ -204,11 +242,31 @@ export const TRANSLATIONS: Dict = {
   "cart.increase": { en: "Increase", ar: "زيادة" },
   "cart.remove": { en: "Remove", ar: "إزالة" },
   "checkout.error.generic": { en: "Something went wrong. Please try again.", ar: "حدث خطأ. يرجى المحاولة مرة أخرى." },
+  "checkout.error.zeroTotal": { en: "There is nothing to pay online for this order.", ar: "لا يوجد مبلغ للدفع عبر الموقع لهذا الطلب." },
+  "checkout.error.productUnavailable": { en: "An item in your cart is no longer available. Please review your cart.", ar: "أحد منتجات سلتك لم يعد متوفراً. يرجى مراجعة السلة." },
+  "checkout.error.sessionChanged": {
+    en: "This checkout changed or expired. Please review your order and place it again.",
+    ar: "تغيّرت عملية الشراء أو انتهت صلاحيتها. يرجى مراجعة الطلب وتأكيده مرة أخرى.",
+  },
+  "checkout.previousOrder.paid": { en: "This cart was already ordered and paid. No new order was placed.", ar: "تم طلب هذه السلة ودفعها من قبل. لم يُنشأ طلب جديد." },
+  "checkout.previousOrder.pending": {
+    en: "This cart was already ordered and its payment is being confirmed. No new order was placed.",
+    ar: "تم طلب هذه السلة من قبل ويجري تأكيد دفعها. لم يُنشأ طلب جديد.",
+  },
 
   "order.thanks": { en: "Thank you for your order!", ar: "شكراً لطلبك!" },
   "order.received": { en: "We've received your order and will contact you soon.", ar: "لقد استلمنا طلبك وسنتواصل معك قريباً." },
   "order.number": { en: "Order number", ar: "رقم الطلب" },
   "order.continueShopping": { en: "Continue shopping", ar: "متابعة التسوق" },
+  "order.subtotal": { en: "Subtotal", ar: "المجموع الفرعي" },
+  "order.payment.paid": { en: "Payment confirmed", ar: "تم تأكيد الدفع" },
+  "order.payment.pending": { en: "Payment pending", ar: "الدفع قيد الانتظار" },
+  "order.payment.notCompleted": { en: "Payment not completed", ar: "لم يكتمل الدفع" },
+  "order.payment.refunded": { en: "Refunded", ar: "تم استرداد المبلغ" },
+  "order.notFound": {
+    en: "We couldn't load this order. Sign in with the account that placed it, or open the payment link in the browser you paid from.",
+    ar: "تعذّر تحميل هذا الطلب. سجّل الدخول بالحساب الذي أجراه، أو افتح رابط الدفع من المتصفح الذي دفعت منه.",
+  },
 
   "hero.title": { en: "Your trusted partner in healthcare solutions", ar: "شريكك الموثوق في حلول الرعاية الصحية" },
   "hero.subtitle": {

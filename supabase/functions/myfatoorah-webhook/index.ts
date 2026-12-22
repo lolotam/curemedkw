@@ -51,21 +51,7 @@ Deno.serve(async (req) => {
     }
 
     const admin = getAdminClient();
-    const reference = eventInfo?.Reference ? `webhook:${eventInfo.Reference}` : null;
     const d = extractDetails(data);
-
-    // Idempotency: duplicate reference -> 200 without reprocessing.
-    if (reference) {
-      const { data: dup } = await admin
-        .from("payment_events")
-        .select("id")
-        .eq("provider", "myfatoorah")
-        .eq("event_reference", reference)
-        .maybeSingle();
-      if (dup) {
-        return jsonResponse(req, { success: true, processed: false, duplicate: true }, 200);
-      }
-    }
 
     const ext = data?.Invoice?.ExternalIdentifier || data?.Invoice?.UserDefinedField || null;
     const order = await findOrder(admin, {
@@ -74,13 +60,28 @@ Deno.serve(async (req) => {
       externalId: ext,
     });
 
-    let isSuccess = false;
-    let providerStatus = "UNKNOWN";
+    // Every delivery reaches the shared payment owner, which is idempotent.
+    // Skipping on the reference alone dropped later status changes: MyFatoorah
+    // reuses one Reference when a failed payment is retried and succeeds.
     const receipt = await recordIntegrationPayment(admin, data, "signed_webhook");
     const mapped = mapMyFatoorahStatus(data);
-    isSuccess = mapped.isSuccess;
-    providerStatus = mapped.providerStatus;
+    const providerStatus = mapped.providerStatus;
     if (order && receipt?.payment_status === "paid") await dispatchOrderNotifications(admin, order.id);
+
+    // One audit row per status of a payment. A repeated delivery is dropped by
+    // the unique (provider, event_reference) index instead of failing the
+    // request, and a new status under the same Reference gets its own row.
+    // That index is partial (rows that have a reference), so it is no upsert
+    // target: this is a plain insert and its duplicate-key error is expected.
+    const reference = eventInfo?.Reference
+      ? `webhook:${eventInfo.Reference}:${d.paymentId ?? ""}:${providerStatus}`
+      : null;
+    const processed = receipt !== null && receipt?.handled !== false;
+    const processingError = receipt?.handled === false
+      ? receipt.reason
+      : receipt === null
+        ? (order ? "payment_unbound" : "order_not_found")
+        : null;
 
     const { error: eventError } = await admin.from("payment_events").insert({
       order_id: order?.id ?? null,
@@ -92,15 +93,16 @@ Deno.serve(async (req) => {
       payment_id: d.paymentId,
       transaction_id: d.transactionId,
       status: providerStatus,
-      is_success: isSuccess,
+      is_success: mapped.isSuccess,
       raw_payload: event,
       signature_valid: true,
-      processed: !!order,
-      processing_error: receipt?.handled === false ? receipt.reason : order ? null : "order_not_found",
+      processed,
+      processing_error: processingError,
     });
 
-    if (eventError) throw new Error("payment_event_storage_unavailable");
-    return jsonResponse(req, { success: true, processed: !!order }, 200);
+    // 23505: another delivery of this same event stored the row first.
+    if (eventError && eventError.code !== "23505") throw new Error("payment_event_storage_unavailable");
+    return jsonResponse(req, { success: true, processed }, 200);
   } catch (error) {
     console.error(
       "myfatoorah-webhook: unhandled_error:",

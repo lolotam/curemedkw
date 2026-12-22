@@ -7,9 +7,15 @@ from pathlib import Path
 import re
 import subprocess
 
-INVENTORY = "docs/releases/curemed-schema-20261219c.json"
-INVENTORY_SHA256 = "f898eb5f53d245d4434d217cdbc5d7e848e5c309e5c4a9bce5044e9c0a3cc82f"
-MIGRATION_COUNT = 35
+INVENTORY = "docs/releases/curemed-schema-20261222.json"
+INVENTORY_SHA256 = "c81f9b4ff655af51ab143ce802f37566d3fc37695db9c12a1de164383b82cdbb"
+MIGRATION_COUNT = 38
+# Functions that read or write the checkout and payment tables this inventory
+# freezes. A manifest that deploys any of them must declare the inventory.
+SCHEMA_BOUND_FUNCTIONS = frozenset({
+    "shipa-admin", "curemed-higgsfield", "product-atlas",
+    "create-myfatoorah-payment", "verify-myfatoorah-payment", "myfatoorah-webhook",
+})
 SANDBOX_SQL = "supabase/sandbox/shipa/20261221000200_shipa_sandbox_webhooks.sql"
 SANDBOX_SHA256 = "c41048ed2909767547a6dd20bbd3277ac5555de7af124f81c98c849530778591"
 FILENAME = re.compile(r"[0-9]{14}_[a-z0-9_]+\.sql\Z")
@@ -26,8 +32,8 @@ def read_live_ledger(container, filenames):
         raise SchemaReadinessError("schema_target_invalid")
     quoted = ",".join("'" + name + "'" for name in filenames)
     # Bound data before psql serializes it, even if an unexpected ledger lacks
-    # uniqueness or contains huge text. 36 bounded rows stay below 32KiB.
-    # A duplicate/extra row still fails the exact 35-row comparison.
+    # uniqueness or contains huge text. 39 bounded rows stay below 32KiB.
+    # A duplicate/extra row still fails the exact 38-row comparison.
     query = ("SELECT COALESCE(json_agg(json_build_object('filename',filename,'checksum',checksum)),"
              "'[]'::json)::text FROM (SELECT CASE WHEN octet_length(filename)<=200 THEN filename END AS filename,"
              "CASE WHEN octet_length(checksum)=64 THEN substring(checksum from '^[0-9a-f]{64}$') END AS checksum "
@@ -69,7 +75,7 @@ def verify_prerequisites(repo, manifest, container, read_ledger=read_live_ledger
         raise SchemaReadinessError("sandbox_workers_require_isolation")
     config = manifest.get("schemaPrerequisites")
     if config is None:
-        if workers or {"shipa-admin", "curemed-higgsfield", "product-atlas"}.intersection(manifest.get("deployFunctions", [])):
+        if workers or SCHEMA_BOUND_FUNCTIONS.intersection(manifest.get("deployFunctions", [])):
             raise SchemaReadinessError("schema_prerequisite_declaration_required")
         return {"required": False, "schemaReady": None, "databaseRead": False}
     if not isinstance(config, dict) or config != {"inventory": INVENTORY}:
