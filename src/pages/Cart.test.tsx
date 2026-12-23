@@ -134,4 +134,10 @@ describe("Cart page styles", () => {
     expect(screen.getByRole("status")).toBeVisible();
     expect(screen.queryByText("Direct checkout")).not.toBeInTheDocument();
   });
+
+  it("shows product-net label instead of cash-on-delivery shipping copy (OBJ-11)", () => {
+    state.design = "coast";
+    view("en");
+    expect(screen.getByText(/Choose delivery at checkout/i)).toBeVisible();
+  });
 });

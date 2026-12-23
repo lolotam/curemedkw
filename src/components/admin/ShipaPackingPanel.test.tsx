@@ -295,4 +295,17 @@ describe("Ready for Pickup", () => {
     expect(screen.queryByRole("button", { name: "Ready for Pickup" })).toBeNull();
     expect(mocks.invoke).not.toHaveBeenCalled();
   });
+
+  it("shows frozen v2 delivery speed and fee separately from preview correction (OBJ-06)", async () => {
+    const v2Order = {
+      ...order,
+      deliveryFee: 1.25,
+      deliverySpeed: "next_day",
+      total: 21.25,
+      shippingPolicySnapshot: { version: 1, far: true },
+    } as Order;
+    render(<ShipaPackingPanel order={v2Order} initiallyOpen />);
+    expect(screen.getByText(/1\.250/)).toBeVisible();
+    expect(screen.getByText(/extra time/i)).toBeVisible();
+  });
 });

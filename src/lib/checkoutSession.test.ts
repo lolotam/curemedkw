@@ -205,4 +205,20 @@ describe("checkoutSession", () => {
     );
     expect(loadCheckoutSession()).toBeNull();
   });
+
+  it("exposes resumableOrderFor(customerId) independent of live fingerprint changes (OBJ-04)", async () => {
+    const mod = await import("./checkoutSession");
+    const resumableOrderFor = (mod as unknown as {
+      resumableOrderFor?: (customerId: string | null) => string | null;
+    }).resumableOrderFor;
+    expect(typeof resumableOrderFor).toBe("function");
+
+    const fpUserA = await checkoutFingerprint({ ...BASE_INPUT, customerId: "user-a" });
+    const session = resolveCheckoutSession(fpUserA, "user-a");
+    rememberCheckoutOrder(session, "order-resumable-a");
+
+    expect(resumableOrderFor!("user-a")).toBe("order-resumable-a");
+    expect(resumableOrderFor!("user-b")).toBeNull();
+    expect(resumableOrderFor!(null)).toBeNull();
+  });
 });

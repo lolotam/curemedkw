@@ -135,4 +135,34 @@ describe("order email templates", () => {
     expect(en).toContain("sara@example.com");
     expect(cust).not.toContain("sara@example.com");
   });
+
+  it("keeps SAMPLE_ORDER.total === 22 (KD 22.000) and empty legacy shipping fragment (OBJ-06)", () => {
+    expect(SAMPLE_ORDER.total).toBe(22);
+    const en = buildOrderTokens(SAMPLE_ORDER, SAMPLE_ITEMS, { lang: "en" });
+    expect(en.total).toBe("22.000");
+    expect((en as unknown as Record<string, string>).shipping_row ?? "").toBe("");
+  });
+
+  it("renders v2 shipping fee, speed label and Far-Area notice in English and Arabic receipts (OBJ-06)", () => {
+    const v2Order = {
+      ...SAMPLE_ORDER,
+      subtotal: 20,
+      discount_amount: 0,
+      delivery_fee: 1.25,
+      delivery_speed: "next_day",
+      total: 21.25,
+      shipping_policy_snapshot: { version: 1, far: true },
+    };
+    const en = buildOrderTokens(v2Order as typeof SAMPLE_ORDER, SAMPLE_ITEMS, { lang: "en" });
+    const enText = buildPlainText(en, "en");
+    expect(en.total).toBe("21.250");
+    expect(enText).toContain("1.250");
+    expect(enText).toMatch(/extra time/i);
+
+    const ar = buildOrderTokens(v2Order as typeof SAMPLE_ORDER, SAMPLE_ITEMS, { lang: "ar" });
+    const arText = buildPlainText(ar, "ar");
+    expect(ar.total).toBe("21.250");
+    expect(arText).toContain("1.250");
+    expect(arText).toMatch(/وقتًا إضافيًا|إضافي/);
+  });
 });

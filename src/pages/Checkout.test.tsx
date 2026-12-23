@@ -28,7 +28,8 @@ vi.mock("@/lib/db", async (importOriginal) => {
   return {
     ...actual,
     useEcommerceGates: () => ({
-      showCart: true, canCheckout: mocks.canCheckout, mode: { noticeEn: "Ordering paused" },
+      showCart: true, canCheckout: mocks.canCheckout, isPending: false, isError: false,
+      mode: { noticeEn: "Ordering paused" },
     }),
     useSiteSetting: (key: string) => ({ data: key === "branding_checkout_page_style" ? mocks.design : "default", isPending: false }),
     useCreateOrder: () => ({ mutateAsync: mocks.createOrder, isPending: false }),
