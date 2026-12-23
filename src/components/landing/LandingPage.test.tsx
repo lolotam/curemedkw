@@ -1,13 +1,19 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { MemoryRouter, useLocation } from "react-router-dom";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import defaultLogo from "@/assets/curemed-logo.png";
+import { BRAND_LIST } from "@/lib/brands";
 import { I18nPreview } from "@/lib/i18n";
 import { copy, createLandingDocument, type LandingDocument } from "@/lib/landingBuilder";
 import { resolveLandingMedia } from "@/lib/landingStore";
 import { readLandingRecents, rememberLandingProduct } from "@/lib/landingRecents";
-import type { Product } from "@/lib/db";
+import type { BrandKey, Product } from "@/lib/db";
 import { LandingPage } from "./LandingPage";
 import { HeroHeadings } from "./HeroHeadings";
+
+const SITE_LOGO = "https://cdn.example.com/curemed-landing-site.png";
+const LEGACY_HEADER_LOGO = "asset:00000000-0000-4000-8000-000000000001";
+const LEGACY_FOOTER_LOGO = "https://cdn.example.com/legacy-footer-logo.png";
 
 const catalog = vi.hoisted(() => ({
   product: {
@@ -17,6 +23,10 @@ const catalog = vi.hoisted(() => ({
   } as Product,
   held: false,
   hiddenPrices: false,
+  siteLogo: undefined as string | undefined,
+  removeBg: false,
+  brandHeaderLogos: {} as Partial<Record<BrandKey, string>>,
+  brandCardLogos: {} as Partial<Record<BrandKey, string>>,
 }));
 
 vi.mock("@/lib/db", () => ({
@@ -28,9 +38,10 @@ vi.mock("@/lib/db", () => ({
   ].filter(({ productId }) => !ids || ids.includes(productId)) }),
   usePriceVisibility: () => ({ data: { global: catalog.hiddenPrices, brands: {} } }),
   useEcommerceGates: () => ({ canAddToCart: !catalog.held }),
-  useBrandingLogo: () => ({}),
-  useBrandingLogoRemoveBg: () => ({}),
-  useBrandingBrandLogo: () => ({}),
+  useBrandingLogo: () => ({ data: catalog.siteLogo }),
+  useBrandingLogoRemoveBg: () => ({ data: catalog.removeBg }),
+  useBrandingBrandLogo: (key: BrandKey | null | undefined) => ({ data: key ? catalog.brandHeaderLogos[key] : undefined }),
+  useBrandingBrandCardLogo: (key: BrandKey | null | undefined) => ({ data: key ? catalog.brandCardLogos[key] : undefined }),
 }));
 vi.mock("@/lib/landingStore", () => ({ resolveLandingMedia: vi.fn() }));
 vi.mock("@/lib/admin", () => ({ useAdminSession: () => ({ isAdmin: false }) }));
@@ -69,7 +80,16 @@ function renderLanding(lang: "ar" | "en" = "en", preview = false) {
   return render(mountLanding(document, lang, preview));
 }
 
-beforeEach(() => { catalog.held = false; catalog.hiddenPrices = false; catalog.product.stockStatus = "in_stock"; });
+beforeEach(() => {
+  catalog.held = false;
+  catalog.hiddenPrices = false;
+  catalog.product.stockStatus = "in_stock";
+  catalog.siteLogo = undefined;
+  catalog.removeBg = false;
+  catalog.brandHeaderLogos = {};
+  catalog.brandCardLogos = {};
+  vi.mocked(resolveLandingMedia).mockReset().mockResolvedValue("");
+});
 afterEach(() => { cleanup(); sessionStorage.clear(); vi.unstubAllGlobals(); });
 
 function stubCarouselObservers() {
@@ -446,4 +466,123 @@ it("uses approved reviews and session history regardless of legacy toggle values
   expect(screen.getByText("Products you open during this visit will appear here.")).toBeVisible();
   expect(screen.queryByRole("button", { name: "Clear history" })).not.toBeInTheDocument();
   expect(readLandingRecents()).toEqual([catalog.product.id]);
+});
+
+const LOGO_CASES = (["en", "ar"] as const).flatMap((lang) =>
+  ([false, true] as const).flatMap((preview) =>
+    ([true, false] as const).flatMap((headerShow) =>
+      ([true, false] as const).map((footerShow) => ({
+        lang,
+        preview,
+        headerShow,
+        footerShow,
+      })),
+    ),
+  ),
+);
+
+it.each(LOGO_CASES)(
+  "unifies store identity and ignores legacy logos (lang=$lang, preview=$preview, header=$headerShow, footer=$footerShow)",
+  async ({ lang, preview, headerShow, footerShow }) => {
+    const resolveMedia = vi.mocked(resolveLandingMedia);
+    const sectionAsset = "asset:00000000-0000-4000-8000-000000000099";
+    resolveMedia.mockResolvedValue("https://cdn.example.com/section-hero.png");
+    catalog.siteLogo = SITE_LOGO;
+    catalog.removeBg = true;
+
+    const doc = createLandingDocument();
+    doc.header = { ...doc.header, showLogo: headerShow, logo: LEGACY_HEADER_LOGO, variant: "compact" };
+    doc.footer = { ...doc.footer, showLogo: footerShow, logo: LEGACY_FOOTER_LOGO, variant: "compact" };
+    const hero = doc.sections.find((s) => s.type === "hero")!;
+    hero.items = [{ id: "hero-1", image: sectionAsset, title: copy("Hero", "بطل") }];
+    doc.sections = [hero];
+
+    const routeStart = preview ? "/admin/landing/homepage" : "/curemed";
+    const { container } = render(mountLanding(doc, lang, preview));
+    expect(container.querySelector(".lb-frame")).toHaveAttribute("dir", lang === "ar" ? "rtl" : "ltr");
+
+    // Section media still resolves, legacy header/footer logos must NEVER be resolved.
+    await waitFor(() => expect(resolveMedia).toHaveBeenCalledWith(sectionAsset));
+    expect(resolveMedia).not.toHaveBeenCalledWith(LEGACY_HEADER_LOGO);
+    expect(resolveMedia).not.toHaveBeenCalledWith(LEGACY_FOOTER_LOGO);
+
+    const checkSlot = (region: HTMLElement, showLogo: boolean) => {
+      const scoped = within(region);
+      if (showLogo) {
+        const img = scoped.getByRole("img", { name: "CureMed" });
+        expect(img).toHaveAttribute("src", SITE_LOGO);
+        expect(img).toHaveClass("brand-logo-img", "brand-logo-img--remove-white");
+        expect(img).not.toHaveAttribute("src", LEGACY_FOOTER_LOGO);
+        const anchor = img.closest("a");
+        expect(anchor).not.toBeNull();
+        if (preview) {
+          expect(anchor).toHaveAttribute("aria-disabled", "true");
+          expect(anchor).not.toHaveAttribute("href");
+          fireEvent.click(anchor!);
+          expect(screen.getByLabelText("Current route")).toHaveTextContent(routeStart);
+        } else {
+          expect(anchor).toHaveAttribute("href", "/curemed");
+        }
+      } else {
+        expect(scoped.queryByRole("img", { name: "CureMed" })).not.toBeInTheDocument();
+        const textEl = scoped.getByText("CureMed");
+        const anchor = textEl.closest("a");
+        expect(anchor).not.toBeNull();
+        if (preview) {
+          expect(anchor).toHaveAttribute("aria-disabled", "true");
+          expect(anchor).not.toHaveAttribute("href");
+          fireEvent.click(anchor!);
+          expect(screen.getByLabelText("Current route")).toHaveTextContent(routeStart);
+        } else {
+          expect(anchor).toHaveAttribute("href", "/curemed");
+        }
+      }
+    };
+
+    checkSlot(screen.getByRole("banner"), headerShow);
+    checkSlot(screen.getByRole("contentinfo"), footerShow);
+  },
+);
+
+it("treats omitted showLogo flags as visible CureMed image with defaultLogo fallback", () => {
+  catalog.siteLogo = "   ";
+  const doc = createLandingDocument();
+  doc.header = { ...doc.header, logo: LEGACY_HEADER_LOGO, variant: "stacked" };
+  delete (doc.header as Partial<typeof doc.header>).showLogo;
+  doc.footer = { ...doc.footer, logo: LEGACY_FOOTER_LOGO, variant: "columns" };
+  delete (doc.footer as Partial<typeof doc.footer>).showLogo;
+  doc.sections = [];
+
+  render(mountLanding(doc, "en", false));
+  for (const role of ["banner", "contentinfo"] as const) {
+    const img = within(screen.getByRole(role)).getByRole("img", { name: "CureMed" });
+    expect(img).toHaveAttribute("src", defaultLogo);
+  }
+});
+
+it("keeps automatic and manual landing brand cards independent of the store logo", () => {
+  stubCarouselObservers();
+  catalog.siteLogo = SITE_LOGO;
+  const doc = createLandingDocument();
+  const brands = doc.sections.find((s) => s.type === "brands")!;
+  doc.sections = [brands];
+
+  const autoView = render(mountLanding(doc, "ar", false));
+  const autoBlock = within(autoView.container.querySelector<HTMLElement>("#brands")!);
+  const firstBrand = BRAND_LIST[0];
+  const autoLink = autoBlock.getByRole("link", { name: firstBrand.nameAr });
+  expect(autoLink).toHaveAttribute("href", `/${firstBrand.slug}`);
+  const autoImg = autoLink.querySelector("img");
+  expect(autoImg).toHaveAttribute("alt", "");
+  expect(autoImg).toHaveAttribute("src", firstBrand.logo);
+  expect(autoImg).not.toHaveAttribute("src", SITE_LOGO);
+  autoView.unmount();
+
+  brands.settings = { automatic: false, limit: 2 };
+  brands.items = [{ id: "manual-brand", title: copy("Partner Name", "اسم الشريك"), image: "https://cdn.example.com/manual-brand.png", href: "/flexitol" }];
+  const manualView = render(mountLanding(doc, "en", true));
+  const manualAnchor = manualView.container.querySelector("#brands a");
+  expect(manualAnchor).toHaveAttribute("aria-disabled", "true");
+  expect(manualAnchor).not.toHaveAttribute("href");
+  expect(manualView.container.querySelector("#brands img")).toHaveAttribute("src", "https://cdn.example.com/manual-brand.png");
 });

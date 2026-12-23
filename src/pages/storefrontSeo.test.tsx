@@ -1,5 +1,9 @@
 import type { ReactNode } from "react";
-import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import defaultLogo from "@/assets/curemed-logo.png";
+import { BRANDS } from "@/lib/brands";
+import { absoluteImageUrl, absoluteUrl } from "@/lib/siteSeo";
+import BrandPage from "@/pages/BrandPage";
 import { I18nPreview } from "@/lib/i18n";
 import { HelmetProvider } from "react-helmet-async";
 import { MemoryRouter, Route, Routes, useLocation } from "react-router-dom";
@@ -16,6 +20,11 @@ const state = vi.hoisted(() => ({
   ecommerce: undefined as unknown,
   autoplay: undefined as unknown,
   category: undefined as unknown,
+  related: [] as unknown[],
+  siteLogo: "" as string,
+  removeBg: false,
+  brandHeaderLogo: "" as string,
+  brandCardLogo: "" as string,
 }));
 
 vi.mock("@/components/site/SiteLayout", () => ({
@@ -28,16 +37,27 @@ vi.mock("@/components/site/ImageZoom", () => ({
 }));
 vi.mock("@/components/site/ProductCard", () => ({ ProductCard: () => null }));
 vi.mock("@/components/site/SubcategoryCarousel", () => ({ SubcategoryCarousel: () => null }));
+vi.mock("@/components/site/HeroSlider", () => ({ HeroSlider: () => null }));
+vi.mock("@/components/site/CategoryCarousel", () => ({ CategoryCarousel: () => null }));
+vi.mock("@/components/site/AutoCarousel", () => ({ AutoCarousel: () => null }));
+vi.mock("@/components/site/Testimonials", () => ({ Testimonials: () => null }));
+vi.mock("@/components/site/FAQ", () => ({ FAQ: () => null }));
+vi.mock("@/components/site/ContactSection", () => ({ ContactSection: () => null }));
+vi.mock("@/components/site/Newsletter", () => ({ Newsletter: () => null }));
 vi.mock("@/lib/admin", () => ({ useAdminSession: () => ({ isAdmin: false }) }));
 vi.mock("@/lib/db", () => ({
   useProduct: () => state.product,
-  useProductsByBrand: () => ({ data: [] }),
+  useProductsByBrand: () => ({ data: state.related, isPending: false, isLoadingError: false }),
   usePriceVisibility: () => state.visibility,
   useEcommerceGates: () => ({ canAddToCart: true }),
   useSiteSetting: (key: string) => key === "product_gallery_autoplay" ? state.autoplay : state.ecommerce,
   useCategoryBySlug: () => state.category,
   useProductsByCategory: () => ({ data: [baseProduct], isSuccess: true }),
   useCategories: () => ({ data: [] }),
+  useBrandingLogo: () => ({ data: state.siteLogo, isLoading: false, isPending: false, isError: false }),
+  useBrandingLogoRemoveBg: () => ({ data: state.removeBg, isLoading: false, isPending: false, isError: false }),
+  useBrandingBrandLogo: () => ({ data: state.brandHeaderLogo, isLoading: false, isPending: false, isError: false }),
+  useBrandingBrandCardLogo: () => ({ data: state.brandCardLogo, isLoading: false, isPending: false, isError: false }),
 }));
 
 const UUID = "0b1c2d3e-0000-4000-8000-000000000001";
@@ -99,6 +119,11 @@ beforeEach(() => {
   state.ecommerce = openSales;
   state.autoplay = ok(true);
   state.category = ok({ id: "c1", slug: "skin", nameEn: "Skin", nameAr: "", parentId: null, isActive: true, sortOrder: 0 });
+  state.related = [];
+  state.siteLogo = "";
+  state.removeBg = false;
+  state.brandHeaderLogo = "";
+  state.brandCardLogo = "";
 });
 
 describe("Product hero autoplay", () => {
@@ -406,5 +431,79 @@ describe("CategoryPage SEO", () => {
   it("canonicalizes on the production origin", async () => {
     visitCat();
     await waitFor(() => expect(head().canonical).toBe("https://curemedkw.com/categories/skin"));
+  });
+});
+
+describe("gold_landing sticky store logo", () => {
+  it.each(["en", "ar"] as const)("uses the CureMed site logo and retains section/partner links (%s)", (lang) => {
+    const siteLogo = "https://cdn.example.com/curemed-sticky.png";
+    state.siteLogo = `  ${siteLogo}  `;
+    state.removeBg = true;
+    state.brandHeaderLogo = "https://cdn.example.com/legacy-kapiva-header.png";
+    state.product = ok({ ...baseProduct, brand: "kapiva", landingTheme: "gold_landing", landingAssets: {} });
+    state.related = [{ ...baseProduct, id: "rel-1", slug: "related-item", name: "Related Item" }];
+
+    const { container } = renderAt(
+      "/kapiva/product/rich-cream",
+      <I18nPreview lang={lang} setLang={() => {}}><ProductDetail /></I18nPreview>,
+      PRODUCT_ROUTE,
+    );
+
+    const sticky = container.querySelector(".sticky") as HTMLElement;
+    const scopedSticky = within(sticky);
+    const homeLink = scopedSticky.getByRole("link", { name: "CureMed" });
+    expect(homeLink).toHaveAttribute("href", "/curemed");
+    const stickyImg = within(homeLink).getByRole("img", { name: "CureMed" });
+    expect(stickyImg).toHaveAttribute("src", siteLogo);
+    expect(stickyImg).toHaveClass("brand-logo-img", "brand-logo-img--remove-white");
+    expect(sticky.querySelector('a[href="#overview"]')).toBeInTheDocument();
+    expect(sticky.querySelector('a[href="#reviews"]')).toBeInTheDocument();
+
+    const partnerLink = container.querySelector('a[href="/kapiva"]');
+    expect(partnerLink).toBeInTheDocument();
+  });
+
+  it("falls back to defaultLogo on gold_landing when site logo is blank", () => {
+    state.siteLogo = "   ";
+    state.product = ok({ ...baseProduct, brand: "kapiva", landingTheme: "gold_landing", landingAssets: {} });
+
+    const { container } = renderAt("/kapiva/product/rich-cream", <ProductDetail />, PRODUCT_ROUTE);
+    const sticky = within(container.querySelector(".sticky") as HTMLElement);
+    expect(sticky.getByRole("img", { name: "CureMed" })).toHaveAttribute("src", defaultLogo);
+  });
+});
+
+describe("BrandPage SEO", () => {
+  it.each(["en", "ar"] as const)("preserves Brand catalog logo and Product brand attribution (%s)", async (lang) => {
+    state.siteLogo = "https://cdn.example.com/curemed-store.png";
+    state.brandCardLogo = "https://cdn.example.com/kapiva-card.png";
+    const meta = BRANDS.kapiva;
+
+    renderAt(
+      `/${meta.slug}`,
+      <I18nPreview lang={lang} setLang={() => {}}><BrandPage /></I18nPreview>,
+      "/:brand",
+    );
+
+    await waitFor(() => expect(head().canonical).toBe(absoluteUrl(`/${meta.slug}`)));
+    const brandLd = JSON.parse(head().ld);
+    expect(brandLd).toMatchObject({
+      "@type": "Brand",
+      name: meta.name,
+      url: absoluteUrl(`/${meta.slug}`),
+      logo: absoluteImageUrl(meta.logo),
+    });
+    expect(brandLd.logo).not.toBe(state.siteLogo);
+    expect(brandLd.logo).not.toBe(state.brandCardLogo);
+  });
+
+  it("preserves actual manufacturer brand.name and product images in Product JSON-LD", async () => {
+    state.siteLogo = "https://cdn.example.com/curemed-store.png";
+    state.product = ok({ ...baseProduct, brand: "kapiva", mainImage: "https://cdn.example.com/prod-a.jpg" });
+    visit(baseProduct.slug);
+    await waitFor(() => expect(head().ld).not.toBe(""));
+    const ld = JSON.parse(head().ld);
+    expect(ld.brand?.name).toBe(BRANDS.kapiva.name);
+    expect(ld.image).toEqual(["https://cdn.example.com/prod-a.jpg"]);
   });
 });

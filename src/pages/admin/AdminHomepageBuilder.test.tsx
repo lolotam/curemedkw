@@ -11,7 +11,7 @@ import AdminHomepageBuilder from "./AdminHomepageBuilder";
 vi.mock("@/lib/landingStore", () => ({
   getDraft: vi.fn(), getPublished: vi.fn(), listRevisions: vi.fn(), publish: vi.fn(), restoreToDraft: vi.fn(), saveDraft: vi.fn(),
   unpublish: vi.fn(),
-  resolveLandingMedia: vi.fn(), uploadLandingMedia: vi.fn(),
+  resolveLandingMedia: vi.fn().mockResolvedValue(""), uploadLandingMedia: vi.fn(),
 }));
 vi.mock("@/lib/heroSlides", () => ({ listSlidesForPage: vi.fn().mockResolvedValue([]) }));
 vi.mock("@/lib/db", () => ({ useProducts: () => ({ data: [{
@@ -308,4 +308,48 @@ it("returns to the classic homepage only after confirmation, and only while a pa
   await screen.findByText("The classic homepage is live again.");
   expect(store.unpublish).toHaveBeenCalledOnce();
   await waitFor(() => expect(screen.queryByText("Return to classic homepage", { selector: "button" })).toBeNull());
+});
+
+it("preserves valid legacy header/footer logo references while toggling independent showLogo flags", async () => {
+  const legacyHeaderLogo = "asset:00000000-0000-4000-8000-000000000001";
+  const legacyFooterLogo = "https://cdn.example.com/legacy-footer.png";
+  const draft = createLandingDocument();
+  draft.header = { ...draft.header, showLogo: true, logo: legacyHeaderLogo };
+  draft.footer = { ...draft.footer, showLogo: true, logo: legacyFooterLogo };
+  store.draft.mockResolvedValue({ version: 5, document: draft });
+
+  renderEditor("en");
+  await screen.findByText("Draft version 5");
+
+  // Header tab: no logo media field, toggle independently.
+  fireEvent.mouseDown(screen.getByRole("tab", { name: "Header" }), { button: 0 });
+  const headerToggle = await screen.findByRole("checkbox", { name: "Show logo" });
+  expect(screen.queryByLabelText("Header logo")).not.toBeInTheDocument();
+  fireEvent.click(headerToggle);
+  expect(headerToggle).not.toBeChecked();
+
+  // Footer tab: no logo media field, remains checked independently.
+  fireEvent.mouseDown(screen.getByRole("tab", { name: "Footer" }), { button: 0 });
+  const footerToggle = await screen.findByRole("checkbox", { name: "Show logo" });
+  expect(screen.queryByLabelText("Footer logo")).not.toBeInTheDocument();
+  expect(footerToggle).toBeChecked();
+
+  // Save draft and verify both legacy references survive intact.
+  fireEvent.click(button("Save draft"));
+  await screen.findByText("Draft saved.");
+  const savedDoc = readLandingDocument(store.save.mock.calls[0][1]);
+  expect(savedDoc?.header.showLogo).toBe(false);
+  expect(savedDoc?.header.logo).toBe(legacyHeaderLogo);
+  expect(savedDoc?.footer.showLogo).toBe(true);
+  expect(savedDoc?.footer.logo).toBe(legacyFooterLogo);
+
+  // Reopen the saved draft and verify flags round-trip without error.
+  cleanup();
+  store.draft.mockResolvedValue({ version: 6, document: savedDoc });
+  renderEditor("en");
+  await screen.findByText("Draft version 6");
+  fireEvent.mouseDown(screen.getByRole("tab", { name: "Header" }), { button: 0 });
+  expect(await screen.findByRole("checkbox", { name: "Show logo" })).not.toBeChecked();
+  fireEvent.mouseDown(screen.getByRole("tab", { name: "Footer" }), { button: 0 });
+  expect(await screen.findByRole("checkbox", { name: "Show logo" })).toBeChecked();
 });
