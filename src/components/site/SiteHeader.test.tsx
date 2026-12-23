@@ -55,7 +55,7 @@ function renderHeader(lang: Lang = "en") {
 }
 
 function openPartnersMenu(lang: Lang) {
-  const trigger = screen.getByRole("button", { name: lang === "ar" ? "الشركاء" : "Partners" });
+  const trigger = screen.getByRole("button", { name: lang === "ar" ? "شركاؤنا" : "Partners" });
   fireEvent.pointerDown(trigger, { button: 0, ctrlKey: false });
   fireEvent.keyDown(trigger, { key: "Enter" });
   return screen.getByRole("menu");
@@ -116,8 +116,11 @@ describe("SiteHeader PartnersMenu attribution", () => {
         expect(previewImg).not.toHaveAttribute("src", paddedCard.trim());
       }
 
-      // Main store logo stays CureMed throughout partner switches.
-      expect(header.getByRole("img", { name: "CureMed" })).toHaveAttribute("src", SITE_LOGO);
+      // Main store logo stays CureMed throughout partner switches (background is aria-hidden while Radix menu is open).
+      expect(header.getByRole("img", { name: "CureMed", hidden: true })).toHaveAttribute("src", SITE_LOGO);
     }
+
+    fireEvent.keyDown(menu, { key: "Escape" });
+    expect(header.getByRole("img", { name: "CureMed" })).toHaveAttribute("src", SITE_LOGO);
   });
 });

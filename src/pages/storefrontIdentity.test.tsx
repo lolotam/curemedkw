@@ -4,6 +4,7 @@ import { MemoryRouter, Route, Routes, useLocation } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { I18nPreview, type Lang } from "@/lib/i18n";
 import type { CartItem } from "@/lib/cart";
+import { resolveEcommerceMode, type EcommerceGates } from "@/lib/ecommerceMode";
 import { PAGE_STYLE_KEYS, type PageStyle } from "@/lib/pageStyles";
 import type { Product } from "@/lib/db";
 import AboutUs from "./AboutUs";
@@ -68,10 +69,38 @@ const sampleProduct: Product = {
   landingAssets: {},
 };
 
+const FULL_GATES: EcommerceGates = resolveEcommerceMode({
+  shoppingEnabled: true,
+  addToCartEnabled: true,
+  checkoutEnabled: true,
+});
+const HOLD_GATES: EcommerceGates = resolveEcommerceMode({
+  shoppingEnabled: true,
+  addToCartEnabled: true,
+  checkoutEnabled: false,
+});
+const BROWSE_GATES: EcommerceGates = resolveEcommerceMode({
+  shoppingEnabled: false,
+  addToCartEnabled: false,
+  checkoutEnabled: false,
+});
+
 const state = vi.hoisted(() => ({
   user: null as { id: string; email: string } | null,
   authLoading: false,
-  gates: { showCart: true, canAddToCart: true, canCheckout: true, mode: "full" },
+  gates: {
+    showCart: true,
+    canAddToCart: true,
+    canCheckout: true,
+    isOnHold: false,
+    mode: {
+      shoppingEnabled: true,
+      addToCartEnabled: true,
+      checkoutEnabled: true,
+      noticeEn: "",
+      noticeAr: "",
+    },
+  } as EcommerceGates,
   cartStyle: { data: "default" as PageStyle, isPending: false },
   checkoutStyle: { data: "default" as PageStyle, isPending: false },
   cartItems: [] as CartItem[],
@@ -201,7 +230,7 @@ beforeEach(() => {
   vi.stubGlobal("IntersectionObserver", MockIntersectionObserver);
   state.user = null;
   state.authLoading = false;
-  state.gates = { showCart: true, canAddToCart: true, canCheckout: true, mode: "full" };
+  state.gates = FULL_GATES;
   state.cartStyle = { data: "default", isPending: false };
   state.checkoutStyle = { data: "default", isPending: false };
   state.cartItems = [];
@@ -256,7 +285,7 @@ describe("Storefront shared identity across routes", () => {
     emptyView.unmount();
 
     state.cartItems = [cartItem];
-    state.gates = { showCart: true, canAddToCart: true, canCheckout: false, mode: "hold" };
+    state.gates = HOLD_GATES;
     renderAt("/cart", "/cart", <Cart />, "ar");
     assertSharedStoreIdentity();
     expect(screen.queryByRole("link", { name: /checkout|إتمام/i })).not.toBeInTheDocument();
@@ -273,7 +302,7 @@ describe("Storefront shared identity across routes", () => {
     expect(screen.getByLabelText("Current route")).toHaveTextContent("/checkout");
     defaultView.unmount();
 
-    state.gates = { showCart: false, canAddToCart: false, canCheckout: false, mode: "browse" };
+    state.gates = BROWSE_GATES;
     renderAt("/cart", "/cart", <Cart />, "en");
     expect(screen.getByLabelText("Current route")).toHaveTextContent("/curemed");
   });
@@ -285,7 +314,13 @@ describe("Storefront shared identity across routes", () => {
     renderAt("/checkout", "/checkout", <Checkout />, "en");
     assertSharedStoreIdentity();
     if (design === "default") {
-      expect(screen.getAllByRole("img").some((img) => img.getAttribute("alt")?.toLowerCase().includes("knet"))).toBe(true);
+      const paymentList = screen.getByRole("list", { name: /payment/i });
+      const knetLabel = within(paymentList).getByText(/knet/i);
+      expect(knetLabel).toBeVisible();
+      const knetItem = knetLabel.closest("li");
+      expect(knetItem).not.toBeNull();
+      const decorativeImg = within(knetItem as HTMLElement).getByRole("presentation", { hidden: true });
+      expect(decorativeImg).toHaveAttribute("alt", "");
     }
   });
 });

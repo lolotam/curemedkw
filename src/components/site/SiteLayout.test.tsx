@@ -3,7 +3,7 @@ import { MemoryRouter, Route, Routes, useLocation } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import defaultLogo from "@/assets/curemed-logo.png";
 import { BRANDS } from "@/lib/brands";
-import { I18nPreview, type Lang } from "@/lib/i18n";
+import { I18nProvider, type Lang } from "@/lib/i18n";
 import { SiteLayout } from "./SiteLayout";
 
 const SITE_LOGO = "https://cdn.example.com/curemed-site-logo.png";
@@ -55,8 +55,9 @@ function renderLayout({
   brand?: string;
   lang?: Lang;
 } = {}) {
+  localStorage.setItem("curemed.lang", lang);
   return render(
-    <I18nPreview lang={lang} setLang={vi.fn()}>
+    <I18nProvider>
       <MemoryRouter
         initialEntries={[route]}
         future={{ v7_startTransition: true, v7_relativeSplatPath: true }}
@@ -73,7 +74,7 @@ function renderLayout({
           />
         </Routes>
       </MemoryRouter>
-    </I18nPreview>,
+    </I18nProvider>,
   );
 }
 
@@ -88,6 +89,9 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup();
+  localStorage.removeItem("curemed.lang");
+  document.documentElement.removeAttribute("dir");
+  document.documentElement.removeAttribute("lang");
 });
 
 describe("SiteLayout unified CureMed identity", () => {
@@ -98,8 +102,8 @@ describe("SiteLayout unified CureMed identity", () => {
     { lang: "ar" as const, brand: "flexitol", route: "/flexitol", dir: "rtl" },
   ])("shows the trimmed CureMed site logo in header and footer ($lang, $brand)", ({ lang, brand, route, dir }) => {
     state.siteLogo = ok(`  ${SITE_LOGO}  `);
-    const { container } = renderLayout({ lang, brand, route });
-    expect(container.querySelector("[dir]")).toHaveAttribute("dir", dir);
+    renderLayout({ lang, brand, route });
+    expect(document.documentElement).toHaveAttribute("dir", dir);
 
     for (const region of [screen.getByRole("banner"), screen.getByRole("contentinfo")]) {
       const scoped = within(region);
@@ -153,7 +157,7 @@ describe("SiteLayout unified CureMed identity", () => {
     state.siteLogo = ok(updatedLogo);
 
     view.rerender(
-      <I18nPreview lang="en" setLang={vi.fn()}>
+      <I18nProvider>
         <MemoryRouter
           initialEntries={["/flexitol"]}
           future={{ v7_startTransition: true, v7_relativeSplatPath: true }}
@@ -170,7 +174,7 @@ describe("SiteLayout unified CureMed identity", () => {
             />
           </Routes>
         </MemoryRouter>
-      </I18nPreview>,
+      </I18nProvider>,
     );
 
     for (const region of [screen.getByRole("banner"), screen.getByRole("contentinfo")]) {
