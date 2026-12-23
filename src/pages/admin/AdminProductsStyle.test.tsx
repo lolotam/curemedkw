@@ -5,18 +5,18 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import AdminProducts from "./AdminProducts";
 
 const data = vi.hoisted(() => {
-  const product = (id: string, brand: string, landingTheme: string) => ({
+  const product = (id: string, brand: string, landingTheme: string, isOfferRelease = false) => ({
     id, slug: id, name: id, sku: id.toUpperCase(), brand, category: "Skin care",
     categoryId: null, categoryIds: [], price: 12, originalPrice: null,
     stockStatus: "in_stock", featured: false, updatedAt: "2026-01-01",
-    landingTheme, landingAssets: { benefits: ["/b.png"] },
+    landingTheme, landingAssets: { benefits: ["/b.png"] }, isOfferRelease,
   });
   return {
     products: [
-      product("flex-1", "flexitol", ""),
-      product("flex-2", "flexitol", "flexitol_routine"),
-      product("kap-1", "kapiva", "gold_landing"),
-      product("kap-2", "kapiva", "kapiva_peaks"),
+      product("flex-1", "flexitol", "", true),
+      product("flex-2", "flexitol", "flexitol_routine", false),
+      product("kap-1", "kapiva", "gold_landing", false),
+      product("kap-2", "kapiva", "kapiva_peaks", true),
     ],
     categories: [],
     update: vi.fn(),
@@ -248,5 +248,29 @@ describe("bulk style change", () => {
     await pick("Quick shop");
     expect(toast.error).toHaveBeenCalledWith("write denied");
     expect(screen.getByRole("button", { name: "Delete 1" })).toBeInTheDocument();
+  });
+});
+
+describe("Releases & Sales row pill", () => {
+  it("shows static Offer pill inside .admin-result-product as a shrink-proof sibling after <Link> on selected rows only", () => {
+    renderProducts();
+    const headerCells = screen.getAllByRole("columnheader");
+    expect(headerCells).toHaveLength(10);
+
+    for (const selectedId of ["flex-1", "kap-2"]) {
+      const cell = row(selectedId).getByText(selectedId, { exact: true }).closest(".admin-result-product");
+      expect(cell).not.toBeNull();
+      const link = cell!.querySelector("a");
+      expect(link).not.toBeNull();
+      const pill = within(cell as HTMLElement).getByText(/^(Offer|عرض)$/);
+      expect(pill).toHaveClass("shrink-0", "bg-red-700", "text-white");
+      expect(link!.contains(pill)).toBe(false);
+    }
+
+    for (const unselectedId of ["flex-2", "kap-1"]) {
+      const cell = row(unselectedId).getByText(unselectedId, { exact: true }).closest(".admin-result-product");
+      expect(cell).not.toBeNull();
+      expect(within(cell as HTMLElement).queryByText(/^(Offer|عرض)$/)).toBeNull();
+    }
   });
 });

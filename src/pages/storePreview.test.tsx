@@ -3,6 +3,7 @@ import { HelmetProvider } from "react-helmet-async";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
 import BrandPage from "./BrandPage";
 import CategoryPage from "./CategoryPage";
+import ReleasesSales from "./ReleasesSales";
 
 const catalog = vi.hoisted(() => ({ products: vi.fn() }));
 vi.mock("@/lib/db", () => ({
@@ -14,6 +15,7 @@ vi.mock("@/lib/db", () => ({
   }),
   useProductsByBrand: catalog.products,
   useProductsByCategory: catalog.products,
+  useOfferReleaseProducts: catalog.products,
 }));
 vi.mock("@/components/site/SiteHeader", () => ({ SiteHeader: () => <h1>Header</h1> }));
 vi.mock("@/components/site/SiteFooter", () => ({ SiteFooter: () => null }));
@@ -36,6 +38,7 @@ function storefront(path: string) {
     <HelmetProvider>
       <MemoryRouter initialEntries={[path]}>
         <Routes>
+          <Route path="/releases-sales" element={<ReleasesSales />} />
           <Route path="/:brand" element={<BrandPage />} />
           <Route path="/categories/:slug" element={<CategoryPage />} />
         </Routes>
@@ -69,29 +72,29 @@ it("reveals a missing category even though its dependent product query never sta
   expect(screen.getByRole("heading", { name: "404" })).toBeVisible();
 });
 
-describe.each(["/kapiva", "/categories/skin"])("Server preview at %s", (path) => {
+describe.each(["/kapiva", "/categories/skin", "/releases-sales"])("Server preview at %s", (path) => {
   it.each(["populated", "empty", "failed"])("keeps server links until the list is %s", (outcome) => {
     const { root, preview, view } = mountPreview(path);
     expect(root.querySelector("h1")).toBeInTheDocument();
     expect(screen.getByRole("link", { name: "Server link" })).toBeVisible();
     expect(root).not.toBeVisible();
-    expect(root).not.toHaveTextContent(/no products/i);
+    expect(root).not.toHaveTextContent(/no products|no releases or offers/i);
 
     catalog.products.mockReturnValue({
       isPending: false,
       isLoadingError: outcome === "failed",
       isSuccess: outcome !== "failed",
       data: outcome === "failed" ? undefined : outcome === "empty" ? [] :
-        [{ id: "p1", name: "Cream", brand: "kapiva", categoryIds: [] }],
+        [{ id: "p1", name: "Cream", brand: "kapiva", categoryIds: [], isOfferRelease: true }],
     });
     view.rerender(storefront(path));
     expect(preview).not.toBeInTheDocument();
     expect(root).toBeVisible();
     if (outcome === "populated") expect(screen.getByRole("link", { name: "Cream" })).toBeVisible();
-    if (outcome === "empty") expect(screen.getByText(/no products/i)).toBeVisible();
+    if (outcome === "empty") expect(screen.getByText(/no products|no releases or offers/i)).toBeVisible();
     if (outcome === "failed") {
       expect(screen.getByRole("alert")).toBeVisible();
-      expect(root).not.toHaveTextContent(/no products/i);
+      expect(root).not.toHaveTextContent(/no products|no releases or offers/i);
     }
   });
 });

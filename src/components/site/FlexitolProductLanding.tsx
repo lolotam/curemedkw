@@ -6,6 +6,7 @@ import { AddToCartButton } from "@/components/site/AddToCartButton";
 import { ProductCard } from "@/components/site/ProductCard";
 import { ProductDescription } from "@/components/site/ProductDescription";
 import { ProductReviews } from "@/components/site/ProductReviews";
+import { LocalizedOfferBadge } from "@/components/site/OfferBadge";
 import { BenefitGraphic, Bubbles } from "@/components/site/FlexitolDecor";
 import {
   FlexitolGallery,
@@ -115,12 +116,13 @@ function BuyBlock({ view, full, setQuantity }: {
       <p className="fx-cost">
         <span>KD {view.price.toFixed(2)}</span>
         {view.hasDiscount && view.originalPrice !== null && (
-          <>
-            <del>KD {view.originalPrice.toFixed(2)}</del>
-            <bdi className="fx-cost-badge">
-              -{view.discountPct}% {t("discount.off")}
-            </bdi>
-          </>
+          <del>KD {view.originalPrice.toFixed(2)}</del>
+        )}
+        {/* A percentage renders only for a real saving — never "-0%". */}
+        {view.hasDiscount && view.discountPct > 0 && (
+          <bdi className="fx-cost-badge">
+            -{view.discountPct}% {t("discount.off")}
+          </bdi>
         )}
       </p>
       {!soldOut && setQuantity && (
@@ -692,8 +694,11 @@ export function FlexitolProductLanding({
   const price = typeof product.price === "number" ? product.price : 0;
   const originalPrice =
     typeof product.originalPrice === "number" ? product.originalPrice : null;
+  // Unified savings guard, shared by the hero price and the phone bar:
+  // finite, positive prices only, original strictly above current.
   const hasDiscount =
-    !priceHidden && originalPrice !== null && originalPrice > price && price > 0;
+    !priceHidden && Number.isFinite(price) && price > 0 &&
+    originalPrice !== null && Number.isFinite(originalPrice) && originalPrice > price;
   const stock = STOCK[product.stockStatus] ?? STOCK.in_stock;
   const view: View = {
     product,
@@ -712,7 +717,21 @@ export function FlexitolProductLanding({
         : 0,
   };
 
-  const buy = <BuyBlock view={view} full={isQuick} setQuantity={allowQuantity ? setQuantity : undefined} />;
+  // The shared buy slot. Every campaign family that renders this fragment —
+  // Flexitol aqua/routine/quick, Kapiva routine/quick, Kapiva Peaks (.kp-copy),
+  // ABC botanical and the campaignLayout brands (Lafe's, Hartington,
+  // Hualunhongli, Phytophar) — gets the membership badge exactly once,
+  // immediately before the buy block and outside both price branches.
+  const buy = (
+    <>
+      {product.isOfferRelease === true && (
+        <div className="fx-offer">
+          <LocalizedOfferBadge />
+        </div>
+      )}
+      <BuyBlock view={view} full={isQuick} setQuantity={allowQuantity ? setQuantity : undefined} />
+    </>
+  );
   if (style === "peaks") {
     return (
       <div className="fx-shop fx-shop--peaks">

@@ -3,7 +3,16 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { HelmetProvider, type HelmetServerState } from "react-helmet-async";
 import { Seo } from "../src/components/site/Seo";
 import { BRANDS, BRAND_LIST, slugToBrand } from "../src/lib/brands";
-import { absoluteUrl, absoluteImageUrl, buildProductJsonLd, productTitle } from "../src/lib/siteSeo";
+import {
+  RELEASES_SALES_IMAGE,
+  RELEASES_SALES_PATH,
+  absoluteUrl,
+  absoluteImageUrl,
+  buildProductJsonLd,
+  productTitle,
+  releasesSalesInitialDescription,
+  releasesSalesInitialTitle,
+} from "../src/lib/siteSeo";
 import { displayPolicy, pathFor, type Product, type Catalog, type publicStore } from "./catalog";
 import { storefrontIdentity } from "../src/lib/storefrontProduct";
 import { descriptionSnippet } from "../src/components/site/FlexitolLandingContent";
@@ -30,6 +39,7 @@ const categoryPath = (slug: string) => "/categories/" + encodeURIComponent(slug)
 function sitemap(data: Catalog): Result {
   const urls = new Set([
     ...Object.keys(pages),
+    RELEASES_SALES_PATH,
     ...BRAND_LIST.map(b => "/" + b.slug),
     ...data.categories.filter(c => data.members.has(c.id)).map(c => categoryPath(c.slug)),
     ...data.products.map(pathFor),
@@ -63,6 +73,37 @@ function page(shell: string, seo: ComponentProps<typeof Seo>, content: ReactNode
 function list(products: Product[]) {
   return <ul className="grid sm:grid-cols-2 gap-3">{products.map(p =>
     <li key={p.id}><a className="underline" href={pathFor(p)}>{p.name} {p.size}</a></li>)}</ul>;
+}
+
+/**
+ * Releases & Sales first response: one bilingual h1, both introductions, and
+ * escaped canonical product links — or a bilingual empty state linking home.
+ * No amount, buying action, raw row payload or purchase schema here: the
+ * collection page never advertises prices.
+ */
+function releasesSalesPage(shell: string, data: Catalog): Result {
+  const selected = data.products.filter(p => p.is_offer_release === true);
+  return page(shell, {
+    path: RELEASES_SALES_PATH,
+    title: releasesSalesInitialTitle,
+    description: releasesSalesInitialDescription,
+    image: RELEASES_SALES_IMAGE,
+  }, <>
+    <h1 className="text-3xl font-bold">
+      <span lang="en" dir="ltr">Releases &amp; Sales</span>
+      {" "}
+      <span lang="ar" dir="rtl">الجديد والعروض</span>
+    </h1>
+    <p>Explore new releases and selected offers from CureMed Kuwait.</p>
+    <p lang="ar" dir="rtl">اكتشف أحدث المنتجات والعروض المختارة من كيورميد الكويت.</p>
+    {selected.length
+      ? list(selected)
+      : <>
+        <p>No releases or offers yet.</p>
+        <p><a className="underline" href="/curemed">Back to CureMed</a></p>
+        <p lang="ar" dir="rtl">لا توجد منتجات جديدة أو عروض حاليًا. <a className="underline" href="/curemed">العودة إلى كيورميد</a></p>
+      </>}
+  </>);
 }
 
 function productPage(shell: string, p: Product, policy: ReturnType<typeof displayPolicy>) {
@@ -139,6 +180,12 @@ export async function render(shell: string, pathname: string, store: Store): Pro
     return page(shell, staticMetadata("/curemed"), null);
   }
   if (aliases.has(path)) return redirect(aliases.get(path)!);
+  // Handled explicitly before the generic pages and brand dispatch. The
+  // trailing slash falls through to the shared 301 normalization below.
+  if (path === RELEASES_SALES_PATH) {
+    if (path !== pathname) return redirect(path);
+    return releasesSalesPage(shell, await store.catalog());
+  }
   if (Object.prototype.hasOwnProperty.call(pages, path)) {
     if (path !== pathname) return redirect(path);
     const seo = staticMetadata(path as keyof typeof pages);
@@ -147,7 +194,9 @@ export async function render(shell: string, pathname: string, store: Store): Pro
       <nav className="flex flex-wrap gap-4">{BRAND_LIST.map(b =>
         <a key={b.key} href={"/" + b.slug}>{b.name}</a>)}</nav>
       <nav className="flex flex-wrap gap-4">{Object.entries(pages).map(([url, [label]]) =>
-        <a key={url} href={url}>{label.split(" — ")[0]}</a>)}</nav>
+        <a key={url} href={url}>{label.split(" — ")[0]}</a>)}
+        <a href={RELEASES_SALES_PATH}>Releases &amp; Sales</a>
+      </nav>
     </>);
   }
   if (path === "/sitemap.xml") return sitemap(await store.catalog());

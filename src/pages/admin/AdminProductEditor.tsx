@@ -1,5 +1,6 @@
 import { useAdminText } from "@/lib/adminText";
 import { GALLERY_AUTOPLAY_KEY, galleryAutoplay } from "@/lib/galleryAutoplay";
+import { isMissingOfferReleaseColumnError } from "@/lib/offerRelease";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type SetStateAction } from "react";
 import { useNavigate, useParams } from "react-router-dom";
 import { ArrowLeft, Upload, X, Star, Trash2, Plus, Languages, Download, Eye, Check, ChevronsUpDown, Sparkles, Package } from "lucide-react";
@@ -64,6 +65,7 @@ const BLANK = (brand: BrandKey = "flexitol"): Omit<Product, "id" | "slug" | "cre
   ingredientsAr: [],
   landingTheme: "",
   landingAssets: {},
+  isOfferRelease: false,
 });
 
 const DRAFT_KEY = (id: string) => `lov:product-draft:${id}`;
@@ -74,6 +76,8 @@ type FormState = ReturnType<typeof BLANK> & {
   retryUpdatedAt?: string;
   // Only an intentional edit may override the latest value from the server.
   autoplayEdit?: { base: boolean | null; value: boolean | null };
+  // Only an intentional edit may override the stored collection membership.
+  offerReleaseEdit?: boolean;
 };
 
 type EditorState = {
@@ -183,6 +187,9 @@ function ProductEditor({ id }: { id?: string }) {
   const [hydrated, setHydrated] = useState(isNew);
   const [saving, setSaving] = useState(false);
   const [translating, setTranslating] = useState(false);
+  // True while this tab holds a live draft for the current key, so the
+  // discard affordance is available even without a remount.
+  const [draftLive, setDraftLive] = useState(false);
 
   const translate = async (productId: string, opts: { silent?: boolean; overwrite?: boolean } = {}) => {
     setTranslating(true);
@@ -256,9 +263,12 @@ function ProductEditor({ id }: { id?: string }) {
 
   useEffect(() => {
     if (!restored || !revision) return;
-    const finish = () => setEditor(state => state.revision === revision
-      ? { form: { ...state.form, autoplayEdit: undefined } }
-      : state);
+    const finish = () => {
+      setDraftLive(false);
+      setEditor(state => state.revision === revision
+        ? { form: { ...state.form, autoplayEdit: undefined, offerReleaseEdit: undefined } }
+        : state);
+    };
     completedDrafts.addEventListener(revision, finish);
     return () => completedDrafts.removeEventListener(revision, finish);
   }, [restored, revision]);
@@ -272,13 +282,14 @@ function ProductEditor({ id }: { id?: string }) {
         toast.error(tr("Product created. Copy your unsaved edits before leaving this page."));
         return;
       }
+      if (revision) setDraftLive(true);
       if (lastDraft.current) clearDraft("new", lastDraft.current);
       navigate(`/admin/products/${canonical}`, { replace: true });
       return;
     }
     if (revision) {
       lastDraft.current = serializeDraft(form, form.landingTheme !== savedStyle.current, revision);
-      saveDraft(draftKey, lastDraft.current);
+      if (saveDraft(draftKey, lastDraft.current)) setDraftLive(true);
     } else if (canonical && draftKey !== canonical) {
       navigate(`/admin/products/${canonical}`, { replace: true });
     }
@@ -548,18 +559,23 @@ function ProductEditor({ id }: { id?: string }) {
       toast.error(tr("This editor cannot save the draft layout. Open the latest editor or choose another layout."));
       return;
     }
-    const { autoplayEdit, galleryAutoplay: _stored, retryUpdatedAt, ...fields } = form;
+    // An untouched stored choice must never ride along: the stored
+    // `isOfferRelease` is destructured out so stale drafts or BLANK() defaults
+    // cannot clobber a newer saved value. Only `offerReleaseEdit` is sent.
+    const { autoplayEdit, galleryAutoplay: _stored, retryUpdatedAt, offerReleaseEdit, isOfferRelease: _storedOfferRelease, ...fields } = form;
     const submittedDraft = lastDraft.current;
     // The saved pair is always valid for the brand, even from a draft that
     // was restored with a style the brand cannot use.
     const payload = { ...fields, landingTheme: normalizeLandingThemeForBrand(form.landingTheme, form.brand),
-      ...(autoplayEdit && { galleryAutoplay: autoplayEdit.value }) };
+      ...(autoplayEdit && { galleryAutoplay: autoplayEdit.value }),
+      // New products always send an explicit boolean.
+      isOfferRelease: offerReleaseEdit ?? false };
     setSaving(true);
     try {
       if (isNew) {
         const created = await createMut.mutateAsync(payload);
         toast.success(tr("Product created"));
-        if (submittedDraft) clearDraft("new", submittedDraft);
+        if (submittedDraft && clearDraft("new", submittedDraft)) setDraftLive(false);
         const canonical = created.slug || created.id;
         // Back navigation can unmount the form before the create response.
         // Only move the last snapshot this instance wrote.
@@ -568,11 +584,20 @@ function ProductEditor({ id }: { id?: string }) {
         }
         savedStyle.current = created.landingTheme;
         setEditor(state => {
-          if (state.revision === revision) return { form: state.form, canonical };
+          if (state.revision === revision) {
+            // No newer toggle happened while the create request flew; the
+            // created row already carries the submitted flag, so settle.
+            return { form: { ...state.form, offerReleaseEdit: undefined }, canonical };
+          }
           const base = created.galleryAutoplay ?? null;
           const value = state.form.autoplayEdit ? state.form.autoplayEdit.value : null;
           return { ...state, canonical, form: { ...state.form,
             autoplayEdit: value === base ? undefined : { base, value },
+            // Compare against the flag actually persisted on the created row;
+            // keep any newer toggle made while the request was in flight.
+            offerReleaseEdit: state.form.offerReleaseEdit === created.isOfferRelease
+              ? undefined
+              : state.form.offerReleaseEdit,
           } };
         });
         translate(created.id, { silent: true });
@@ -581,6 +606,9 @@ function ProductEditor({ id }: { id?: string }) {
         // save from a different tab must never write those snapshots back.
         const patch: Partial<typeof payload> = { ...payload };
         for (const key of translationFields) delete patch[key];
+        // An untouched collection setting is omitted, so a legacy draft never
+        // downgrades a newer saved membership.
+        if (offerReleaseEdit === undefined) delete patch.isOfferRelease;
         // A newer editor may have saved a layout this build cannot interpret.
         // Omit both fields: a brand-only write would also reset unknown layouts.
         if (unknownLayout) {
@@ -592,8 +620,9 @@ function ProductEditor({ id }: { id?: string }) {
           ...(autoplayEdit && { expectedAutoplay: savedAutoplay }),
           ...(retryUpdatedAt && { expectedUpdatedAt: retryUpdatedAt }),
         });
-        // Keep studio references current while the background refetch is pending.
-        if (id && id === updated.slug) qc.setQueryData(qk.product(id), updated);
+        // Keep studio references current while the background refetch is
+        // pending. The editor may be open under the slug or the UUID.
+        if (id && (id === updated.slug || id === updated.id)) qc.setQueryData(qk.product(id), updated);
         toast.success(tr("Product updated"));
         // Reconcile in the same queue as edits and uploads. Only a clean
         // commit may clear the draft or redirect to a different slug.
@@ -602,14 +631,24 @@ function ProductEditor({ id }: { id?: string }) {
           const next = state.revision === revision
             ? { form: current, canonical: updated.slug || existing.slug || existing.id }
             : state;
-          if (!autoplayEdit) return retryUpdatedAt ? { ...next, form: { ...current, retryUpdatedAt: undefined } } : next;
+          // Compare against the flag actually persisted on the updated row:
+          // clearing on the submitted value would wrongly settle a newer
+          // toggle made while the request was in flight.
+          const settledOfferRelease = current.offerReleaseEdit === updated.isOfferRelease
+            ? undefined
+            : current.offerReleaseEdit;
+          if (!autoplayEdit) return {
+            ...next,
+            form: { ...current, offerReleaseEdit: settledOfferRelease, ...(retryUpdatedAt ? { retryUpdatedAt: undefined } : {}) },
+          };
           const value = current.autoplayEdit ? current.autoplayEdit.value : savedAutoplay;
           const pending = value === autoplayEdit.value ? undefined : { base: autoplayEdit.value, value };
-          return { ...next, form: { ...current, autoplayEdit: pending, retryUpdatedAt: undefined } };
+          return { ...next, form: { ...current, autoplayEdit: pending, retryUpdatedAt: undefined, offerReleaseEdit: settledOfferRelease } };
         });
         // Storage cleanup must also run if the submitting editor is gone.
         if (revision && submittedDraft && clearDraft(draftKey, submittedDraft)) {
           completedDrafts.dispatchEvent(new Event(revision));
+          setDraftLive(false);
         }
         // Auto-translate after edit, only if Arabic name still missing
         if (!updated.nameAr?.trim()) {
@@ -628,7 +667,11 @@ function ProductEditor({ id }: { id?: string }) {
         // comparison against the refreshed product can confirm a conflict.
         qc.invalidateQueries({ queryKey: qk.product(draftKey) });
         toast.error(tr("Could not save this product. Review the latest settings and try again."));
-      } else toast.error("Save failed: " + (err.message || "unknown error"));
+      } else if (isMissingOfferReleaseColumnError(err)) {
+        // Old schema: the write was rejected. Keep the draft and say so in the
+        // current language without leaking raw database details.
+        toast.error(tr("The collection setting is unavailable. Your changes were not saved."));
+      } else toast.error(tr("Could not save this product. Review your changes and try again."));
     } finally {
       setSaving(false);
     }
@@ -649,6 +692,7 @@ function ProductEditor({ id }: { id?: string }) {
 
   const discardDraft = () => {
     if (revision && lastDraft.current) clearDraft(draftKey, lastDraft.current);
+    setDraftLive(false);
     if (isNew) {
       setEditor({ form: BLANK() });
     } else if (existing) {
@@ -699,11 +743,13 @@ function ProductEditor({ id }: { id?: string }) {
           <p>{tr("Product changed after the partial save. Review the latest product before retrying.")}</p>
           <Button type="button" variant="outline" onClick={discardDraft}>{tr("Discard draft")}</Button>
         </div>
-      ) : restored && (
+      ) : (restored || draftLive) && (
         <div className="mb-6 flex items-center justify-between gap-3 rounded-lg border border-brand/40 bg-brand/5 px-4 py-2.5">
           <p className="text-sm">
-            <span className="font-medium text-brand">{tr("Draft restored")}</span>
-            <span className="text-muted-foreground"> {tr("— your unsaved changes were recovered. Save to keep them, or discard to start fresh.")}</span>
+            <span className="font-medium text-brand">{restored ? tr("Draft restored") : tr("Unsaved draft")}</span>
+            <span className="text-muted-foreground"> {restored
+              ? tr("— your unsaved changes were recovered. Save to keep them, or discard to start fresh.")
+              : tr("— your changes are kept in this browser until you save. Discard to revert to the saved product.")}</span>
           </p>
           <Button type="button" variant="ghost" size="sm" onClick={discardDraft} className="h-8 text-xs">
             {tr("Discard draft")}
@@ -1211,6 +1257,27 @@ function ProductEditor({ id }: { id?: string }) {
             <div className="flex items-center justify-between">
               <Label htmlFor="featured" className="cursor-pointer">{tr("Featured product")}</Label>
               <Switch id="featured" checked={form.featured} onCheckedChange={(v) => update("featured", v)} />
+            </div>
+            <div className="space-y-1.5">
+              <div className="flex items-center justify-between">
+                <Label htmlFor="is-offer-release" className="cursor-pointer">{tr("Releases & Sales")}</Label>
+                <Switch
+                  id="is-offer-release"
+                  checked={form.offerReleaseEdit ?? (isNew ? false : (existing?.isOfferRelease ?? false))}
+                  disabled={!hydrated}
+                  aria-describedby="is-offer-release-help"
+                  onCheckedChange={(v) => setForm((f) => ({
+                    ...f,
+                    // Reverting to the stored choice clears the intentional edit.
+                    // While a save is in flight it may commit the opposite
+                    // boolean, so the stored value is not yet settled.
+                    offerReleaseEdit: !saving && v === (isNew ? false : (existing?.isOfferRelease ?? false)) ? undefined : v,
+                  }))}
+                />
+              </div>
+              <p id="is-offer-release-help" className="text-xs text-muted-foreground">
+                {tr("Adds this product to")} <bdi dir="ltr">/releases-sales</bdi> {tr("and shows the red Offer badge without changing its price.")}
+              </p>
             </div>
             <Field label={tr("Tags (comma-separated)")}>
               <Input value={form.tags.join(", ")} onChange={(e) => update("tags", e.target.value.split(",").map((s) => s.trim()).filter(Boolean))} />

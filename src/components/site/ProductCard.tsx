@@ -8,6 +8,7 @@ import { useI18n } from "@/lib/i18n";
 import { Star, MessageCircle } from "lucide-react";
 import { usePriceVisibility, useProductCardHover, DEFAULT_PRODUCT_CARD_HOVER } from "@/lib/db";
 import { AddToCartButton } from "@/components/site/AddToCartButton";
+import { LocalizedOfferBadge } from "./OfferBadge";
 
 
 export function ProductCard({ product: saved, compact = false }: { product: Product; compact?: boolean }) {
@@ -17,8 +18,14 @@ export function ProductCard({ product: saved, compact = false }: { product: Prod
   const { data: visibility } = usePriceVisibility();
   const { data: hoverCfg = DEFAULT_PRODUCT_CARD_HOVER } = useProductCardHover();
   const priceHidden = !visibility || visibility.global || visibility.brands[product.brand];
-  const hasDiscount = !!product.originalPrice && product.originalPrice > product.price && product.price > 0;
-  const pct = hasDiscount ? Math.round((1 - product.price / (product.originalPrice as number)) * 100) : 0;
+  // Unified savings guard: a percentage needs a visible, positive, finite
+  // current price strictly below a finite original price, and rounds above 0.
+  const price = Number(product.price);
+  const originalPrice = product.originalPrice;
+  const hasDiscount = !priceHidden && Number.isFinite(price) && price > 0 &&
+    originalPrice != null && Number.isFinite(originalPrice) && originalPrice > price;
+  const pct = hasDiscount ? Math.round((1 - price / originalPrice) * 100) : 0;
+  const showDiscount = hasDiscount && pct > 0;
   const name = lang === "ar" && product.nameAr ? product.nameAr : product.name;
   const category = lang === "ar" && product.categoryAr ? product.categoryAr : product.category;
   const shortDesc =
@@ -112,22 +119,29 @@ export function ProductCard({ product: saved, compact = false }: { product: Prod
         {product.stockStatus === "out_of_stock" && (
           <div className="absolute inset-0 bg-red-600/40 flex items-center justify-center z-10">
             <span className="bg-red-600/80 text-white text-sm font-bold px-4 py-2 rounded-full backdrop-blur-sm">
-              {t("common.outOfStock")}
+              {t("card.outOfStock")}
             </span>
           </div>
         )}
-        {product.featured && (
-          <span className="absolute top-3 left-3 rtl:left-auto rtl:right-3 inline-flex items-center gap-1 rounded-full bg-brand px-2.5 py-1 text-[10px] font-semibold text-white">
-            <Star className="h-3 w-3 fill-current" /> {t("common.featured")}
-          </span>
-        )}
-        {hasDiscount && !priceHidden && (
-          <span className="absolute top-3 right-3 rtl:right-auto rtl:left-3 inline-flex items-center rounded-full bg-red-600 px-2.5 py-1 text-[10px] font-bold text-white shadow">
-            -{pct}%
-          </span>
-        )}
       </div>
       <div className="p-3 sm:p-4">
+        {/* Membership and merchandising labels wrap in one row below the image,
+            clear of the stock overlay; the percentage hugs the far end. */}
+        {(product.isOfferRelease === true || product.featured || showDiscount) && (
+          <div className="mb-2 flex flex-wrap items-center gap-1.5">
+            {product.isOfferRelease === true && <LocalizedOfferBadge />}
+            {product.featured && (
+              <span className="inline-flex items-center gap-1 rounded-full bg-brand px-2.5 py-1 text-[10px] font-semibold text-white">
+                <Star className="h-3 w-3 fill-current" /> {t("common.featured")}
+              </span>
+            )}
+            {showDiscount && (
+              <span className="ms-auto inline-flex items-center rounded-full bg-red-600 px-2.5 py-1 text-[10px] font-bold text-white shadow">
+                -{pct}%
+              </span>
+            )}
+          </div>
+        )}
         <p className="text-[10px] sm:text-[11px] font-semibold uppercase tracking-wider text-brand line-clamp-1">
           {brand.name} · {category}
         </p>

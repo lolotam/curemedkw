@@ -18,6 +18,7 @@ import OrderConfirmation from "./OrderConfirmation";
 import PaymentCallback from "./PaymentCallback";
 import PrivacyPolicy from "./PrivacyPolicy";
 import ProductDetail from "./ProductDetail";
+import ReleasesSales from "./ReleasesSales";
 import ResetPassword from "./ResetPassword";
 
 const SITE_LOGO = "https://cdn.example.com/curemed-site-identity.png";
@@ -67,6 +68,7 @@ const sampleProduct: Product = {
   updatedAt: "",
   landingTheme: null,
   landingAssets: {},
+  isOfferRelease: false,
 };
 
 const FULL_GATES: EcommerceGates = resolveEcommerceMode({
@@ -123,6 +125,7 @@ vi.mock("@/lib/db", () => ({
     return { data: undefined, isSuccess: false, isPending: false };
   },
   useProductsByBrand: () => ({ data: [sampleProduct], isPending: false, isLoadingError: false }),
+  useOfferReleaseProducts: () => ({ data: [{ ...sampleProduct, isOfferRelease: true }], isPending: false, isLoadingError: false, isError: false, isSuccess: true, refetch: vi.fn() }),
   useCategories: () => ({ data: [{ id: "c-1", slug: "skin", nameEn: "Skin", nameAr: "البشرة", parentId: null, isActive: true, sortOrder: 0 }] }),
   useCategoryBySlug: () => ({ data: { id: "c-1", slug: "skin", nameEn: "Skin", nameAr: "البشرة", parentId: null, isActive: true, sortOrder: 0 }, isLoading: false, isError: false, isSuccess: true }),
   useProductsByCategory: () => ({ data: [sampleProduct], isSuccess: true }),
@@ -249,6 +252,7 @@ describe("Storefront shared identity across routes", () => {
       ["/about", "/about", <AboutUs key="about" />],
       ["/privacy-policy", "/privacy-policy", <PrivacyPolicy key="privacy" />],
       ["/flexitol", "/:brand", <BrandPage key="brand" />],
+      ["/releases-sales", "/releases-sales", <ReleasesSales key="releases" />],
       ["/categories/skin", "/categories/:slug", <CategoryPage key="cat" />],
       ["/flexitol/product/heel-balm", "/:brand/product/:slug", <ProductDetail key="prod" />],
       ["/auth", "/auth", <Auth key="auth" />],

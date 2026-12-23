@@ -1,8 +1,8 @@
 import type { ReactNode } from "react";
 import { LandingAnchor } from "@/components/landing/LandingAnchor";
-import { localized, type LandingHeader } from "@/lib/landingBuilder";
+import { localized, matchLocalDestination, type LandingHeader } from "@/lib/landingBuilder";
 import { Link, useLocation, useNavigate } from "react-router-dom";
-import { Menu, Moon, Sun, Globe, X, Bell, Mail, User as UserIcon, LogOut, Package, ChevronDown, Shield } from "lucide-react";
+import { Menu, Moon, Sun, Globe, Tag, X, Bell, Mail, User as UserIcon, LogOut, Package, ChevronDown, Shield } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { useI18n } from "@/lib/i18n";
@@ -72,12 +72,22 @@ export function SiteHeader({ landing, search, preview = false }: SiteHeaderProps
     };
   }, [open]);
 
-  const customLinks = landing?.links.filter((link) => link.enabled && link.href && localized(link.title, lang));
-  const menu = (close?: () => void) => customLinks?.map((link) => (
-    <LandingAnchor className="lb-nav-link" key={link.id} href={link.href} preview={preview}
-      onClick={close}>{localized(link.title, lang)}</LandingAnchor>
-  ));
   const isActive = (path: string) => location.pathname === path;
+  // Old published header entries (/about, /contact and the plain collection
+  // link) are suppressed at display time; distinct custom links survive. The
+  // stored document itself is never rewritten.
+  const customLinks = landing?.links.filter((link) =>
+    link.enabled && link.href && localized(link.title, lang) && !matchLocalDestination(link.href));
+  const menu = (close?: () => void) => landing?.showMenu ? (
+    <>
+      {customLinks?.map((link) => (
+        <LandingAnchor className="lb-nav-link" key={link.id} href={link.href} preview={preview}
+          onClick={preview ? undefined : close}>{localized(link.title, lang)}</LandingAnchor>
+      ))}
+      {/* One official collection entry, even with zero custom links left. */}
+      <ReleaseLink preview={preview} active={isActive("/releases-sales")} onClick={close} />
+    </>
+  ) : null;
 
   return (
     <header
@@ -101,8 +111,7 @@ export function SiteHeader({ landing, search, preview = false }: SiteHeaderProps
         {landing ? landing.showMenu && <nav className="lb-header-nav" aria-label={t("header.menu")}>{menu()}</nav> : <nav className="hidden items-center gap-3 xl:gap-5 lg:flex">
           <NavItem to="/curemed" label={t("nav.home")} active={isActive("/curemed")} />
           <PartnersMenu active={BRAND_LIST.some((b) => location.pathname.startsWith(`/${b.slug}`))} label={t("nav.partners")} lang={lang} />
-          <NavItem to="/about" label={t("nav.about")} active={isActive("/about")} />
-          <NavItem to="/contact" label={t("nav.contact")} active={isActive("/contact")} />
+          <ReleaseLink preview={false} active={isActive("/releases-sales")} />
         </nav>}
 
         <div className={cn("flex items-center gap-0.5 sm:gap-1", landing && "lb-header-actions")}>
@@ -140,13 +149,13 @@ export function SiteHeader({ landing, search, preview = false }: SiteHeaderProps
       </div>
 
       {open && landing && (
-        <div className="lb-header-dropdown border-t bg-background">
+        <div role="dialog" aria-label={t("header.menu")} className="lb-header-dropdown border-t bg-background">
           {landing.showMenu && menu(() => setOpen(false))}
           {!preview && <MobileUserLinks onNavigate={() => setOpen(false)} />}
         </div>
       )}
       {open && !landing && (
-        <div className="border-t border-border/50 bg-background lg:hidden max-h-[calc(100vh-4rem)] overflow-y-auto">
+        <div role="dialog" aria-label={t("header.menu")} className="border-t border-border/50 bg-background lg:hidden max-h-[calc(100vh-4rem)] overflow-y-auto">
           <div className="container flex flex-col gap-1 py-3">
             <MobileItem to="/curemed" label={t("nav.home")} onClick={() => setOpen(false)} />
             <div className="px-3 pt-3 pb-1 text-[10px] font-bold uppercase tracking-wider text-muted-foreground">
@@ -162,8 +171,9 @@ export function SiteHeader({ landing, search, preview = false }: SiteHeaderProps
               />
             ))}
 
-            <MobileItem to="/about" label={t("nav.about")} onClick={() => setOpen(false)} />
-            <MobileItem to="/contact" label={t("nav.contact")} onClick={() => setOpen(false)} />
+            <div className="px-1 pt-1">
+              <ReleaseLink preview={false} active={isActive("/releases-sales")} onClick={() => setOpen(false)} />
+            </div>
 
             <div className="sm:hidden border-t border-border/50 mt-2 pt-2 flex items-center gap-2 px-1">
               <Button
@@ -401,6 +411,36 @@ function NavItem({ to, label, active }: { to: string; label: string; active: boo
     >
       {label}
     </Link>
+  );
+}
+
+/**
+ * The one official "Releases & Sales" header link. One shared renderer for the
+ * standard desktop nav, the mobile drawer and the landing header menu.
+ * Deliberately NOT `.lb-nav-link`: that class would override the pill padding.
+ * Preview renders it inert (no href, no aria-current, no click); live mobile
+ * activation closes the drawer via `onClick`.
+ */
+function ReleaseLink({ preview, active, onClick }: {
+  preview: boolean;
+  active: boolean;
+  onClick?: () => void;
+}) {
+  const { t } = useI18n();
+  return (
+    <LandingAnchor
+      href="/releases-sales"
+      preview={preview}
+      onClick={preview ? undefined : onClick}
+      aria-current={!preview && active ? "page" : undefined}
+      className={cn(
+        "release-link inline-flex w-fit shrink-0 items-center gap-1.5 rounded-full bg-red-700 px-3 py-2 text-xs font-semibold text-white hover:bg-red-800 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-red-700 dark:focus-visible:outline-red-300",
+        !preview && active && "underline underline-offset-4",
+      )}
+    >
+      <Tag aria-hidden="true" className="size-4" />
+      {t("nav.releasesSales")}
+    </LandingAnchor>
   );
 }
 

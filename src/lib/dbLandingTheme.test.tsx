@@ -211,6 +211,36 @@ describe("single product style writes", () => {
     });
   });
 
+  it("preserves isOfferRelease semantics during a guarded partial sync retry", async () => {
+    const h = setup([{ ...product("p1", "flexitol"), slug: "balm", is_offer_release: false, updated_at: "2026-12-23T08:00:00Z" }]);
+    const result = updateHook(h);
+    const keys = ["p1", "balm"].map(qk.product);
+    for (const key of keys) h.client.setQueryData(key, { id: "p1", isOfferRelease: false, categoryIds: ["original"] });
+    await act(async () => {
+      await expect(result.current.mutateAsync({
+        id: "p1",
+        expectedUpdatedAt: "2026-12-23T08:00:00Z",
+        patch: { isOfferRelease: true, categoryIds: ["foot"] } as Partial<ProductInput>,
+      })).rejects.toMatchObject({
+        code: "PRODUCT_SYNC_FAILED",
+        cause: expect.objectContaining({ message: "Unexpected table product_categories" }),
+      });
+      expect(h.table.get("p1")?.is_offer_release).toBe(true);
+      for (const key of keys) {
+        expect(h.client.getQueryData(key)).toMatchObject({ isOfferRelease: true, categoryIds: ["original"] });
+        expect(h.client.getQueryState(key)?.isInvalidated).toBe(true);
+      }
+      // Retry without resupplying isOfferRelease omits the column and preserves true.
+      await result.current.mutateAsync({
+        id: "p1",
+        expectedUpdatedAt: h.table.get("p1")?.updated_at as string,
+        patch: { name: "Retried" },
+      });
+      expect(h.writes[1].row).not.toHaveProperty("is_offer_release");
+      expect(h.table.get("p1")?.is_offer_release).toBe(true);
+    });
+  });
+
   it("writes explicit gallery overrides and refuses stale edits", async () => {
     const h = setup([{ ...product("p1", "flexitol"), gallery_autoplay: null }]);
     const result = updateHook(h);

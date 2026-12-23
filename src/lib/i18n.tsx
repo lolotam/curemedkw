@@ -105,6 +105,31 @@ export const TRANSLATIONS: Dict = {
   "nav.admin": { en: "Admin", ar: "الإدارة" },
   "nav.privacyPolicy": { en: "Privacy Policy", ar: "سياسة الخصوصية" },
   "nav.termsOfService": { en: "Terms of Service", ar: "الشروط والأحكام" },
+  "nav.releasesSales": { en: "Releases & Sales", ar: "الجديد والعروض" },
+
+  // Releases & Sales collection (/releases-sales)
+  "releases.intro": { en: "Explore new releases and selected offers from CureMed Kuwait.", ar: "اكتشف أحدث المنتجات والعروض المختارة من كيورميد الكويت." },
+  "releases.filter.all": { en: "All", ar: "الكل" },
+  "releases.loading": { en: "Loading products…", ar: "جارٍ تحميل المنتجات…" },
+  "releases.error": { en: "Could not load products.", ar: "تعذّر تحميل المنتجات." },
+  "releases.retry": { en: "Retry", ar: "إعادة المحاولة" },
+  "releases.empty": { en: "No releases or offers yet.", ar: "لا توجد منتجات جديدة أو عروض حاليًا." },
+  "releases.emptyCta": { en: "Back to CureMed", ar: "العودة إلى كيورميد" },
+
+  // Static red membership badge — collection membership only, never a price claim.
+  "product.offer": { en: "Offer", ar: "عرض" },
+  // Sold-out label on storefront cards (distinct casing from the detail page's "Out of stock").
+  "card.outOfStock": { en: "Out of Stock", ar: "غير متوفر" },
+
+  // Brand display names for storefront filters
+  "brand.flexitol": { en: "Flexitol", ar: "فليكسيتول" },
+  "brand.kapiva": { en: "Kapiva", ar: "كابيفا" },
+  "brand.abc": { en: "Australian Bodycare", ar: "أستراليان بودي كير" },
+  "brand.nada": { en: "NADA", ar: "ندا" },
+  "brand.lafes": { en: "Lafe's", ar: "لافز" },
+  "brand.hartington": { en: "Hartington", ar: "هارتنغتون" },
+  "brand.phytophar": { en: "Phytophar", ar: "فيتوفار" },
+  "brand.hualunhongli": { en: "Hualunhongli", ar: "هوالنهونغلي" },
 
   "common.loading": { en: "Loading…", ar: "جارٍ التحميل…" },
   "common.discover": { en: "Discover", ar: "اكتشف" },

@@ -2,6 +2,28 @@
 // rules (production origin, JSON-LD escaping, offer gating) are unit-testable.
 
 import { resolveEcommerceMode, type EcommerceMode } from "./ecommerceMode";
+import type { Lang } from "./i18n";
+
+/** The Releases & Sales collection route shared by the SPA, SSR and sitemap. */
+export const RELEASES_SALES_PATH = "/releases-sales";
+/** Explicit og:image for the collection (Seo has no default og:image). */
+export const RELEASES_SALES_IMAGE = "/favicon.png";
+
+/** Bilingual first response: both languages until React mounts with one active. */
+export const releasesSalesInitialTitle = "Releases & Sales | الجديد والعروض | CureMed Kuwait";
+export const releasesSalesInitialDescription =
+  "Explore new releases and selected offers from CureMed Kuwait. اكتشف أحدث المنتجات والعروض المختارة من كيورميد الكويت.";
+
+/** Localized title plus store name, used on mount and on language switch. */
+export function releasesSalesTitle(lang: Lang): string {
+  return lang === "ar" ? "الجديد والعروض | كيورميد الكويت" : "Releases & Sales | Curemed Kuwait";
+}
+
+export function releasesSalesDescription(lang: Lang): string {
+  return lang === "ar"
+    ? "اكتشف أحدث المنتجات والعروض المختارة من كيورميد الكويت."
+    : "Explore new releases and selected offers from CureMed Kuwait.";
+}
 
 /** The checkout UI has defaults for missing settings. A public Offer requires
  * a confirmed open store, both in the first response and after React mounts. */

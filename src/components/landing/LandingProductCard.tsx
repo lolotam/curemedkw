@@ -7,6 +7,7 @@ import { useI18n } from "@/lib/i18n";
 import { BRANDS } from "@/lib/brands";
 import { landingProductPath, localized, type LandingItem } from "@/lib/landingBuilder";
 import { LandingAnchor } from "./LandingAnchor";
+import { LocalizedOfferBadge } from "../site/OfferBadge";
 import { useLandingMedia } from "./useLandingMedia";
 import { useLandingPreview } from "./LandingPreviewContext";
 import { useLandingReducedMotion } from "./useLandingReducedMotion";
@@ -57,6 +58,7 @@ export function LandingProductCard({ product, item }: { product: Product; item?:
           </button>
         </DialogTrigger>
         <div className="lb-product-copy">
+          {product.isOfferRelease === true && <span className="lb-offer"><LocalizedOfferBadge /></span>}
           <small>{BRANDS[product.brand].name}</small>
           <h3>{name}</h3>
           {showPrice && <p className="lb-price" dir="ltr">

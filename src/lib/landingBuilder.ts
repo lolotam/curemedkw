@@ -327,6 +327,46 @@ export function landingLink(id: string, en: string, ar: string, href: string): L
   return { id, title: copy(en, ar), href, enabled: true };
 }
 
+const LOCAL_SITE_HOSTS = new Set(["curemedkw.com", "www.curemedkw.com"]);
+export type LocalDestinationKind = "about" | "contact" | "releases-sales";
+
+/**
+ * Unified local-destination matcher for saved landing links (002-releases-and-sales).
+ *
+ * Matches root-relative paths and https://curemedkw.com / https://www.curemedkw.com
+ * URLs case-insensitively, rejecting non-default ports and foreign hosts, and
+ * stripping trailing slashes. Query and hash are ignored ONLY for /about and
+ * /contact; a plain /releases-sales link collapses into the single official
+ * header entry only when it carries no query or hash, so distinct collection
+ * deep links survive. Never mutates parsed or persisted documents — callers
+ * filter at display time.
+ */
+export function matchLocalDestination(href: unknown): LocalDestinationKind | null {
+  if (typeof href !== "string" || !href) return null;
+  let clean: string;
+  let hasQueryOrHash: boolean;
+  try {
+    if (href.startsWith("/")) {
+      const bare = href.split(/[?#]/, 1)[0];
+      clean = bare.replace(/\/+$/, "").toLowerCase();
+      hasQueryOrHash = /[?#]/.test(href);
+    } else {
+      const url = new URL(href);
+      if (url.protocol !== "https:" && url.protocol !== "http:") return null;
+      if (!LOCAL_SITE_HOSTS.has(url.hostname.toLowerCase())) return null;
+      if (url.port && url.port !== (url.protocol === "https:" ? "443" : "80")) return null;
+      clean = url.pathname.replace(/\/+$/, "").toLowerCase();
+      hasQueryOrHash = !!(url.search || url.hash);
+    }
+  } catch {
+    return null;
+  }
+  if (clean === "/about") return "about";
+  if (clean === "/contact") return "contact";
+  if (clean === "/releases-sales") return hasQueryOrHash ? null : "releases-sales";
+  return null;
+}
+
 export function createLandingDocument(slides: HeroSlide[] = []): LandingDocument {
   const items: Partial<Record<LandingSectionType, LandingItem[]>> = {
     hero: slides.filter((slide) => slide.is_active && safeLandingMedia(slide.media_url)).map((slide) => ({
@@ -372,12 +412,12 @@ export function createLandingDocument(slides: HeroSlide[] = []): LandingDocument
     pageKey: "curemed",
     header: {
       variant: "classic", showLogo: true, showMenu: true,
+      // /about and /contact are footer destinations; the header carries the
+      // single official Releases & Sales link rendered by SiteHeader instead.
       links: [
         landingLink("home", "Home", "الرئيسية", "/curemed"),
         landingLink("browse", "Shop by category", "تصفّح حسب الفئة", "#categories"),
         landingLink("brands", "Brands", "العلامات التجارية", "#brands"),
-        landingLink("about", "About us", "من نحن", "/about"),
-        landingLink("contact", "Contact", "تواصل معنا", "/contact"),
       ],
     },
     footer: {

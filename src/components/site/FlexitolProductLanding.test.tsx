@@ -71,6 +71,7 @@ const base: Product = {
   ingredientsAr: ["جلسرين", "ألوفيرا"],
   landingTheme: "flexitol_aqua",
   landingAssets: {},
+  isOfferRelease: false,
 };
 
 const assets: LandingAssets = {
@@ -832,5 +833,38 @@ describe("storefront identity boundary", () => {
       expect(container.textContent).not.toContain("3.20");
       unmount();
     }
+  });
+});
+
+describe("FlexitolProductLanding Offer badge across all campaign families (T029)", () => {
+  const families: Array<{ label: string; brand: Product["brand"]; variant: Opts["variant"]; campaignLayout?: boolean }> = [
+    { label: "Flexitol", brand: "flexitol", variant: "aqua" },
+    { label: "Kapiva routine", brand: "kapiva", variant: "routine" },
+    { label: "Kapiva Peaks", brand: "kapiva", variant: "peaks" },
+    { label: "ABC botanical", brand: "abc", variant: "botanical" },
+    { label: "Lafe's", brand: "lafes", variant: "aqua", campaignLayout: true },
+    { label: "Hartington", brand: "hartington", variant: "aqua", campaignLayout: true },
+    { label: "Hualunhongli", brand: "hualunhongli", variant: "aqua", campaignLayout: true },
+    { label: "Phytophar", brand: "phytophar", variant: "aqua", campaignLayout: true },
+  ];
+
+  it.each(families)("renders EXACTLY ONE Offer badge inside .fx-offer before .fx-buy for $label", ({ brand, variant, campaignLayout }) => {
+    const product: Product = { ...base, brand, isOfferRelease: true, price: 10, originalPrice: 10.01 };
+    const { container } = renderLanding({ variant, product, campaignLayout, assets });
+    const offerBadges = screen.getAllByText("Offer");
+    expect(offerBadges).toHaveLength(1);
+    expect(offerBadges[0]).toHaveClass("bg-red-700", "text-white");
+    const slot = container.querySelector(".fx-offer");
+    expect(slot).not.toBeNull();
+    expect(slot!.contains(offerBadges[0])).toBe(true);
+    expect(container.textContent).not.toContain("-0%");
+  });
+
+  it("renders Arabic عرض badge and suppresses sticky mobile prices/discounts when hidden or price <= 0", () => {
+    const product: Product = { ...base, brand: "phytophar", isOfferRelease: true, price: 0, originalPrice: 10 };
+    const { container } = renderLanding({ variant: "aqua", product, campaignLayout: true, lang: "ar" });
+    expect(screen.getAllByText("عرض")).toHaveLength(1);
+    expect(container.textContent).not.toContain("-100%");
+    expect(container.textContent).not.toContain("-0%");
   });
 });

@@ -8,6 +8,7 @@ import {
   type EcommerceGates,
 } from "@/lib/ecommerceMode";
 import { NO_LANDING_THEME, isLandingThemeAllowedForBrand, type LandingAssets } from "@/lib/landingThemes";
+import { isMissingOfferReleaseColumnError, isValidPublicCatalogProduct } from "./offerRelease";
 import { resolvePriceVisibility, type PriceVisibility } from "./priceVisibility";
 export type { PriceVisibility } from "./priceVisibility";
 
@@ -64,6 +65,8 @@ export interface Product {
   // Landing-page theme (empty = default product detail layout)
   landingTheme: string;
   landingAssets: LandingAssets;
+  /** Manual "Releases & Sales" membership. Only literal true qualifies. */
+  isOfferRelease: boolean;
 }
 
 export interface Message {
@@ -103,6 +106,7 @@ type ProductRow = {
   ingredients_ar: string[];
   landing_theme: string;
   landing_assets: LandingAssets;
+  is_offer_release: boolean;
 };
 
 const rowToProduct = (r: ProductRow): Product => ({
@@ -141,9 +145,15 @@ const rowToProduct = (r: ProductRow): Product => ({
   ingredientsAr: r.ingredients_ar ?? [],
   landingTheme: r.landing_theme ?? "",
   landingAssets: r.landing_assets ?? {},
+  // Strict on purpose: missing or null legacy input stays off.
+  isOfferRelease: r.is_offer_release === true,
 });
 
-export type ProductInput = Omit<Product, "id" | "slug" | "createdAt" | "updatedAt"> & { slug?: string };
+export type ProductInput = Omit<Product, "id" | "slug" | "createdAt" | "updatedAt" | "isOfferRelease"> & {
+  slug?: string;
+  /** Serialized only when supplied, including explicit false. */
+  isOfferRelease?: boolean;
+};
 
 const productToRow = (p: Partial<ProductInput>): Partial<ProductRow> => {
   const out: any = {};
@@ -176,6 +186,7 @@ const productToRow = (p: Partial<ProductInput>): Partial<ProductRow> => {
   if (p.ingredientsAr !== undefined) out.ingredients_ar = p.ingredientsAr;
   if (p.landingTheme !== undefined) out.landing_theme = p.landingTheme;
   if (p.landingAssets !== undefined) out.landing_assets = p.landingAssets;
+  if (p.isOfferRelease !== undefined) out.is_offer_release = p.isOfferRelease;
   return out;
 };
 
@@ -186,6 +197,8 @@ const productToRow = (p: Partial<ProductInput>): Partial<ProductRow> => {
 export const qk = {
   products: ["products"] as const,
   product: (id: string) => ["products", id] as const,
+  // Distinct from qk.product(id); refreshed by the qk.products prefix invalidation.
+  productsOfferReleases: ["products", "collection", "releases-sales"] as const,
   productsByBrand: (b: BrandKey) => ["products", "brand", b] as const,
   productsFeatured: ["products", "featured"] as const,
   productsDiscounted: ["products", "discounted"] as const,
@@ -345,6 +358,62 @@ export function useProduct(slugOrId: string | undefined) {
 const landingThemeNotAllowed = (theme: string, brand: string) =>
   new Error(`Landing style "${theme}" is not available for brand "${brand}".`);
 
+const OFFER_RELEASE_PAGE_SIZE = 500;
+
+/**
+ * Paged read of the manually curated "Releases & Sales" collection.
+ *
+ * Deterministic `created_at.asc,id.asc` order, paged in ranges of up to 500
+ * rows until the exact count is covered. An incomplete read (fewer rows than
+ * the reported count with an empty page) throws instead of silently serving a
+ * partial collection, and only a confirmed missing `is_offer_release` column
+ * resolves to an empty collection — every other failure propagates.
+ */
+export function useOfferReleaseProducts() {
+  return useQuery({
+    queryKey: qk.productsOfferReleases,
+    queryFn: async () => {
+      const rows: ProductRow[] = [];
+      let from = 0;
+      for (;;) {
+        const { data, count, error } = await supabase
+          .from("products")
+          .select("*", { count: "exact" })
+          .eq("is_offer_release", true)
+          .order("created_at", { ascending: true })
+          .order("id", { ascending: true })
+          .range(from, from + OFFER_RELEASE_PAGE_SIZE - 1);
+        if (error) {
+          // Old schema: the collection is empty, not broken. Never widen this.
+          if (isMissingOfferReleaseColumnError(error)) return [];
+          throw error;
+        }
+        const page = (data ?? []) as ProductRow[];
+        rows.push(...page);
+        // An empty result is complete; an empty page under a larger count is not.
+        if (typeof count === "number") {
+          if (rows.length >= count) break;
+          if (page.length === 0) throw new Error("Incomplete offer release catalog read");
+        } else if (page.length < OFFER_RELEASE_PAGE_SIZE) {
+          break;
+        }
+        from += page.length;
+      }
+      const products: Product[] = [];
+      const seen = new Set<string>();
+      for (const row of rows) {
+        const product = rowToProduct(row);
+        if (seen.has(product.id)) continue;
+        if (product.isOfferRelease !== true) continue;
+        if (!isValidPublicCatalogProduct(product)) continue;
+        seen.add(product.id);
+        products.push(product);
+      }
+      return products;
+    },
+  });
+}
+
 export function useCreateProduct() {
   const qc = useQueryClient();
   return useMutation({
@@ -467,11 +536,22 @@ export function useUpdateProduct() {
       } catch (syncError) {
         // The row committed. A category outage can also break the detail
         // refetch, so update the retry guard without guessing the saved links.
-        if (patch.galleryAutoplay !== undefined) {
+        if (patch.galleryAutoplay !== undefined || patch.isOfferRelease !== undefined) {
           for (const key of new Set([id, product.slug])) {
             qc.setQueryData<Product>(qk.product(key), cached =>
-              cached?.id === id && cached.galleryAutoplay === expectedAutoplay
-                ? { ...cached, galleryAutoplay: product.galleryAutoplay }
+              cached?.id === id
+                ? {
+                  ...cached,
+                  // Only a cached value that still matches the write's
+                  // expectation is refreshed; anything newer stays put.
+                  ...(patch.galleryAutoplay !== undefined &&
+                    cached.galleryAutoplay === expectedAutoplay && {
+                    galleryAutoplay: product.galleryAutoplay,
+                  }),
+                  ...(patch.isOfferRelease !== undefined && {
+                    isOfferRelease: product.isOfferRelease,
+                  }),
+                }
                 : cached);
           }
         }

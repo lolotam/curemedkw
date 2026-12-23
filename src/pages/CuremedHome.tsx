@@ -18,7 +18,8 @@ import { useI18n } from "@/lib/i18n";
 import { BRAND_LIST, BRANDS } from "@/lib/brands";
 import { Seo } from "@/components/site/Seo";
 import { absoluteUrl, productCanonicalPath } from "@/lib/siteSeo";
-import { useFeaturedProducts, useBrandingBrandCardLogo, useFeaturedGlassOpacity, useSiteSetting, useProductCardHover, useEcommerceGates, DEFAULT_PRODUCT_CARD_HOVER, type Product } from "@/lib/db";
+import { useFeaturedProducts, useBrandingBrandCardLogo, useFeaturedGlassOpacity, useSiteSetting, useProductCardHover, usePriceVisibility, useEcommerceGates, DEFAULT_PRODUCT_CARD_HOVER, type Product } from "@/lib/db";
+import { LocalizedOfferBadge } from "@/components/site/OfferBadge";
 import { useEffect, useMemo, useRef, useState } from "react";
 
 type HomeCarouselAutoscroll = { brands: boolean; categories: boolean };
@@ -380,13 +381,23 @@ function FeaturedGlassCard({
   const { lang, t } = useI18n();
   const { add } = useCart();
   const { canAddToCart } = useEcommerceGates();
+  const { data: visibility } = usePriceVisibility();
   const { data: glassOpacity = 70 } = useFeaturedGlassOpacity();
   const { data: hoverCfg = DEFAULT_PRODUCT_CARD_HOVER } = useProductCardHover();
   const opacity = Math.max(0, Math.min(100, Number(glassOpacity) || 0)) / 100;
   const name = lang === "ar" && product.nameAr ? product.nameAr : product.name;
   const price = Number(product.price) || 0;
   const original = product.originalPrice ? Number(product.originalPrice) : null;
-  const hasDiscount = original !== null && original > price;
+  // Unified savings guard, identical to every other surface: a percentage needs
+  // a visible, positive, finite price strictly below a finite original, and
+  // rounds above zero — never "-0%" or "-100%" from a zero price.
+  const priceHidden = !visibility || visibility.global || visibility.brands[product.brand];
+  const hasDiscount = !priceHidden && Number.isFinite(price) && price > 0 &&
+    original != null && Number.isFinite(original) && original > price;
+  const pct = hasDiscount ? Math.round(((original as number) - price) / (original as number) * 100) : 0;
+  const showDiscount = hasDiscount && pct > 0;
+  const outOfStock = product.stockStatus === "out_of_stock";
+  const canBuy = !priceHidden && !outOfStock && canAddToCart;
 
   const images = useMemo(() => {
     const all = [product.mainImage, ...(product.gallery || [])].filter(Boolean) as string[];
@@ -419,6 +430,8 @@ function FeaturedGlassCard({
   }, [hovered, hoverCfg.mode, hoverCfg.intervalSec, images.length]);
 
   const handleAdd = (e: React.MouseEvent) => {
+    // The tile is a link; the guard here backstops the gated button itself.
+    if (!canBuy) return;
     e.preventDefault();
     e.stopPropagation();
     add(product, 1);
@@ -480,10 +493,21 @@ function FeaturedGlassCard({
           </>
         )}
 
-        {/* Discount badge — soft branded pill (RTL-aware) */}
-        {hasDiscount && (
-          <div className="absolute top-4 right-4 rtl:right-auto rtl:left-4 px-3 py-1 rounded-full bg-brand-soft text-brand text-[11px] font-bold tracking-wide shadow-sm">
-            -{Math.round(((original! - price) / original!) * 100)}%
+        {/* Membership, stock and savings lead the tile in one pointer-free row;
+            the percentage hugs the far end only when it is a real saving. */}
+        {(product.isOfferRelease === true || showDiscount || outOfStock) && (
+          <div className="absolute inset-x-4 top-4 z-10 flex flex-wrap items-center gap-2 pointer-events-none">
+            {product.isOfferRelease === true && <LocalizedOfferBadge />}
+            {outOfStock && (
+              <span className="inline-flex items-center rounded-full bg-red-600/90 px-2.5 py-1 text-[10px] font-bold text-white shadow-sm">
+                {t("card.outOfStock")}
+              </span>
+            )}
+            {showDiscount && (
+              <span className="ms-auto inline-flex items-center rounded-full bg-brand-soft px-3 py-1 text-brand text-[11px] font-bold tracking-wide shadow-sm">
+                -{pct}%
+              </span>
+            )}
           </div>
         )}
       </div>
@@ -505,23 +529,32 @@ function FeaturedGlassCard({
 
           <div className="mt-3 flex items-end justify-between gap-2">
             <div className="flex flex-col min-w-0">
-              {hasDiscount && (
-                <span className="text-xs text-muted-foreground line-through tabular-nums">
-                  {original!.toFixed(3)} KD
-                </span>
+              {/* Hidden or unknown prices suppress every amount, including in clones. */}
+              {priceHidden ? (
+                <span className="text-xl font-bold text-brand leading-none">{t("price.contactUs")}</span>
+              ) : (
+                <>
+                  {hasDiscount && (
+                    <span className="text-xs text-muted-foreground line-through tabular-nums">
+                      {original!.toFixed(3)} KD
+                    </span>
+                  )}
+                  <span className="text-xl font-bold text-brand tabular-nums leading-none">
+                    {price.toFixed(3)} <span className="text-xs font-medium opacity-80">KD</span>
+                  </span>
+                </>
               )}
-              <span className="text-xl font-bold text-brand tabular-nums leading-none">
-                {price.toFixed(3)} <span className="text-xs font-medium opacity-80">KD</span>
-              </span>
             </div>
 
-            {/* Hidden while ordering is on hold; the tile still links through to
-                the product page, which offers the enquiry CTA instead. */}
-            {canAddToCart && (
+            {/* Gated by price visibility, stock and the ordering hold; the tile
+                still links through to the product page, which offers the
+                enquiry CTA instead. Clones never take focus. */}
+            {canBuy && (
               <button
                 type="button"
                 onClick={handleAdd}
-                aria-label={t("common.addToCart") || "Add to cart"}
+                tabIndex={isClone ? -1 : undefined}
+                aria-label={t("cart.addToCart")}
                 className="shrink-0 inline-flex items-center justify-center h-12 w-12 rounded-full bg-brand text-brand-foreground shadow-lg hover:scale-110 active:scale-95 transition-transform"
               >
                 <ShoppingBag className="h-5 w-5" />
