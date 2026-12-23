@@ -38,17 +38,17 @@ BEGIN
 END
 $$;
 
--- 2. Verify all pre-existing rows defaulted to false
+-- 2. Verify no product row has NULL is_offer_release (rerun-safe: allows deliberately selected true rows)
 DO $$
 DECLARE
-  v_true_or_null bigint;
+  v_null_count bigint;
 BEGIN
-  SELECT count(*) INTO v_true_or_null
+  SELECT count(*) INTO v_null_count
     FROM public.products
-   WHERE is_offer_release IS DISTINCT FROM false;
+   WHERE is_offer_release IS NULL;
 
-  IF v_true_or_null <> 0 THEN
-    RAISE EXCEPTION 'Expected all existing products to have is_offer_release = false, found % exceptions', v_true_or_null;
+  IF v_null_count <> 0 THEN
+    RAISE EXCEPTION 'Expected zero NULL is_offer_release values on public.products, found %', v_null_count;
   END IF;
 END
 $$;
@@ -148,7 +148,13 @@ BEGIN
     RAISE EXCEPTION 'Expected authenticated to have SELECT privilege on public.products.is_offer_release';
   END IF;
 
-  -- Seed synthetic admin/user identities if auth.users and public.user_roles exist in fixture
+  -- Seed synthetic admin identity before user_roles to satisfy FK (23503) in fixture
+  IF to_regclass('auth.users') IS NOT NULL THEN
+    INSERT INTO auth.users (id, email)
+    VALUES (v_admin_uid, 'offer-release-admin@example.test')
+    ON CONFLICT DO NOTHING;
+  END IF;
+
   IF to_regclass('public.user_roles') IS NOT NULL THEN
     INSERT INTO public.user_roles (user_id, role)
     VALUES (v_admin_uid, 'admin')

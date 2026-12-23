@@ -138,7 +138,13 @@ describe("Releases & Sales navigation link (T021)", () => {
     expect(nav.queryByRole("link", { name: aboutLabel })).toBeNull();
     expect(nav.queryByRole("link", { name: contactLabel })).toBeNull();
     const release = nav.getByRole("link", { name: label });
-    expect(release).toHaveClass("release-link", "bg-red-700", "text-white");
+    expect(release).toHaveClass(
+      "release-link",
+      "bg-red-700",
+      "text-white",
+      "focus-visible:outline-red-700",
+      "dark:focus-visible:outline-red-300",
+    );
     expect(release).not.toHaveClass("lb-nav-link");
     expect(release).toHaveAttribute("href", "/releases-sales");
     expect(release).toHaveAttribute("aria-current", "page");

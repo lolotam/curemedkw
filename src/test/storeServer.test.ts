@@ -197,6 +197,7 @@ describe("Releases & Sales SSR, catalog projection and nginx allowlist (T014)", 
     [403, { code: "42501", message: "permission denied for table products" }],
     [400, { code: "42703", message: "column products.other_col does not exist" }],
     [400, { code: "PGRST204", message: "Could not find the 'is_offer_release' column of 'orders' in the schema cache" }],
+    [500, { status: 400, code: "42703", message: 'column "is_offer_release" does not exist' }],
     [503, { message: "service unavailable" }],
   ])("never downgrades non-matching product read errors (%s %o)", async (status, body) => {
     const fetcher = vi.fn(async (url: URL) => {
@@ -206,6 +207,8 @@ describe("Releases & Sales SSR, catalog projection and nginx allowlist (T014)", 
     vi.stubGlobal("fetch", fetcher);
     const store = publicStore("https://catalog.example", "test");
     await expect(store.catalog()).rejects.toThrow();
+    const productCalls = fetcher.mock.calls.filter(([u]) => (u as URL).pathname.endsWith("/products"));
+    expect(productCalls).toHaveLength(1);
   });
 
   it("renders bilingual /releases-sales HTML (populated & empty), redirects trailing slash, and links from /curemed nav", async () => {

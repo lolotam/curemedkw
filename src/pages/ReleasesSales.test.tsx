@@ -170,13 +170,16 @@ describe("ReleasesSales page (T013)", () => {
     // Loading
     state.query = { ...state.query, data: undefined, isPending: true, isLoading: true, isSuccess: false };
     const loadingView = renderPage("en");
-    expect(screen.getByRole("status")).toHaveTextContent("Loading products…");
+    expect(screen.getByRole("status", { name: "Loading products…" })).toHaveTextContent("Loading products…");
+    expect(document.querySelectorAll("main")).toHaveLength(1);
+    expect(screen.getByText("Orders are paused.")).toBeVisible();
     loadingView.unmount();
 
     // Error
     const refetch = vi.fn();
     state.query = { ...state.query, data: undefined, isPending: false, isError: true, isLoadingError: true, isSuccess: false, refetch };
     const errView = renderPage("en");
+    expect(document.querySelectorAll("main")).toHaveLength(1);
     expect(screen.getByRole("alert")).toHaveTextContent("Could not load products.");
     fireEvent.click(screen.getByRole("button", { name: "Retry" }));
     expect(refetch).toHaveBeenCalledOnce();

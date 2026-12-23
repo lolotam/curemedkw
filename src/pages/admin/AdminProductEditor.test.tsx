@@ -1,4 +1,4 @@
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { QueryClient, QueryClientProvider, useQuery } from "@tanstack/react-query";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { MemoryRouter, Route, Routes, useNavigate, type NavigateFunction } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -783,5 +783,72 @@ describe("Releases & Sales (offer release) switch", () => {
     expect(shown).not.toContain("SECRET_DB_DETAIL");
     expect(draft().offerReleaseEdit).toBe(true);
     expect(mocks.invoke).not.toHaveBeenCalled();
+  });
+
+  it("preserves a newer #is-offer-release toggle made while an update save is in flight", async () => {
+    const save = deferred<Product>();
+    mocks.update.mockReturnValueOnce(save.promise);
+    renderEditor();
+    expect(offerSwitch()).not.toBeChecked();
+
+    fireEvent.click(offerSwitch());
+    expect(offerSwitch()).toBeChecked();
+    click("Save");
+
+    // Toggle back off while the earlier update (isOfferRelease: true) is still in flight.
+    fireEvent.click(offerSwitch());
+    expect(offerSwitch()).not.toBeChecked();
+
+    const saved = { ...product, isOfferRelease: true };
+    mocks.useProduct.mockReturnValue({ data: saved, isLoading: false });
+    await act(async () => save.resolve(saved));
+
+    expect(offerSwitch()).not.toBeChecked();
+    expect(draft().offerReleaseEdit).toBe(false);
+  });
+
+  it("preserves a newer #is-offer-release toggle made while a create request is in flight", async () => {
+    const creation = deferred<Product>();
+    mocks.create.mockReturnValueOnce(creation.promise);
+    renderEditor("new");
+    edit("Name *", product.name);
+    edit("SKU *", product.sku);
+    fireEvent.click(offerSwitch());
+    expect(offerSwitch()).toBeChecked();
+    click("Save");
+
+    // Toggle back off while create (isOfferRelease: true) is in flight.
+    fireEvent.click(offerSwitch());
+    expect(offerSwitch()).not.toBeChecked();
+
+    const created = { ...product, isOfferRelease: true };
+    mocks.useProduct.mockReturnValue({ data: created, isLoading: false });
+    await act(async () => creation.resolve(created));
+
+    expect(offerSwitch()).not.toBeChecked();
+    expect(draft()).toMatchObject({ offerReleaseEdit: false });
+  });
+
+  it("updates query cache immediately when saving an editor opened by UUID so #is-offer-release does not revert", async () => {
+    mocks.useProduct.mockImplementation((key: string) =>
+      useQuery({
+        queryKey: ["products", key],
+        queryFn: () => new Promise<Product>(() => {}),
+        initialData: key === product.id ? product : undefined,
+        staleTime: Infinity,
+      }),
+    );
+    const saved = { ...product, isOfferRelease: true };
+    mocks.update.mockResolvedValueOnce(saved);
+
+    const { client } = renderEditor(product.id);
+    expect(offerSwitch()).not.toBeChecked();
+
+    fireEvent.click(offerSwitch());
+    expect(offerSwitch()).toBeChecked();
+    click("Save");
+
+    await waitFor(() => expect(client.getQueryData(["products", product.id])).toEqual(saved));
+    await waitFor(() => expect(offerSwitch()).toBeChecked());
   });
 });

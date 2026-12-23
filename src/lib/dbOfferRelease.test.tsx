@@ -10,6 +10,7 @@ import {
   useUpdateProduct,
   type ProductInput,
 } from "./db";
+import { isMissingOfferReleaseColumnError } from "./offerRelease";
 
 const sdk = vi.hoisted(() => ({ from: vi.fn() }));
 vi.mock("@/integrations/supabase/clientRuntime", () => ({ supabase: sdk }));
@@ -379,5 +380,26 @@ describe("useOfferReleaseProducts (T012)", () => {
     const h = createHarness([], { error });
     const { result } = renderHook(() => useOfferReleaseProducts(), { wrapper: h.wrapper });
     await waitFor(() => expect(result.current.isError).toBe(true));
+  });
+
+  it("isMissingOfferReleaseColumnError rejects 42703 on another table and accepts unqualified 42703 with HTTP 400", () => {
+    expect(
+      isMissingOfferReleaseColumnError(
+        { status: 400, code: "42703", message: "column orders.is_offer_release does not exist" },
+        { requireTableProducts: true },
+      ),
+    ).toBe(false);
+    expect(
+      isMissingOfferReleaseColumnError({
+        code: "42703",
+        message: "column orders.is_offer_release does not exist",
+      }),
+    ).toBe(false);
+    expect(
+      isMissingOfferReleaseColumnError(
+        { status: 400, code: "42703", message: 'column "is_offer_release" does not exist' },
+        { requireTableProducts: true },
+      ),
+    ).toBe(true);
   });
 });

@@ -83,6 +83,28 @@ class OfferReleaseMigrationTest(unittest.TestCase):
         self.assertRegex(sql, re.compile(r"^\s*ROLLBACK\s*;", re.IGNORECASE | re.MULTILINE))
         self.assertNotRegex(sql, re.compile(r"^\s*COMMIT\s*;", re.IGNORECASE | re.MULTILINE))
 
+    def test_proof_sql_seeds_auth_users_and_allows_selected_rows_on_rerun(self) -> None:
+        sql = PROOF_SQL_PATH.read_text(encoding="utf-8")
+        auth_guard = re.search(
+            r"IF\s+to_regclass\(\s*'auth\.users'\s*\)\s+IS\s+NOT\s+NULL\s+THEN"
+            r".*?INSERT\s+INTO\s+auth\.users\b.*?END\s+IF\s*;",
+            sql,
+            re.IGNORECASE | re.DOTALL,
+        )
+        self.assertIsNotNone(auth_guard, "Expected guarded auth.users seed before public.user_roles")
+        role_insert = re.search(r"INSERT\s+INTO\s+public\.user_roles\b", sql, re.IGNORECASE)
+        self.assertIsNotNone(role_insert, "Expected public.user_roles insert in proof SQL")
+        self.assertLess(auth_guard.start(), role_insert.start())
+
+        # Step 2 must check zero NULLs instead of forbidding deliberately selected true rows
+        step2 = re.search(r"--\s*2\..*?(?=--\s*3\.)", sql, re.DOTALL)
+        self.assertIsNotNone(step2, "Expected Step 2 section in proof SQL")
+        self.assertRegex(step2.group(0), re.compile(r"is_offer_release\s+IS\s+NULL", re.IGNORECASE))
+        self.assertNotRegex(
+            step2.group(0),
+            re.compile(r"is_offer_release\s+IS\s+DISTINCT\s+FROM\s+false", re.IGNORECASE),
+        )
+
 
 if __name__ == "__main__":
     unittest.main()

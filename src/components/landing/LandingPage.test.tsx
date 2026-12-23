@@ -428,8 +428,9 @@ it("routes storefront links and keeps legal details visible in an inert draft pr
   expect(headerRelease).toHaveClass("release-link");
   expect(headerRelease).not.toHaveClass("lb-nav-link");
   expect(headerRelease).toHaveAttribute("href", "/releases-sales");
-  fireEvent.click(footer.getByRole("link", { name: "About" }));
+  fireEvent.click(footer.getByRole("link", { name: "About us" }));
   expect(await screen.findByText("/about")).toBeVisible();
+  expect(footer.getAllByRole("link").filter((l) => /\/about\/?$/i.test(l.getAttribute("href") ?? ""))).toHaveLength(1);
   fireEvent.click(footer.getByRole("link", { name: "Contact" }));
   expect(await screen.findByText("/contact")).toBeVisible();
   fireEvent.click(footer.getByRole("link", { name: "Privacy Policy" }));
