@@ -467,6 +467,8 @@ export type Database = {
           customer_email: string
           customer_name: string
           customer_phone: string
+          delivery_fee: number
+          delivery_speed: string | null
           delivered_at: string | null
           language: string | null
           discount_amount: number
@@ -499,6 +501,7 @@ export type Database = {
           payment_session_token_hash: string | null
           payment_status: Database["public"]["Enums"]["payment_status"]
           payment_verified_at: string | null
+          shipping_policy_snapshot: Json | null
           street: string
           subtotal: number
           total: number
@@ -518,6 +521,8 @@ export type Database = {
           customer_email: string
           customer_name: string
           customer_phone: string
+          delivery_fee?: number
+          delivery_speed?: string | null
           delivered_at?: string | null
           language?: string | null
           discount_amount?: number
@@ -550,6 +555,7 @@ export type Database = {
           payment_session_token_hash?: string | null
           payment_status?: Database["public"]["Enums"]["payment_status"]
           payment_verified_at?: string | null
+          shipping_policy_snapshot?: Json | null
           street?: string
           subtotal?: number
           total?: number
@@ -569,6 +575,8 @@ export type Database = {
           customer_email?: string
           customer_name?: string
           customer_phone?: string
+          delivery_fee?: number
+          delivery_speed?: string | null
           delivered_at?: string | null
           language?: string | null
           discount_amount?: number
@@ -601,6 +609,7 @@ export type Database = {
           payment_session_token_hash?: string | null
           payment_status?: Database["public"]["Enums"]["payment_status"]
           payment_verified_at?: string | null
+          shipping_policy_snapshot?: Json | null
           street?: string
           subtotal?: number
           total?: number
@@ -1269,6 +1278,7 @@ export type Database = {
         Args: { p_order_id: string; p_payment_session_token?: string | null }
         Returns: Json
       }
+      get_shipping_offer: { Args: Record<string, never>; Returns: Json }
       increment_coupon_usage: { Args: { _code: string }; Returns: undefined }
       next_order_number: { Args: never; Returns: string }
       slugify: { Args: { _input: string }; Returns: string }

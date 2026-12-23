@@ -11,6 +11,14 @@ import { NO_LANDING_THEME, isLandingThemeAllowedForBrand, type LandingAssets } f
 import { isMissingOfferReleaseColumnError, isValidPublicCatalogProduct } from "./offerRelease";
 import { resolvePriceVisibility, type PriceVisibility } from "./priceVisibility";
 export type { PriceVisibility } from "./priceVisibility";
+import {
+  SHIPPING_POLICY_KEY,
+  parseShippingPolicy,
+  resolveShippingPolicyRow,
+  type ShippingPolicy,
+  type ShippingPolicyResolution,
+} from "./shippingPolicy";
+export type { ShippingPolicy, ShippingPolicyResolution } from "./shippingPolicy";
 
 export type BrandKey =
   | "flexitol"
@@ -1439,9 +1447,90 @@ export function useLoaderPageEnabled() {
  * than flashing a closed shop on every page load. The authoritative hold is the
  * RLS policy on `orders`, so an early click cannot actually place an order.
  */
-export function useEcommerceGates(): EcommerceGates {
-  const { data } = useSiteSetting<unknown>(ECOMMERCE_MODE_KEY, null);
-  return resolveEcommerceMode(data);
+export function useEcommerceGates(): EcommerceGatesState {
+  const query = useSiteSetting<unknown>(ECOMMERCE_MODE_KEY, null);
+  return {
+    ...resolveEcommerceMode(query.data),
+    isLoading: query.isLoading,
+    error: (query.error as Error | null) ?? null,
+    refetch: () => {
+      void query.refetch();
+    },
+  };
+}
+
+/**
+ * The gates, plus how the setting itself is doing.
+ *
+ * The buying path closes on a failed read: a hold that cannot be read is
+ * treated as a hold, not as "nothing to worry about". The authoritative
+ * hold is still the database policy on the orders table.
+ */
+export interface EcommerceGatesState extends EcommerceGates {
+  /** True while the setting is still being read. */
+  isLoading: boolean;
+  /** The read error, when the setting could not be read. */
+  error: Error | null;
+  /** Reads the setting again. */
+  refetch: () => void;
+}
+
+/* ============================================================
+ * Shipping policy and offer
+ * ============================================================ */
+
+/**
+ * The raw shipping_policy row.
+ *
+ * An absent row and a corrupt row are different answers: an absent row means
+ * the store has never set one, so the default applies; a row whose value is
+ * null or is not a valid policy means the setting is broken, and the offer
+ * must be suppressed rather than quietly replaced by the default.
+ */
+export async function fetchShippingPolicyRow(): Promise<ShippingPolicyResolution> {
+  const { data, error } = await supabase
+    .from("site_settings")
+    .select("value")
+    .eq("key", SHIPPING_POLICY_KEY)
+    .maybeSingle();
+  if (error) {
+    return { ok: false, absent: false, policy: null, reason: error.message };
+  }
+  return resolveShippingPolicyRow((data ?? null) as unknown as { value?: unknown } | null);
+}
+
+/** The stored policy, read the way the admin screen reads it. */
+export function useShippingPolicyRow() {
+  return useQuery({
+    queryKey: qk.siteSetting(SHIPPING_POLICY_KEY),
+    queryFn: fetchShippingPolicyRow,
+    staleTime: 30_000,
+  });
+}
+
+export interface ShippingOffer {
+  /** The canonical policy the server is offering right now. */
+  shippingPolicy: ShippingPolicy;
+  /** The server instant the offer was read at, in UTC. */
+  serverTime: string;
+}
+
+/**
+ * The current offer: the policy and the server clock.
+ *
+ * The answer is decoded strictly. A payload that is not exactly the policy
+ * and a server instant is refused, so a half-read offer never reaches the
+ * checkout as a price.
+ */
+export async function fetchShippingOffer(): Promise<ShippingOffer> {
+  const { data, error } = await supabase.rpc("get_shipping_offer", {});
+  if (error) throw error;
+  if (!isRecord(data)) throw new Error("invalid_shipping_offer");
+  const serverTime = data.server_time;
+  if (typeof serverTime !== "string" || !serverTime) {
+    throw new Error("invalid_shipping_offer");
+  }
+  return { shippingPolicy: parseShippingPolicy(data.shipping_policy), serverTime };
 }
 
 /** Uploads a video to the public `hero-media` bucket under `branding/` and returns the public URL. */
@@ -1671,6 +1760,12 @@ export interface Order {
   subtotal: number;
   discountAmount: number;
   total: number;
+  /** The delivery fee in KWD. Zero on a legacy order. */
+  deliveryFee: number;
+  /** The confirmed delivery speed, or null on a legacy order. */
+  deliverySpeed: string | null;
+  /** The frozen shipping policy snapshot, or null on a legacy order. */
+  shippingPolicySnapshot: Record<string, unknown> | null;
   couponCode: string | null;
   paymentMethod: PaymentMethod;
   paymentStatus: PaymentStatus;
@@ -1715,6 +1810,9 @@ const rowToOrder = (r: any, items?: OrderItem[]): Order => ({
   subtotal: Number(r.subtotal ?? 0),
   discountAmount: Number(r.discount_amount ?? 0),
   total: Number(r.total ?? 0),
+  deliveryFee: Number(r.delivery_fee ?? 0),
+  deliverySpeed: r.delivery_speed ?? null,
+  shippingPolicySnapshot: (r.shipping_policy_snapshot ?? null) as Record<string, unknown> | null,
   couponCode: r.coupon_code ?? null,
   paymentMethod: r.payment_method,
   paymentStatus: r.payment_status,
@@ -1774,11 +1872,30 @@ export interface CreateOrderInput {
   items: Array<{ productId: string; quantity: number }>;
   couponCode?: string | null;
   /** The totals the shopper confirmed, in integer fils. */
-  expectedQuote: { subtotalFils: number; discountFils: number; totalFils: number };
+  expectedQuote: ExpectedQuote;
   /** The guest payment session token. The server digests it with SHA-256 and stores only the digest. */
   paymentSessionToken?: string | null;
   /** The storefront language at checkout; order WhatsApp messages can follow it. */
   language: "ar" | "en";
+}
+
+/**
+ * The quote the shopper confirmed. A v1 request carries the three amounts
+ * only; a v2 request also carries the delivery offer, and then the server
+ * expects all four shipping fields together.
+ */
+export interface ExpectedQuote {
+  subtotalFils: number;
+  discountFils: number;
+  totalFils: number;
+  /** The confirmed delivery speed. */
+  deliverySpeed?: "next_day" | "same_day";
+  /** The confirmed delivery fee, in fils. */
+  deliveryFeeFils?: number;
+  /** The confirmed policy the offer came from. */
+  shippingPolicy?: ShippingPolicy;
+  /** The confirmed area the offer was for. */
+  shippingArea?: string;
 }
 
 export type CreateOrderStatus = "created" | "reused" | "quote_changed" | "previous_order_open";
@@ -1798,9 +1915,21 @@ export interface CreateOrderResult {
   subtotalFils: number;
   discountFils: number;
   totalFils: number;
-  reason?: "price_changed" | "coupon_changed";
+  reason?: "price_changed" | "coupon_changed" | "shipping_changed";
   /** Current catalog unit prices in fils (`quote_changed` only). */
   items?: Array<{ productId: string; unitPriceFils: number }>;
+  /** The delivery speed the server is offering (v2 answers only). */
+  deliverySpeed?: "next_day" | "same_day";
+  /** The delivery fee the server is offering, in fils (v2 answers only). */
+  deliveryFeeFils?: number;
+  /** The canonical area the offer is for (v2 answers only). */
+  shippingArea?: string;
+  /** The current policy (v2 answers only). */
+  shippingPolicy?: ShippingPolicy;
+  /** True when the coupon was rejected and the discount is now zero. */
+  couponInvalid?: boolean;
+  /** The server instant the answer was produced at, in UTC. */
+  serverTime?: string;
 }
 
 /** The server refused the order. `code` is its stable reason, e.g. `checkout_key_conflict`. */
@@ -1827,9 +1956,18 @@ function recordText(value: unknown): string | undefined {
 
 function toCreateOrderResult(row: unknown): CreateOrderResult {
   const r = isRecord(row) ? row : {};
-  const reason = r.reason === "price_changed" || r.reason === "coupon_changed" ? r.reason : undefined;
+  const reason =
+    r.reason === "price_changed" || r.reason === "coupon_changed" || r.reason === "shipping_changed"
+      ? r.reason
+      : undefined;
   const items = Array.isArray(r.items) ? r.items : [];
   const status = r.status;
+  let shippingPolicy: ShippingPolicy | undefined;
+  try {
+    shippingPolicy = parseShippingPolicy(r.shipping_policy);
+  } catch {
+    shippingPolicy = undefined;
+  }
   return {
     status: status === "created" || status === "reused" || status === "quote_changed" || status === "previous_order_open"
       ? status
@@ -1847,6 +1985,12 @@ function toCreateOrderResult(row: unknown): CreateOrderResult {
         unitPriceFils: recordFils(i.unit_price_millis),
       }))
       : undefined,
+    deliverySpeed: r.delivery_speed === "same_day" ? "same_day" : r.delivery_speed === "next_day" ? "next_day" : undefined,
+    deliveryFeeFils: typeof r.delivery_fee_millis === "number" ? r.delivery_fee_millis : undefined,
+    shippingArea: recordText(r.shipping_area),
+    shippingPolicy,
+    couponInvalid: typeof r.coupon_invalid === "boolean" ? r.coupon_invalid : undefined,
+    serverTime: recordText(r.server_time),
   };
 }
 
@@ -1883,6 +2027,18 @@ export function useCreateOrder() {
           subtotal_millis: input.expectedQuote.subtotalFils,
           discount_millis: input.expectedQuote.discountFils,
           total_millis: input.expectedQuote.totalFils,
+          // The shipping fields travel together: the server expects either
+          // the three amounts of a v1 request or the complete v2 shape.
+          ...(input.expectedQuote.deliverySpeed &&
+          input.expectedQuote.shippingPolicy &&
+          input.expectedQuote.shippingArea !== undefined
+            ? {
+              delivery_speed: input.expectedQuote.deliverySpeed,
+              delivery_fee_millis: input.expectedQuote.deliveryFeeFils ?? 0,
+              shipping_policy: input.expectedQuote.shippingPolicy,
+              shipping_area: input.expectedQuote.shippingArea,
+            }
+            : {}),
         },
         p_payment_session_token: input.paymentSessionToken ?? null,
         p_language: input.language,
@@ -1948,6 +2104,12 @@ export interface CheckoutConfirmation {
   language: "ar" | "en";
   createdAt: string;
   paidAt: string | null;
+  /** The confirmed delivery speed, or null on a legacy order. */
+  deliverySpeed: "next_day" | "same_day" | null;
+  /** The confirmed delivery fee, in fils. */
+  deliveryFeeFils: number;
+  /** True when the destination is one of the distant Kuwait areas. */
+  shippingFar: boolean;
   items: CheckoutConfirmationItem[];
 }
 
@@ -1969,6 +2131,10 @@ function toCheckoutConfirmation(row: unknown): CheckoutConfirmation | null {
     language: row.language === "ar" ? "ar" : "en",
     createdAt: String(row.created_at ?? ""),
     paidAt: recordText(row.paid_at) ?? null,
+    deliverySpeed:
+      row.delivery_speed === "same_day" ? "same_day" : row.delivery_speed === "next_day" ? "next_day" : null,
+    deliveryFeeFils: recordFils(row.delivery_fee_millis),
+    shippingFar: row.shipping_far === true,
     items: items.filter(isRecord).map((i) => ({
       productId: recordText(i.product_id) ?? null,
       name: String(i.name ?? ""),
