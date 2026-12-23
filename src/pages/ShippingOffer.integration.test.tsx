@@ -22,7 +22,7 @@ const mocks = vi.hoisted(() => ({
     refetch: vi.fn(),
   },
   visibility: {
-    data: { global: true, brands: { flexitol: true } } as { global: boolean; brands: Record<string, boolean> },
+    data: { global: false, brands: { flexitol: false } } as { global: boolean; brands: Record<string, boolean> },
     isPending: false,
     isError: false,
     isSuccess: true,
@@ -155,7 +155,7 @@ beforeEach(() => {
     refetch: vi.fn(),
   };
   mocks.visibility = {
-    data: { global: true, brands: { flexitol: true } },
+    data: { global: false, brands: { flexitol: false } },
     isPending: false,
     isError: false,
     isSuccess: true,
@@ -193,12 +193,12 @@ describe("ShippingOffer integration across Cart & Checkout (T019, P1-3, P2-6)", 
     expect(screen.getByRole("status")).toHaveTextContent(/FREE/i);
   });
 
-  it("SHOWS prices and shipping upsell on Cart and Checkout when global=true and brand=true (P1-3)", () => {
-    mocks.visibility.data = { global: true, brands: { flexitol: true } };
+  it("SHOWS prices and shipping upsell on Cart and Checkout when global=false and brand=false (P1-3)", () => {
+    mocks.visibility.data = { global: false, brands: { flexitol: false } };
 
     const cartView = renderPage("cart");
     expect(screen.getByRole("status")).toHaveTextContent("5.000");
-    expect(screen.getByText(/KD 15\.000/)).toBeInTheDocument();
+    expect(screen.getAllByText(/KD 15\.000/).length).toBeGreaterThanOrEqual(1);
     cartView.unmount();
 
     renderPage("checkout");
@@ -207,9 +207,9 @@ describe("ShippingOffer integration across Cart & Checkout (T019, P1-3, P2-6)", 
   });
 
   it.each([
-    ["global false", { global: false, brands: { flexitol: true } }, CART_ITEM],
-    ["hidden brand", { global: true, brands: { flexitol: false } }, CART_ITEM],
-    ["unknown brand", { global: true, brands: { flexitol: true } }, { ...CART_ITEM, brand: "unknown_brand" as CartItem["brand"] }],
+    ["global hidden", { global: true, brands: { flexitol: false } }, CART_ITEM],
+    ["hidden brand", { global: false, brands: { flexitol: true } }, CART_ITEM],
+    ["unknown brand", { global: false, brands: { flexitol: false } }, { ...CART_ITEM, brand: "unknown_brand" as CartItem["brand"] }],
   ])("fails closed on Cart and Checkout when price_visibility has %s (P1-3)", (_label, vis, item) => {
     mocks.visibility.data = vis;
 

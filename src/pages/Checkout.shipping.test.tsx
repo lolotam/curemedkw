@@ -51,7 +51,7 @@ vi.mock("@/lib/db", async (importOriginal) => {
       refetch: vi.fn(),
     }),
     usePriceVisibility: () => ({
-      data: { global: true, brands: { flexitol: true } },
+      data: { global: false, brands: { flexitol: false } },
       isPending: false,
       isError: false,
       isSuccess: true,

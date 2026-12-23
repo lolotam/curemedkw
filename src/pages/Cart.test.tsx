@@ -13,7 +13,7 @@ const state = vi.hoisted(() => ({
   mode: {} as Record<string, unknown>,
   gatesPending: false,
   gatesError: false,
-  visibility: { global: true, brands: { flexitol: true } } as { global: boolean; brands: Record<string, boolean> },
+  visibility: { global: false, brands: { flexitol: false } } as { global: boolean; brands: Record<string, boolean> },
   visibilityPending: false,
   visibilityError: false,
   policy: {
@@ -92,7 +92,7 @@ beforeEach(() => {
   state.pending = false;
   state.gatesPending = false;
   state.gatesError = false;
-  state.visibility = { global: true, brands: { flexitol: true } };
+  state.visibility = { global: false, brands: { flexitol: false } };
   state.visibilityPending = false;
   state.visibilityError = false;
   state.offerError = false;
@@ -209,9 +209,9 @@ describe("Cart page styles", () => {
     expect(screen.getByText(/Choose delivery at checkout/i)).toBeVisible();
   });
 
-  it("shows shipping upsell when price_visibility has global=true and known brand=true (P1-3)", () => {
+  it("shows shipping upsell when price_visibility has global=false and known brand=false (P1-3)", () => {
     state.design = "coast";
-    state.visibility = { global: true, brands: { flexitol: true } };
+    state.visibility = { global: false, brands: { flexitol: false } };
     view("en");
     expect(screen.getByRole("status")).toHaveTextContent("14.000");
   });
@@ -229,15 +229,21 @@ describe("Cart page styles", () => {
     expect(screen.queryByText("Direct checkout")).not.toBeInTheDocument();
   });
 
-  it("fails closed for hidden brand, unknown brand, or stale-cache ecommerce_mode error (P1-3, P2-1)", () => {
+  it("fails closed for global hidden, hidden brand, unknown brand, or stale-cache ecommerce_mode error (P1-3, P2-1)", () => {
     state.design = "coast";
     state.visibility = { global: true, brands: { flexitol: false } };
+    const globalHiddenView = view("en");
+    expect(screen.queryByText(/unlock free shipping/i)).not.toBeInTheDocument();
+    expect(screen.queryByRole("link", { name: "Proceed to checkout" })).not.toBeInTheDocument();
+    globalHiddenView.unmount();
+
+    state.visibility = { global: false, brands: { flexitol: true } };
     const hiddenView = view("en");
     expect(screen.queryByText(/unlock free shipping/i)).not.toBeInTheDocument();
     expect(screen.queryByRole("link", { name: "Proceed to checkout" })).not.toBeInTheDocument();
     hiddenView.unmount();
 
-    state.visibility = { global: true, brands: { flexitol: true } };
+    state.visibility = { global: false, brands: { flexitol: false } };
     localStorage.setItem("curemed.cart.v1", JSON.stringify([{
       productId: "1", name: "Balm", nameAr: "بلسم", image: "/sample.webp", brand: "unknown_brand", price: 6, quantity: 1,
     }]));

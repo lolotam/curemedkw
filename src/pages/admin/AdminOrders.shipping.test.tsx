@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { fireEvent, render, screen } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import { I18nPreview } from "@/lib/i18n";
 import AdminOrders from "./AdminOrders";
@@ -9,11 +9,21 @@ vi.mock("@/integrations/supabase/clientRuntime", () => ({ supabase: mocks }));
 vi.mock("sonner", () => ({ toast: { success: vi.fn(), error: vi.fn() } }));
 
 function renderOrders(rows: Record<string, unknown>[], lang: "en" | "ar" = "en") {
-  mocks.from.mockImplementation(() => ({
+  mocks.from.mockImplementation((table: string) => ({
     select: () => ({
       order: async () => ({
-        data: rows,
+        data: table === "orders" ? rows : [],
         error: null,
+      }),
+      eq: (_column: string, id: string) => ({
+        maybeSingle: async () => ({
+          data: table === "orders" ? (rows.find((row) => row.id === id) ?? null) : null,
+          error: null,
+        }),
+        order: async () => ({
+          data: [],
+          error: null,
+        }),
       }),
     }),
   }));
@@ -128,7 +138,7 @@ describe("AdminOrders shipping breakdown (T024)", () => {
     expect(screen.getByText(/KD 0\.000/)).toBeInTheDocument();
 
     fireEvent.click(screen.getByText("CM-V2-FREE"));
-    expect(screen.getAllByText(/KD 0\.000/).length).toBeGreaterThanOrEqual(2);
+    await waitFor(() => expect(screen.getAllByText(/KD 0\.000/).length).toBeGreaterThanOrEqual(2));
   });
 
   it("omits delivery rows for legacy orders with null delivery_speed (P2-5)", async () => {

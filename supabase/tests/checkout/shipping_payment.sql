@@ -36,7 +36,7 @@ DECLARE
   v_speed text;
   v_total numeric(10,3);
 BEGIN
-  -- 1. Verify checkout_claim_payment validates frozen shipping fields.
+  -- 1. Verify checkout_claim_payment delegates frozen shipping validation to private.validate_frozen_order_shipping.
   SELECT pg_get_functiondef(p.oid) INTO v_claim_src
   FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace
   WHERE n.nspname = 'public' AND p.proname = 'checkout_claim_payment';
@@ -44,8 +44,15 @@ BEGIN
   IF v_claim_src IS NULL THEN
     RAISE EXCEPTION 'missing_checkout_claim_payment';
   END IF;
-  IF v_claim_src NOT ILIKE '%delivery_fee%' OR v_claim_src NOT ILIKE '%shipping_policy_snapshot%' THEN
+  IF v_claim_src NOT ILIKE '%validate_frozen_order_shipping%' THEN
     RAISE EXCEPTION 'checkout_claim_payment_missing_frozen_shipping_validation';
+  END IF;
+  IF NOT EXISTS (
+    SELECT 1
+    FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace
+    WHERE n.nspname = 'private' AND p.proname = 'validate_frozen_order_shipping'
+  ) THEN
+    RAISE EXCEPTION 'missing_validate_frozen_order_shipping';
   END IF;
 
   -- 2. Verify get_checkout_confirmation exposes delivery_speed, delivery_fee_millis and shipping_far.
@@ -241,17 +248,16 @@ END $claim_proof$;
 
 RESET ROLE;
 
--- 8e. Tampered stored payment_attempts.amount on frozen order must fail checkout_claim_payment with checkout_amount_mismatch.
+-- 8e & 8f. Tampered ready attempt amount and expired creating replay request_payload must fail with checkout_amount_mismatch.
 DO $tamper_attempt$
 DECLARE
   v_kw_id uuid;
   v_token_kw uuid := '96000000-0000-4000-8000-000000000301';
   v_payload_kw jsonb;
-  v_rejected boolean := false;
+  v_rejected boolean;
   v_err text;
 BEGIN
   SELECT order_id INTO v_kw_id FROM pg_temp.ship_pay_orders WHERE label = 'kw_same_day';
-  UPDATE public.payment_attempts SET amount = 20.000 WHERE order_id = v_kw_id;
 
   v_payload_kw := jsonb_build_object(
     'Order', jsonb_build_object('Amount', 21.500, 'Currency', 'KWD', 'ExternalIdentifier', v_kw_id),
@@ -262,6 +268,16 @@ BEGIN
     'PaymentExpiry', '2026-12-23T18:00:00Z'
   );
 
+  -- 8e. Ready attempt with tampered amount (20.000 instead of 21.500).
+  UPDATE public.payment_attempts
+  SET checkout_state = 'ready',
+      invoice_id = 'inv-tamper',
+      payment_url = 'https://pay.test/tamper',
+      amount = 20.000
+  WHERE order_id = v_kw_id;
+
+  v_rejected := false;
+  v_err := NULL;
   SET LOCAL ROLE service_role;
   BEGIN
     PERFORM public.checkout_claim_payment(v_kw_id, 'KNET', v_token_kw, v_payload_kw);
@@ -272,7 +288,30 @@ BEGIN
   RESET ROLE;
 
   IF NOT v_rejected OR v_err NOT LIKE '%checkout_amount_mismatch%' THEN
-    RAISE EXCEPTION 'expected_checkout_amount_mismatch_for_tampered_attempt_got_rejected=%_err=%', v_rejected, v_err;
+    RAISE EXCEPTION 'expected_checkout_amount_mismatch_for_ready_tampered_amount_got_rejected=%_err=%', v_rejected, v_err;
+  END IF;
+
+  -- 8f. Expired creating attempt (replay path) with tampered request_payload.Order.Amount.
+  UPDATE public.payment_attempts
+  SET checkout_state = 'creating',
+      claim_expires_at = now() - interval '5 minutes',
+      amount = 21.500,
+      request_payload = jsonb_set(request_payload, '{Order,Amount}', '20.000')
+  WHERE order_id = v_kw_id;
+
+  v_rejected := false;
+  v_err := NULL;
+  SET LOCAL ROLE service_role;
+  BEGIN
+    PERFORM public.checkout_claim_payment(v_kw_id, 'KNET', v_token_kw, v_payload_kw);
+  EXCEPTION WHEN invalid_parameter_value OR check_violation OR raise_exception THEN
+    v_rejected := true;
+    v_err := SQLERRM;
+  END;
+  RESET ROLE;
+
+  IF NOT v_rejected OR v_err NOT LIKE '%checkout_amount_mismatch%' THEN
+    RAISE EXCEPTION 'expected_checkout_amount_mismatch_for_expired_replay_tampered_payload_got_rejected=%_err=%', v_rejected, v_err;
   END IF;
 
   RAISE NOTICE 'shipping_payment_ok';

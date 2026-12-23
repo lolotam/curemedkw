@@ -57,7 +57,7 @@ BEGIN
 
   SELECT count(*) INTO v_legacy_orders FROM public.orders;
   SELECT count(*) INTO v_open_attempts
-  FROM private.payment_attempts
+  FROM public.payment_attempts
   WHERE status IN ('initiated', 'pending', 'pending_status_update');
   SELECT count(*) INTO v_sessions FROM private.checkout_sessions;
 
