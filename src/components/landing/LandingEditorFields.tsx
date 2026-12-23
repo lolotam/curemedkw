@@ -303,7 +303,10 @@ export function HeaderFields({ header, change }: {
       </select>
     </Field>
     <Toggle label={t("Show logo", "اعرض الشعار")} checked={header.showLogo} change={(showLogo) => change({ showLogo })} />
-    {header.showLogo && <MediaField title={t("Header logo", "شعار الترويسة")} value={header.logo} change={(logo) => change({ logo })} />}
+    <p className="text-xs text-muted-foreground">
+      {t("Toggles between the shared CureMed store logo image and the CureMed text label. The page cannot replace the store logo.",
+        "يبدّل بين صورة شعار المتجر CureMed الموحّد وكلمة CureMed النصية. لا يمكن للصفحة استبدال شعار المتجر.")}
+    </p>
     <Toggle label={t("Show navigation links", "اعرض روابط التنقل")} checked={header.showMenu} change={(showMenu) => change({ showMenu })} />
     <LinkFields links={header.links} change={(links) => change({ links })} />
   </>;
@@ -321,7 +324,10 @@ export function FooterFields({ footer, change }: {
       </select>
     </Field>
     <Toggle label={t("Show logo", "اعرض الشعار")} checked={footer.showLogo} change={(showLogo) => change({ showLogo })} />
-    {footer.showLogo && <MediaField title={t("Footer logo", "شعار التذييل")} value={footer.logo} change={(logo) => change({ logo })} />}
+    <p className="text-xs text-muted-foreground">
+      {t("Toggles between the shared CureMed store logo image and the CureMed text label. The page cannot replace the store logo.",
+        "يبدّل بين صورة شعار المتجر CureMed الموحّد وكلمة CureMed النصية. لا يمكن للصفحة استبدال شعار المتجر.")}
+    </p>
     <TextPair label={t("Footer description", "وصف التذييل")} value={footer.description} change={(description) => change({ description })} multiline />
     <Toggle label={t("Show brands", "اعرض العلامات")} checked={footer.showBrands} change={(showBrands) => change({ showBrands })} />
     <Toggle label={t("Show contact details", "اعرض بيانات الاتصال")} checked={footer.showContact} change={(showContact) => change({ showContact })} />

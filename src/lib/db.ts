@@ -1253,14 +1253,19 @@ export function useBrandingLogoRemoveBg() {
   return useSiteSetting<boolean>(BRANDING_LOGO_REMOVE_BG_KEY, false);
 }
 
-/** Per-brand header logo (overrides the global Curemed logo on that brand's pages). */
+/**
+ * Legacy per-brand header logo key. Retained non-destructively so existing
+ * stored settings keep validating, but it no longer drives storefront
+ * identity: every shared position renders the unified CureMed store logo
+ * (see components/site/StoreLogo.tsx). Do not read it for new UI.
+ */
 export const BRANDING_BRAND_LOGO_KEY = (brand: BrandKey) => `branding_brand_logo_${brand}`;
 
 export function useBrandingBrandLogo(brand: BrandKey | null | undefined) {
   return useSiteSetting<string>(brand ? BRANDING_BRAND_LOGO_KEY(brand) : "branding_brand_logo_none", "");
 }
 
-/** Per-brand card logo (shown inside the brand tile in the Curemed home "Our brands" carousel). */
+/** Per-brand card logo powering the Partners menu and the legacy /curemed home "Our brands" carousel, with a built-in fallback when empty. */
 export const BRANDING_BRAND_CARD_LOGO_KEY = (brand: BrandKey) => `branding_brand_card_logo_${brand}`;
 
 export function useBrandingBrandCardLogo(brand: BrandKey | null | undefined) {

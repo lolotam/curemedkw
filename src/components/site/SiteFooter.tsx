@@ -3,22 +3,15 @@ import { LandingAnchor } from "@/components/landing/LandingAnchor";
 import { useI18n } from "@/lib/i18n";
 import { BRAND_LIST, BRANDS } from "@/lib/brands";
 import { Mail, Phone, MapPin } from "lucide-react";
-import defaultLogo from "@/assets/curemed-logo.png";
-import { useBrandingLogo, useBrandingLogoRemoveBg, useBrandingBrandLogo } from "@/lib/db";
+import { StoreLogo } from "./StoreLogo";
 
 const CUREMED_INSTAGRAM = "https://www.instagram.com/curemedkw/";
 
-export function SiteFooter({ brand = "curemed", landing, landingLogo, preview = false }: {
-  brand?: string; landing?: LandingFooter; landingLogo?: string; preview?: boolean;
+export function SiteFooter({ brand = "curemed", landing, preview = false }: {
+  brand?: string; landing?: LandingFooter; preview?: boolean;
 }) {
   const { t, lang } = useI18n();
   const brandMeta = Object.values(BRANDS).find((b) => b.themeAttr === brand);
-  const { data: brandingLogo } = useBrandingLogo();
-  const { data: removeBg } = useBrandingLogoRemoveBg();
-  const { data: brandHeaderLogo } = useBrandingBrandLogo(brandMeta?.key ?? null);
-  const logo = landingLogo || (brandMeta
-    ? (brandHeaderLogo?.trim() || brandMeta.logo)
-    : (brandingLogo?.trim() || defaultLogo));
   const brandName = brandMeta?.name ?? "Curemed";
   const seoText = brandMeta
     ? brandMeta.seo[lang as "en" | "ar"] ?? brandMeta.seo.en
@@ -31,14 +24,14 @@ export function SiteFooter({ brand = "curemed", landing, landingLogo, preview = 
     <footer data-landing-footer={landing?.variant} className="border-t border-border/50 bg-muted/30 mt-10 md:mt-16 pb-[env(safe-area-inset-bottom)]">
       <div className="container py-8 md:py-12 grid gap-8 sm:grid-cols-2 md:grid-cols-4">
         <div className="space-y-3">
-          {landing?.showLogo === false ? <strong>{brandName}</strong> : <img
-            src={logo}
-            alt={brandName}
+          <StoreLogo
+            preview={preview}
+            showImage={landing?.showLogo !== false}
+            imgClassName="h-12 w-auto object-contain"
             width={240}
             height={96}
-            className={`h-12 w-auto object-contain brand-logo-img ${!brandMeta && removeBg ? "brand-logo-img--remove-white" : ""}`}
             loading="lazy"
-          />}
+          />
           <p className="text-sm text-muted-foreground max-w-xs">{localized(landing?.description, lang) || seoText}</p>
           {landing?.showSocial !== false && <LandingAnchor
             href={instagram}
