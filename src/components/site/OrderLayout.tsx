@@ -18,10 +18,14 @@ function Money({ value }: { value: number }) {
 
 const lineTotalFils = (item: CartItem) => toFils(item.price) * item.quantity;
 
-export function OrderLayout({ design, page, totalFils, children }: {
+export function OrderLayout({ design, page, totalFils, hidePrices = false, emptyExtra, children }: {
   design: Design;
   page: ShopPage;
   totalFils: number;
+  /** True when prices must not be shown: the price-visibility gate said no. */
+  hidePrices?: boolean;
+  /** Rendered below the built-in empty-cart section instead of `children`. */
+  emptyExtra?: ReactNode;
   children?: ReactNode;
 }) {
   const { t, lang, dir } = useI18n();
@@ -40,18 +44,21 @@ export function OrderLayout({ design, page, totalFils, children }: {
               <h1>{t(cart ? "cart.title" : "checkout.title")}</h1>
               <Link to="/curemed"><ArrowLeft size={17} className="rtl:rotate-180" />{t("checkout.continueShopping")}</Link>
             </div>
-            {design === "express" && count > 0 && (
+            {design === "express" && count > 0 && !hidePrices && (
               <div className="order-spot">{cart ? t("shipping.cart.net") : t("cart.total")}<Money value={totalFils} /></div>
             )}
           </div>
         </div>
         <div className="order-width order-body">
           {count ? children : (
-            <section className="order-panel order-empty">
-              <ShoppingBag size={42} />
-              <h2>{t("cart.empty.title")}</h2>
-              <Link className="order-action" to="/curemed">{t("cart.empty.cta")}</Link>
-            </section>
+            <>
+              <section className="order-panel order-empty">
+                <ShoppingBag size={42} />
+                <h2>{t("cart.empty.title")}</h2>
+                <Link className="order-action" to="/curemed">{t("cart.empty.cta")}</Link>
+              </section>
+              {emptyExtra}
+            </>
           )}
         </div>
       </div>
@@ -60,7 +67,7 @@ export function OrderLayout({ design, page, totalFils, children }: {
 }
 
 /** `disabled` freezes the cart controls while the order is being placed. */
-export function OrderItems({ disabled = false }: { disabled?: boolean }) {
+export function OrderItems({ disabled = false, hidePrices = false }: { disabled?: boolean; hidePrices?: boolean }) {
   const { items, count, clear, setQuantity, remove } = useCart();
   const { t, lang } = useI18n();
   return (
@@ -82,7 +89,7 @@ export function OrderItems({ disabled = false }: { disabled?: boolean }) {
                 <button type="button" disabled={disabled} aria-label={t("cart.increase") + " " + name}
                   onClick={() => setQuantity(item.productId, item.quantity + 1)}><Plus size={15} /></button>
               </div>
-              <Money value={lineTotalFils(item)} />
+              {!hidePrices && <Money value={lineTotalFils(item)} />}
               <button type="button" className="order-remove" disabled={disabled} aria-label={t("cart.remove") + " " + name}
                 onClick={() => remove(item.productId)}><Trash2 size={17} /></button>
             </li>
@@ -98,7 +105,7 @@ export function OrderItems({ disabled = false }: { disabled?: boolean }) {
 }
 
 /** Amounts in integer fils. `disabled` freezes the summary while the order is being placed. */
-export function OrderSummary({ totalFils, discountFils, coupon, shipping, delivery, children, cart = false, disabled = false }: {
+export function OrderSummary({ totalFils, discountFils, coupon, shipping, delivery, children, cart = false, disabled = false, hidePrices = false }: {
   totalFils: number;
   discountFils: number;
   coupon: ReactNode;
@@ -109,27 +116,31 @@ export function OrderSummary({ totalFils, discountFils, coupon, shipping, delive
   children: ReactNode;
   cart?: boolean;
   disabled?: boolean;
+  /** True when prices must not be shown: only messages and actions remain. */
+  hidePrices?: boolean;
 }) {
   const { t } = useI18n();
   const { subtotalFils } = useCart();
   return (
     <aside className="order-panel order-summary">
       <h2>{t("cart.summary")}</h2>
-      {!cart && <OrderItems disabled={disabled} />}
-      <div className="order-coupon">{coupon}</div>
+      {!cart && <OrderItems disabled={disabled} hidePrices={hidePrices} />}
+      {!hidePrices && <div className="order-coupon">{coupon}</div>}
       {shipping}
-      <div className="order-row"><span>{t("cart.subtotal")}</span><Money value={subtotalFils} /></div>
-      {discountFils > 0 && <div className="order-row"><span>{t("coupon.discount")}</span><Money value={-discountFils} /></div>}
-      {delivery && (
+      {!hidePrices && <div className="order-row"><span>{t("cart.subtotal")}</span><Money value={subtotalFils} /></div>}
+      {!hidePrices && discountFils > 0 && <div className="order-row"><span>{t("coupon.discount")}</span><Money value={-discountFils} /></div>}
+      {!hidePrices && delivery && (
         <>
           <div className="order-row"><span>{t("shipping.checkout.speed")}</span><span>{delivery.speedLabel}</span></div>
           <div className="order-row"><span>{t("shipping.checkout.fee")}</span><Money value={delivery.feeFils} /></div>
         </>
       )}
-      <div className="order-row order-total" aria-live="polite">
-        <span>{cart ? t("shipping.cart.net") : t("cart.total")}</span>
-        <Money value={totalFils} />
-      </div>
+      {!hidePrices && (
+        <div className="order-row order-total" aria-live="polite">
+          <span>{cart ? t("shipping.cart.net") : t("cart.total")}</span>
+          <Money value={totalFils} />
+        </div>
+      )}
       {children}
     </aside>
   );

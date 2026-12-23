@@ -56,8 +56,14 @@ export function ShippingChoices({
 }: ShippingChoicesProps) {
   const { t, lang } = useI18n();
 
-  // Free delivery for everyone has one speed: there is nothing to choose.
-  if (!mode || mode === "free_all") return null;
+  // No readable policy: nothing to choose and nothing to promise.
+  if (!mode) return null;
+
+  // Free delivery for everyone has one speed: there is nothing to choose. The
+  // distant-area notice still stands: the rate is free, the extra time is not.
+  if (mode === "free_all") {
+    return far ? <p className="shipping-choices-note">{t("shipping.choices.far")}</p> : null;
+  }
 
   const time = formatCutoffTime(cutoffTime, lang);
   const reason = sameDayEligible ? null : (sameDayReason ?? null);

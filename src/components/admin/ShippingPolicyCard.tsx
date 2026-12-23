@@ -37,8 +37,8 @@ import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
 import { Switch } from "@/components/ui/switch";
 import { cn } from "@/lib/utils";
 
-/** The site_settings cache key for the policy row, without touching db.ts. */
-const POLICY_ROW_QUERY_KEY = ["site_settings", SHIPPING_POLICY_KEY] as const;
+/** The site_settings cache key for the policy row, matching db.ts exactly. */
+const POLICY_ROW_QUERY_KEY = ["site_settings_row", SHIPPING_POLICY_KEY] as const;
 
 const MODES: Array<{ value: ShippingPolicyMode; label: string }> = [
   { value: "free_all", label: "Free for all" },

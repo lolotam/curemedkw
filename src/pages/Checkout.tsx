@@ -1,4 +1,5 @@
-import { useEffect, useRef, useState, useMemo } from "react";
+import { useEffect, useRef, useState, useMemo, useCallback } from "react";
+import { useQueryClient, type QueryClient } from "@tanstack/react-query";
 import { Link, Navigate, useNavigate } from "react-router-dom";
 import {
   ArrowLeft,
@@ -66,6 +67,7 @@ import {
   rememberCheckoutOrder,
   rememberShippingExpectation,
   reconstructLostResponseFingerprint,
+  reconstructV1LostResponseFingerprint,
   renewCheckoutSession,
   resolveCheckoutSession,
   resumableOrderFor,
@@ -88,6 +90,7 @@ import {
 import {
   DEFAULT_SHIPPING_POLICY,
   canonicalizeShippingPolicy,
+  type ShippingPolicy,
 } from "@/lib/shippingPolicy";
 import { ShippingOffer } from "@/components/site/ShippingOffer";
 import { ShippingChoices } from "@/components/site/ShippingChoices";
@@ -199,6 +202,41 @@ const SHIPPING_REFUSAL_CODES = new Set([
 const KNOWN_BRANDS = new Set<string>(BRAND_LIST.map((brand) => brand.key));
 
 /**
+ * The cache key of the delivery offer. It is spelled here, not imported from
+ * `useShippingOffer`, so this surface only depends on the hook itself.
+ */
+const SHIPPING_OFFER_CACHE_KEY = ["shipping-offer"] as const;
+
+/** The server offer as this surface anchors it: policy, instant, receipt tick. */
+interface OfferSnapshot {
+  policy: ShippingPolicy;
+  serverTime: string;
+  serverMs: number;
+  receivedPerfMs: number;
+}
+
+/** A stored request whose answer never arrived, matched to what is on screen. */
+interface LostResponseMatch {
+  session: CheckoutSession;
+  /** The stored delivery offer, or null for a request sent before the offer existed. */
+  expectation: ShippingExpectation | null;
+}
+
+/**
+ * Whether a stored session could still recover a lost answer: no order id
+ * yet, and the same shopper. Read synchronously so the pay action stays
+ * enabled from the first paint while a matching request may exist; the
+ * fingerprint comparison itself runs in `findLostResponseSession`.
+ */
+function peekRecoverableSession(customerId: string | null): boolean {
+  const stored = loadCheckoutSession();
+  return !!stored && !stored.orderId && stored.customerId === customerId;
+}
+
+const noticeClass =
+  "mt-4 rounded-lg border px-3 py-2.5 text-xs dark:bg-slate-950/40";
+
+/**
  * The server offer, when this surface can read it.
  *
  * The read lives in db.ts. A storefront surface that does not expose it (a
@@ -209,6 +247,19 @@ const KNOWN_BRANDS = new Set<string>(BRAND_LIST.map((brand) => brand.key));
 function useShippingOfferSafely(): ShippingOfferState | null {
   try {
     return useShippingOffer();
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * The cache handle, when this surface has one. A surface without a query
+ * provider (a preview, a partially built bundle) skips the cache write and
+ * keeps its local snapshot instead.
+ */
+function useQueryClientSafely(): QueryClient | null {
+  try {
+    return useQueryClient();
   } catch {
     return null;
   }
@@ -248,6 +299,17 @@ export default function Checkout() {
   const createOrder = useCreateOrder();
   const { user } = useAuth();
   const { data: profile } = useProfile(user?.id);
+  const customerId = user?.id ?? null;
+  // The cache handle for the offer: a snapshot the server pushes with a quote
+  // change is written straight into it, so every surface reads the same offer.
+  const queryClient = useQueryClientSafely();
+  // The server offer this surface anchors between the quote change and the
+  // next offer read, and the flag for a read the shopper is waiting on.
+  const [serverOfferOverride, setServerOfferOverride] = useState<OfferSnapshot | null>(null);
+  const [awaitingOfferRefresh, setAwaitingOfferRefresh] = useState(false);
+  // True while a stored request may still be a lost answer: set synchronously
+  // from the stored session, then refined by the fingerprint comparison.
+  const [recoverableMatch, setRecoverableMatch] = useState(() => peekRecoverableSession(user?.id ?? null));
 
   const [form, setForm] = useState<CheckoutForm>(() => loadForm());
   const [redirecting, setRedirecting] = useState(false);
@@ -332,12 +394,29 @@ export default function Checkout() {
   // The offer comes from the server, with the server's clock: a device that
   // is an hour out must not decide whether Same Day is still open.
   const offer = useShippingOfferSafely();
-  const policy = offer?.policy ?? null;
+  // The offer the shopper is looking at. A snapshot the server pushed with a
+  // quote change stands in until the next read lands; a failed or pending
+  // read fails closed, even over an older snapshot.
+  const effectivePolicy = useMemo((): ShippingPolicy | null => {
+    if (!offer || offer.isError === true || offer.isPending === true) return null;
+    return serverOfferOverride?.policy ?? offer.policy ?? null;
+  }, [offer, serverOfferOverride]);
   // The corrected server clock, or the device clock on a surface that cannot
-  // read the offer at all.
+  // read the offer at all. An override anchors its own monotonic clock.
   const [deviceNow] = useState(() => new Date());
-  const now = offer?.now ?? deviceNow;
-  const { data: visibility } = usePriceVisibility();
+  const now = useMemo(() => {
+    if (serverOfferOverride) {
+      return new Date(serverOfferOverride.serverMs
+        + Math.max(0, performance.now() - serverOfferOverride.receivedPerfMs));
+    }
+    return offer?.now ?? deviceNow;
+  }, [serverOfferOverride, offer, deviceNow]);
+  // The price-visibility row, read through the storefront hook. A `true`
+  // flag — `global` or a brand's — hides that price; a read that has not
+  // settled, or that failed, hides prices until it does.
+  const visibilityQuery = usePriceVisibility();
+  const visibilityPending = visibilityQuery.isPending === true;
+  const visibilityFailed = visibilityQuery.isError === true || visibilityQuery.error != null;
   // The confirmed speed. It only ever moves back to Next Day on its own.
   const [speed, setSpeed] = useState<DeliverySpeed>("next_day");
   // Set when the server refused the offer the shopper was looking at.
@@ -353,19 +432,27 @@ export default function Checkout() {
   // Why Same Day is on offer or not, in one fixed order.
   const eligibility = useMemo(
     () => shippingEligibility(
-      policy ?? DEFAULT_SHIPPING_POLICY,
+      effectivePolicy ?? DEFAULT_SHIPPING_POLICY,
       destination?.country ?? "",
       destination?.far ?? false,
       now,
     ),
-    [policy, destination, now],
+    [effectivePolicy, destination, now],
   );
+  // When Same Day closes while `same_day` is still the chosen speed — or the
+  // window reopens the next day — the choice never moves back on its own: it
+  // stays pinned on Next Day until the shopper picks again.
+  useEffect(() => {
+    if (effectivePolicy != null && speed === "same_day" && !eligibility.eligible) {
+      setSpeed("next_day");
+    }
+  }, [effectivePolicy, speed, eligibility.eligible]);
   // The offer for this basket. The speed falls back to Next Day whenever Same
   // Day cannot run, and the fee follows it.
   const quote = useMemo(
-    () => policy
+    () => effectivePolicy
       ? computeShippingQuote(
-        policy,
+        effectivePolicy,
         productNetFils,
         destination?.country ?? "",
         destination?.far ?? false,
@@ -373,7 +460,7 @@ export default function Checkout() {
         now,
       )
       : null,
-    [policy, productNetFils, destination, speed, now],
+    [effectivePolicy, productNetFils, destination, speed, now],
   );
   const deliveryFeeFils = quote?.feeFils ?? 0;
   // What the shopper pays: the products after the coupon, plus delivery.
@@ -384,26 +471,44 @@ export default function Checkout() {
   const confirmedSpeed = quote?.speed;
   const confirmedFeeFils = quote?.feeFils;
   const shippingExpectation = useMemo((): ShippingExpectation | null => {
-    if (!policy || !confirmedSpeed || confirmedFeeFils === undefined || !destination) return null;
+    if (!effectivePolicy || !confirmedSpeed || confirmedFeeFils === undefined || !destination) return null;
     try {
       return {
         speed: confirmedSpeed,
         feeFils: confirmedFeeFils,
-        policy: canonicalizeShippingPolicy(policy),
+        policy: canonicalizeShippingPolicy(effectivePolicy),
         area: destination.area,
       };
     } catch {
       return null;
     }
-  }, [policy, confirmedSpeed, confirmedFeeFils, destination]);
-  // Prices must be allowed for every line before a price-derived offer shows.
+  }, [effectivePolicy, confirmedSpeed, confirmedFeeFils, destination]);
+  // Prices must be allowed for every line before a price-derived offer shows,
+  // before the totals are shown and before the order is placed.
+  // Polarity matches AdminFlags.tsx and ProductCard.tsx (see
+  // storefrontCatalog.test.tsx): `global: true` and `brands[brand]: true`
+  // each mean that price is hidden, so prices are shown only when `global`
+  // is `false` and every line's brand flag is `false` too.
   const pricesVisible = useMemo(() => {
-    if (!visibility || visibility.global) return false;
+    if (visibilityPending || visibilityFailed || !visibilityQuery.data) return false;
+    const visibility = visibilityQuery.data;
+    if (visibility.global !== false) return false;
     return items.every((item) => KNOWN_BRANDS.has(item.brand) && visibility.brands[item.brand] === false);
-  }, [visibility, items]);
-  const thresholdFils = policy?.mode === "free_above_threshold" ? Math.round(policy.freeThresholdKwd * 1000) : 0;
+  }, [visibilityPending, visibilityFailed, visibilityQuery.data, items]);
+  const thresholdFils = effectivePolicy?.mode === "free_above_threshold"
+    ? Math.round(effectivePolicy.freeThresholdKwd * 1000)
+    : 0;
+  const readFailed = gatesFailed || visibilityFailed;
   const offerVisible =
-    !gatesPending && !gatesFailed && !gates.isOnHold && thresholdFils > 0 && pricesVisible;
+    !gatesPending && !readFailed && !gates.isOnHold && thresholdFils > 0 && pricesVisible;
+  // A new order needs a live offer on the screen: a read in flight, a failed
+  // read, or a read that was ordered after a quote change blocks it.
+  const offerReady =
+    effectivePolicy !== null
+    && offer?.isPending !== true
+    && offer?.isError !== true
+    && offer?.isFetching !== true
+    && !awaitingOfferRefresh;
   // The frozen order this shopper can come back to, whatever they changed in
   // the cart since. It is checked again on the server before anything is paid.
   const [resumableOrderId, setResumableOrderId] = useState<string | null>(null);
@@ -473,44 +578,69 @@ export default function Checkout() {
     return () => clearTimeout(timer);
   }, [busy, lineItems, couponCode, lang, subtotalFils, discountFils, payableTotalFils, shippingExpectation, user?.id, buildCustomer]);
 
-  // Shopping closed entirely: the cart icon is hidden, so this page is only
-  // reachable by a stale link or a bookmark. Send the visitor to the catalogue.
-  if (!showCart) return <Navigate to="/curemed" replace />;
+  // A stored, orderless session that still describes what is on screen is a
+  // lost answer: the request left, but its confirmation never came back. A v1
+  // session stored before the delivery offer existed is matched with the v1
+  // digest, so a tab kept open across the upgrade is recognized as what it
+  // was sent as. Nothing else in the session is read here.
+  const findLostResponseSession = useCallback(
+    async (): Promise<LostResponseMatch | null> => {
+      const stored = loadCheckoutSession();
+      if (!stored || stored.orderId || stored.customerId !== customerId) return null;
+      const baseInput = {
+        customerId,
+        items: lineItems,
+        couponCode,
+        customer: buildCustomer(),
+        language: lang,
+        subtotalFils,
+        discountFils,
+        totalFils: payableTotalFils,
+      };
+      try {
+        if (stored.shippingExpectation) {
+          const candidate = await reconstructLostResponseFingerprint(baseInput, stored.shippingExpectation);
+          return candidate === stored.fingerprint
+            ? { session: stored, expectation: stored.shippingExpectation }
+            : null;
+        }
+        const v1Candidate = await reconstructV1LostResponseFingerprint(baseInput);
+        return v1Candidate === stored.fingerprint
+          ? { session: stored, expectation: null }
+          : null;
+      } catch {
+        return null;
+      }
+    },
+    [customerId, lineItems, couponCode, buildCustomer, lang, subtotalFils, discountFils, payableTotalFils],
+  );
 
-  if (setting.isPending) return <SiteLayout><div role="status" className="min-h-80 animate-pulse bg-muted" /></SiteLayout>;
+  // Refine the synchronous peek with the real fingerprint match, so the pay
+  // action keeps its lost-answer escape only while the stored request still
+  // describes what is on screen.
+  useEffect(() => {
+    if (busy) return;
+    let cancelled = false;
+    findLostResponseSession()
+      .then((match) => {
+        if (!cancelled) setRecoverableMatch(match !== null);
+      })
+      .catch(() => {
+        if (!cancelled) setRecoverableMatch(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [busy, findLostResponseSession]);
 
-  if (items.length === 0) {
-    if (design !== "default") return <OrderLayout page="checkout" design={design} totalFils={payableTotalFils} />;
-    return (
-      <SiteLayout>
-        <section className="relative overflow-hidden py-24 md:py-32">
-          <ColorfulHeroBg />
-          <div className="container max-w-xl text-center">
-            <Reveal>
-              <div className="flex justify-center">
-                <Icon3D icon={ShoppingBag} variant="violet" size="lg" />
-              </div>
-              <h1 className="mt-6 text-4xl md:text-5xl font-bold tracking-tight">
-                <span className="bg-gradient-to-r from-sky-500 via-violet-500 to-pink-500 bg-clip-text text-transparent">
-                  {t("cart.empty.title")}
-                </span>
-              </h1>
-              <Button
-                asChild
-                size="lg"
-                className="mt-8 rounded-full bg-gradient-to-r from-sky-500 via-violet-500 to-pink-500 text-white shadow-lg shadow-violet-500/30 hover:scale-105 transition-all"
-              >
-                <Link to="/curemed">
-                  <Sparkles className="h-4 w-4 mr-2" />
-                  {t("cart.empty.cta")}
-                </Link>
-              </Button>
-            </Reveal>
-          </div>
-        </section>
-      </SiteLayout>
-    );
-  }
+  // Once the offer read the shopper was waiting for lands, the snapshot stands
+  // down: the fresh read takes over. A failed read keeps everything closed.
+  useEffect(() => {
+    if (!awaitingOfferRefresh) return;
+    if (!offer || offer.isError === true || offer.isFetching === true || offer.isPending === true) return;
+    setAwaitingOfferRefresh(false);
+    setServerOfferOverride(null);
+  }, [awaitingOfferRefresh, offer]);
 
   // Nothing is collected for a zero total: online payment is switched off and said so.
   // A full discount with free delivery leaves nothing to pay; the same
@@ -555,8 +685,10 @@ export default function Checkout() {
     );
     // The server no longer gives this coupon the discount it gives here:
     // it stopped being valid, or its terms were edited while applied. Kept,
-    // every submit would quote the same disagreement again.
-    const couponDropped = reason === "coupon_changed"
+    // every submit would quote the same disagreement again. A coupon the
+    // server marked invalid is dropped outright.
+    const couponDropped = result.couponInvalid === true
+      || reason === "coupon_changed"
       || (applied !== null && couponDiscountFils(result.subtotalFils, applied.coupon) !== result.discountFils);
     if (couponDropped) updateCoupon(null);
     // Prices moved and the coupon went with them: say both, not just one.
@@ -570,6 +702,25 @@ export default function Checkout() {
       },
     });
     toast.error(t(QUOTE_NOTICE_KEY[notice]));
+    // The answer carries the policy it quoted when it can: anchor it here and
+    // put it in the offer cache, so the shopper reads the replacement without
+    // a round trip. Otherwise the offer itself must be read again before
+    // anything can be confirmed.
+    if (result.shippingPolicy && result.serverTime && Number.isFinite(Date.parse(result.serverTime))) {
+      const snapshot: OfferSnapshot = {
+        policy: result.shippingPolicy,
+        serverTime: result.serverTime,
+        serverMs: Date.parse(result.serverTime),
+        receivedPerfMs: performance.now(),
+      };
+      setServerOfferOverride(snapshot);
+      queryClient?.setQueryData(SHIPPING_OFFER_CACHE_KEY, snapshot);
+      setAwaitingOfferRefresh(false);
+      if (result.deliverySpeed === "next_day") setSpeed("next_day");
+    } else {
+      setAwaitingOfferRefresh(true);
+      offer?.refetch();
+    }
   };
 
   const reportPaymentError = (orderId: string, res: CreatePaymentResult) => {
@@ -650,6 +801,13 @@ export default function Checkout() {
   // items. The status is checked again on the server before anything is paid,
   // and the basket that goes with it is the confirmed one, never the live cart.
   const resumePayment = async (orderId: string) => {
+    // A gate that cannot be read, or prices that may not be shown, is not an
+    // open shop: the frozen order keeps waiting.
+    if (gatesPending || gatesFailed || !canCheckout
+      || visibilityPending || visibilityFailed || visibilityQuery.data?.global !== false) {
+      toast.error(t("shipping.checkout.resumeFailed"));
+      return;
+    }
     if (!guestToken) {
       toast.error(t("shipping.checkout.resumeFailed"));
       return;
@@ -667,9 +825,17 @@ export default function Checkout() {
       return;
     }
     // The paid basket is the confirmed one: an edited cart must never be
-    // attached to an order that was already made.
+    // attached to an order that was already made, and a line whose brand has
+    // no visible price is never attached either.
+    const visibility = visibilityQuery.data;
     const confirmedItems = read.items
-      .filter((item) => typeof item.productId === "string" && item.productId.length > 0)
+      .filter((item) => {
+        if (typeof item.productId !== "string" || item.productId.length === 0) return false;
+        if (typeof item.brand === "string" && item.brand !== "") {
+          if (!KNOWN_BRANDS.has(item.brand) || !visibility || visibility.brands[item.brand] !== false) return false;
+        }
+        return true;
+      })
       .map((item) => ({ productId: item.productId as string, quantity: item.quantity }));
     if (confirmedItems.length === 0 || confirmedItems.length !== read.items.length) {
       toast.error(t("shipping.checkout.resumeFailed"));
@@ -693,49 +859,128 @@ export default function Checkout() {
     setRedirecting(false);
   };
 
-  const placeOrder = async () => {
-    const customer = buildCustomer();
-    const customerId = user?.id ?? null;
-    const fingerprint = await checkoutFingerprint({
-      customerId,
-      items: lineItems,
-      couponCode,
-      customer,
-      language: lang,
-      subtotalFils,
-      discountFils,
-      totalFils: payableTotalFils,
-      shippingExpectation: shippingExpectation ?? undefined,
-    });
-    // A request whose answer never arrived is retried with its own key, its
-    // own token and the offer it was sent with, even across the closing time
-    // or a policy change. The totals are rebuilt from the stored fee, not
-    // from today's offer, so a later policy cannot hide the original one.
-    const stored = loadCheckoutSession();
-    let expectation = shippingExpectation;
-    let recovered: CheckoutSession | null = null;
-    if (stored?.shippingExpectation && !stored.orderId) {
-      const candidate = await reconstructLostResponseFingerprint(
-        {
-          customerId,
-          items: lineItems,
-          couponCode,
-          customer,
-          language: lang,
-          subtotalFils,
-          discountFils,
-          totalFils: payableTotalFils,
-        },
-        stored.shippingExpectation,
-      ).catch(() => null);
-      if (candidate && candidate === stored.fingerprint) {
-        recovered = stored;
-        expectation = stored.shippingExpectation;
-      }
+  // The frozen order keeps its own action: it is never tied to the live cart,
+  // the current offer or the payable total, only to the gates and prices.
+  const resumeDisabled =
+    busy || !canCheckout || gatesPending || gatesFailed || visibilityPending || visibilityFailed
+    || visibilityQuery.data?.global !== false;
+
+  // An order this shopper already started, shown apart from "Pay now" with
+  // everything it froze: its number, its speed, its confirmed fee and total.
+  const resumableOrderPanel = resumableOrder && (
+    <div className={cn(noticeClass, "border-emerald-300/70 bg-emerald-50 text-emerald-900 dark:border-emerald-500/30 dark:bg-emerald-950/40 dark:text-emerald-100")}>
+      <p className="font-semibold">{resumableOrder.orderNumber}</p>
+      {resumableOrder.deliverySpeed && (
+        <p>
+          {t("shipping.checkout.speed")}:{" "}
+          {resumableOrder.shippingFar
+            ? t("shipping.choices.standard")
+            : resumableOrder.deliverySpeed === "same_day"
+              ? t("shipping.choices.sameDay")
+              : t("shipping.choices.nextDay")}
+        </p>
+      )}
+      {pricesVisible && (
+        <p>
+          {t("shipping.checkout.fee")}: {formatKwd(resumableOrder.deliveryFeeFils, lang)}
+          {resumableOrder.shippingFar ? ` · ${t("shipping.choices.far")}` : ""}
+        </p>
+      )}
+      {pricesVisible && (
+        <p className="font-semibold">{formatKwd(resumableOrder.totalFils, lang)}</p>
+      )}
+      <Button
+        type="button"
+        variant="outline"
+        className="mt-2"
+        disabled={resumeDisabled}
+        onClick={() => {
+          if (resumeDisabled || !resumableOrder) return;
+          submitLock.current = true;
+          setSubmitting(true);
+          void resumePayment(resumableOrder.orderId).finally(() => {
+            submitLock.current = false;
+            setSubmitting(false);
+          });
+        }}
+      >
+        {lang === "ar" ? "استئناف دفع الطلب" : "Resume payment"}
+      </Button>
+    </div>
+  );
+
+  // Shopping closed entirely: the cart icon is hidden, so this page is only
+  // reachable by a stale link or a bookmark. Send the visitor to the catalogue.
+  if (!showCart && !gatesPending && !gatesFailed) return <Navigate to="/curemed" replace />;
+
+  if (setting.isPending) return <SiteLayout><div role="status" className="min-h-80 animate-pulse bg-muted" /></SiteLayout>;
+
+  if (items.length === 0) {
+    if (design !== "default") {
+      return <OrderLayout page="checkout" design={design} totalFils={payableTotalFils} hidePrices={!pricesVisible} emptyExtra={resumableOrderPanel} />;
     }
-    // Same request as before keeps its key, so its unpaid order is reused. The
-    // session belongs to this shopper: another sign-in in this tab gets a new one.
-    const base = recovered ?? resolveCheckoutSession(fingerprint, customerId);
+    return (
+      <SiteLayout>
+        <section className="relative overflow-hidden py-24 md:py-32">
+          <ColorfulHeroBg />
+          <div className="container max-w-xl text-center">
+            <Reveal>
+              <div className="flex justify-center">
+                <Icon3D icon={ShoppingBag} variant="violet" size="lg" />
+              </div>
+              <h1 className="mt-6 text-4xl md:text-5xl font-bold tracking-tight">
+                <span className="bg-gradient-to-r from-sky-500 via-violet-500 to-pink-500 bg-clip-text text-transparent">
+                  {t("cart.empty.title")}
+                </span>
+              </h1>
+              <Button
+                asChild
+                size="lg"
+                className="mt-8 rounded-full bg-gradient-to-r from-sky-500 via-violet-500 to-pink-500 text-white shadow-lg shadow-violet-500/30 hover:scale-105 transition-all"
+              >
+                <Link to="/curemed">
+                  <Sparkles className="h-4 w-4 mr-2" />
+                  {t("cart.empty.cta")}
+                </Link>
+              </Button>
+              {resumableOrderPanel}
+            </Reveal>
+          </div>
+        </section>
+      </SiteLayout>
+    );
+  }
+
+  const placeOrder = async (recoveredMatch: LostResponseMatch | null) => {
+    const customer = buildCustomer();
+    let fingerprint: string;
+    let expectation: ShippingExpectation | null;
+    let base: CheckoutSession;
+    if (recoveredMatch) {
+      // A lost answer is replayed exactly as it was sent: its original key,
+      // its original token and the offer it was confirmed under, even across
+      // the closing time or a policy change. Nothing is re-derived from
+      // today's offer, so a later policy cannot hide the original request.
+      base = recoveredMatch.session;
+      expectation = recoveredMatch.expectation;
+      fingerprint = base.fingerprint;
+    } else {
+      fingerprint = await checkoutFingerprint({
+        customerId,
+        items: lineItems,
+        couponCode,
+        customer,
+        language: lang,
+        subtotalFils,
+        discountFils,
+        totalFils: payableTotalFils,
+        shippingExpectation: shippingExpectation ?? undefined,
+      });
+      // Same request as before keeps its key, so its unpaid order is reused. The
+      // session belongs to this shopper: another sign-in in this tab gets a new one.
+      expectation = shippingExpectation;
+      base = resolveCheckoutSession(fingerprint, customerId);
+    }
     // The confirmed offer travels with the request, and is stored before the
     // request is sent, so a lost answer can still be recognized.
     let session = expectation ? rememberShippingExpectation(base, expectation) : base;
@@ -780,6 +1025,7 @@ export default function Checkout() {
         if (SHIPPING_REFUSAL_CODES.has(code)) {
           discardShippingExpectation();
           retireCheckoutSession(customerId);
+          setRecoverableMatch(false);
           setShippingNotice(t("shipping.choices.changed"));
           offer?.refetch();
         }
@@ -788,10 +1034,10 @@ export default function Checkout() {
       }
       if (result.status === "quote_changed") {
         applyQuoteChange(result);
-        // The policy may have moved with the prices: the offer is read again,
-        // and the shopper confirms the new total from scratch.
-        discardShippingExpectation();
-        offer?.refetch();
+        // The refused key is retired, so the rejected request is never sent
+        // again, and the lost-answer escape is cleared with it.
+        retireCheckoutSession(customerId);
+        setRecoverableMatch(false);
         return;
       }
       if (result.status === "previous_order_open") {
@@ -837,20 +1083,6 @@ export default function Checkout() {
       toast.error(t("checkout.error.generic"));
       return;
     }
-    // A frozen order this shopper already started is continued, never
-    // repriced: its own id and token carry it, even after the closing time
-    // or an edited basket.
-    if (resumableOrder) {
-      submitLock.current = true;
-      setSubmitting(true);
-      try {
-        await resumePayment(resumableOrder.orderId);
-      } finally {
-        submitLock.current = false;
-        setSubmitting(false);
-      }
-      return;
-    }
     if (!form.customerName.trim() || !form.customerEmail.trim() || !form.customerPhone.trim()) {
       toast.error(t("checkout.error.required"));
       return;
@@ -875,19 +1107,50 @@ export default function Checkout() {
       toast.error(t("checkout.error.address"));
       return;
     }
-    if (zeroTotal) {
-      toast.error(t("checkout.error.zeroTotal"));
-      return;
-    }
     submitLock.current = true;
     setSubmitting(true);
     setQuoteNotice(null);
-    logOperation({
-      category: "order", operation: "checkout_started", status: "info",
-      metadata: { items_count: items.length, subtotal: subtotalFils / 1000, method: "hosted" },
-    });
     try {
-      await placeOrder();
+      // A lost answer is recognized before any new-order gate: the request
+      // was already confirmed under its own key and its own offer, so it is
+      // replayed as it was sent — even when today's offer has since moved to
+      // a free one and the live total reads zero.
+      const recoveredMatch = await findLostResponseSession();
+      if (!recoveredMatch) {
+        // A price-visibility row that failed, or that hides a line, is never
+        // worked around: no new order leaves without shown prices.
+        if (visibilityPending || visibilityFailed || !pricesVisible) {
+          toast.error(t("checkout.error.generic"));
+          return;
+        }
+        // Same Day may have closed while the shopper was typing. The choice
+        // falls back to Next Day and waits for an explicit confirmation.
+        if (speed === "same_day" && !shippingEligibility(
+          effectivePolicy ?? DEFAULT_SHIPPING_POLICY,
+          destination?.country ?? "",
+          destination?.far ?? false,
+          offer?.now ?? new Date(),
+        )) {
+          setSpeed("next_day");
+          setShippingNotice(t("shipping.choices.changed"));
+          return;
+        }
+        // A new order is never sent without a valid v2 offer and a confirmed
+        // destination: there is no v1 fallback.
+        if (!offerReady || !destination || !shippingExpectation) {
+          toast.error(t("checkout.error.generic"));
+          return;
+        }
+        if (zeroTotal) {
+          toast.error(t("checkout.error.zeroTotal"));
+          return;
+        }
+      }
+      logOperation({
+        category: "order", operation: "checkout_started", status: "info",
+        metadata: { items_count: items.length, subtotal: subtotalFils / 1000, method: "hosted" },
+      });
+      await placeOrder(recoveredMatch);
     } catch {
       toast.error(t("checkout.error.generic"));
     } finally {
@@ -1089,18 +1352,38 @@ export default function Checkout() {
         ? t("shipping.choices.sameDay")
         : t("shipping.choices.nextDay")
     : t("shipping.choices.nextDay");
-  const deliverySummary = quote ? { speedLabel, feeFils: deliveryFeeFils } : undefined;
+  const deliverySummary = quote && pricesVisible ? { speedLabel, feeFils: deliveryFeeFils } : undefined;
+  // A gate read or a price-visibility read that failed is closed, but it is
+  // never silent: the shopper sees why and can read again.
+  const readErrorPanel = readFailed && (
+    <div role="alert" className={cn(noticeClass, "border-rose-300/70 bg-rose-50 text-rose-900 dark:border-rose-500/30 dark:bg-slate-950/40 dark:text-rose-100")}>
+      <p>{t("checkout.error.generic")}</p>
+      <Button
+        type="button"
+        variant="outline"
+        className="mt-2"
+        onClick={() => {
+          gates.refetch?.();
+          visibilityQuery.refetch?.();
+          offer?.refetch();
+          setAwaitingOfferRefresh(false);
+        }}
+      >
+        {lang === "ar" ? "حاول مرة أخرى" : "Try again"}
+      </Button>
+    </div>
+  );
   const shippingBlock = (
     <>
       <ShippingOffer
-        mode={policy?.mode}
+        mode={effectivePolicy?.mode}
         thresholdFils={thresholdFils}
         productNetFils={productNetFils}
         visible={offerVisible}
       />
-      {quote && (
+      {quote && pricesVisible && !readFailed && (
         <ShippingChoices
-          mode={policy?.mode}
+          mode={effectivePolicy?.mode}
           value={quote.speed}
           onChange={(next) => {
             // A speed that cannot run is never selected, even by a stale click.
@@ -1114,18 +1397,30 @@ export default function Checkout() {
           sameDayFeeFils={quote.free ? 0 : SAME_DAY_FEE_FILS}
           sameDayEligible={eligibility.eligible}
           sameDayReason={eligibility.reason}
-          cutoffTime={policy?.sameDayCutoffTime ?? DEFAULT_SHIPPING_POLICY.sameDayCutoffTime}
+          cutoffTime={effectivePolicy?.sameDayCutoffTime ?? DEFAULT_SHIPPING_POLICY.sameDayCutoffTime}
           far={destination?.far ?? false}
           disabled={busy}
         />
       )}
-      {offer?.isError === true && (
-        <p role="alert" className="shipping-choices-note">{t("shipping.offer.readFailed")}</p>
+      {offer?.isError === true && !readFailed && (
+        <div role="alert" className="shipping-choices-note">
+          <p>{t("shipping.offer.readFailed")}</p>
+          <Button
+            type="button"
+            variant="outline"
+            className="mt-2"
+            onClick={() => {
+              setAwaitingOfferRefresh(false);
+              offer?.refetch();
+            }}
+          >
+            {lang === "ar" ? "حاول مرة أخرى" : "Try again"}
+          </Button>
+        </div>
       )}
+      {readErrorPanel}
     </>
   );
-  const noticeClass =
-    "mt-4 rounded-lg border px-3 py-2.5 text-xs dark:bg-slate-950/40";
   const hold = !canCheckout && (
     <p className={cn(noticeClass, "border-amber-300/70 bg-amber-50 text-amber-900 dark:border-amber-500/30 dark:text-amber-100")}>
       {holdNotice(mode, lang)}
@@ -1149,18 +1444,20 @@ export default function Checkout() {
       {shippingNotice}
     </p>
   );
-  // An order this shopper already started can be continued as it is.
-  const resumableNotice = resumableOrder && !busy && !quoteNotice && (
-    <p className="mt-4 text-xs text-muted-foreground">{t("shipping.checkout.resume")}</p>
-  );
   const pendingOrderNotice = pendingOrderId && !busy && !quoteNotice && (
     <p className="mt-4 text-xs text-muted-foreground">{t("checkout.pendingOrder")}</p>
   );
+  // A lost answer that still matches keeps its escape open: the pay action is
+  // not blocked by the zero-total gate or by an offer that is not on screen.
+  const payDisabled =
+    !canCheckout || busy || gatesPending || gatesFailed || visibilityPending || visibilityFailed
+    || !pricesVisible
+    || (!recoverableMatch && (!offerReady || zeroTotal));
   const payButton = (
     <Button
       type="submit"
       size="lg"
-      disabled={!canCheckout || busy || zeroTotal}
+      disabled={payDisabled}
       className={cn(
         "mt-6 w-full rounded-full font-semibold text-white",
         "bg-gradient-to-r from-sky-500 via-violet-500 to-pink-500",
@@ -1184,7 +1481,7 @@ export default function Checkout() {
 
   if (design !== "default") {
     return (
-      <OrderLayout page="checkout" design={design} totalFils={payableTotalFils}>
+      <OrderLayout page="checkout" design={design} totalFils={payableTotalFils} hidePrices={!pricesVisible}>
         <CheckoutSteps
           key={design}
           design={design}
@@ -1201,12 +1498,13 @@ export default function Checkout() {
               shipping={shippingBlock}
               delivery={deliverySummary}
               disabled={busy}
+              hidePrices={!pricesVisible}
             >
               {hold}
               {zeroTotalNotice}
               {quoteNoticePanel}
               {shippingNoticePanel}
-              {resumableNotice}
+              {resumableOrderPanel}
               {pendingOrderNotice}
               {ready && payButton}
             </OrderSummary>
@@ -1340,9 +1638,11 @@ export default function Checkout() {
                           </button>
                         </div>
                       </div>
-                      <p className="font-semibold whitespace-nowrap self-start">
-                        {formatKwd(toFils(i.price) * i.quantity, lang)}
-                      </p>
+                      {pricesVisible && (
+                        <p className="font-semibold whitespace-nowrap self-start">
+                          {formatKwd(toFils(i.price) * i.quantity, lang)}
+                        </p>
+                      )}
                     </li>
                   ))}
                 </ul>
@@ -1358,53 +1658,57 @@ export default function Checkout() {
                   </button>
                 )}
 
-                <div className="mb-4">
-                  {coupon}
-                </div>
+                {pricesVisible && (
+                  <div className="mb-4">
+                    {coupon}
+                  </div>
+                )}
 
                 {shippingBlock}
 
-                <div className="space-y-3 text-sm border-t border-border/60 pt-4">
-                  <div className="flex justify-between">
-                    <span className="text-muted-foreground">{t("cart.subtotal")}</span>
-                    <span className="font-semibold">{formatKwd(subtotalFils, lang)}</span>
-                  </div>
-                  {applied && (
-                    <div className="flex justify-between items-center rounded-xl bg-gradient-to-r from-emerald-500/10 to-cyan-500/10 px-3 py-2 border border-emerald-500/20">
-                      <span className="inline-flex items-center gap-1.5 font-semibold text-emerald-600 dark:text-emerald-400">
-                        <Tag className="h-3.5 w-3.5" />
-                        {applied.coupon.code}
-                      </span>
-                      <span className="font-bold text-emerald-600 dark:text-emerald-400">
-                        −{formatKwd(discountFils, lang)}
+                {pricesVisible && (
+                  <div className="space-y-3 text-sm border-t border-border/60 pt-4">
+                    <div className="flex justify-between">
+                      <span className="text-muted-foreground">{t("cart.subtotal")}</span>
+                      <span className="font-semibold">{formatKwd(subtotalFils, lang)}</span>
+                    </div>
+                    {applied && (
+                      <div className="flex justify-between items-center rounded-xl bg-gradient-to-r from-emerald-500/10 to-cyan-500/10 px-3 py-2 border border-emerald-500/20">
+                        <span className="inline-flex items-center gap-1.5 font-semibold text-emerald-600 dark:text-emerald-400">
+                          <Tag className="h-3.5 w-3.5" />
+                          {applied.coupon.code}
+                        </span>
+                        <span className="font-bold text-emerald-600 dark:text-emerald-400">
+                          −{formatKwd(discountFils, lang)}
+                        </span>
+                      </div>
+                    )}
+                    {deliverySummary && (
+                      <>
+                        <div className="flex justify-between">
+                          <span className="text-muted-foreground">{t("shipping.checkout.speed")}</span>
+                          <span className="font-semibold">{deliverySummary.speedLabel}</span>
+                        </div>
+                        <div className="flex justify-between">
+                          <span className="text-muted-foreground">{t("shipping.checkout.fee")}</span>
+                          <span className="font-semibold">{formatKwd(deliverySummary.feeFils, lang)}</span>
+                        </div>
+                      </>
+                    )}
+                    <div className="flex justify-between items-baseline pt-2">
+                      <span className="font-semibold text-base">{t("cart.total")}</span>
+                      <span className="font-extrabold text-2xl bg-gradient-to-r from-sky-500 via-violet-500 to-pink-500 bg-clip-text text-transparent">
+                        {formatKwd(payableTotalFils, lang)}
                       </span>
                     </div>
-                  )}
-                  {deliverySummary && (
-                    <>
-                      <div className="flex justify-between">
-                        <span className="text-muted-foreground">{t("shipping.checkout.speed")}</span>
-                        <span className="font-semibold">{deliverySummary.speedLabel}</span>
-                      </div>
-                      <div className="flex justify-between">
-                        <span className="text-muted-foreground">{t("shipping.checkout.fee")}</span>
-                        <span className="font-semibold">{formatKwd(deliverySummary.feeFils, lang)}</span>
-                      </div>
-                    </>
-                  )}
-                  <div className="flex justify-between items-baseline pt-2">
-                    <span className="font-semibold text-base">{t("cart.total")}</span>
-                    <span className="font-extrabold text-2xl bg-gradient-to-r from-sky-500 via-violet-500 to-pink-500 bg-clip-text text-transparent">
-                      {formatKwd(payableTotalFils, lang)}
-                    </span>
                   </div>
-                </div>
+                )}
 
                 {hold}
                 {zeroTotalNotice}
                 {quoteNoticePanel}
                 {shippingNoticePanel}
-                {resumableNotice}
+                {resumableOrderPanel}
                 {pendingOrderNotice}
                 {payButton}
               </GlowCard>

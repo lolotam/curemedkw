@@ -212,7 +212,7 @@ export function ShipaPackingPanel({ order, initiallyOpen }: { order: Order; init
               <p className="font-medium">{t("shipping.checkout.speed")}</p>
               <p>{deliverySpeedLabel(order.deliverySpeed, order.shippingPolicySnapshot, t)}</p>
               <p>
-                {t("shipping.checkout.fee")}: {order.deliveryFee > 0 ? `KD ${order.deliveryFee.toFixed(3)}` : t("shipping.offer.free")}
+                {t("shipping.checkout.fee")}: KD {order.deliveryFee.toFixed(3)}
               </p>
               {order.shippingPolicySnapshot?.far === true && (
                 <p className="text-muted-foreground">{t("shipping.choices.far")}</p>

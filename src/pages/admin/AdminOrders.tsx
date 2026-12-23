@@ -186,9 +186,11 @@ export default function AdminOrders() {
                     {o.deliverySpeed ? (
                       <>
                         <div className="font-medium">{deliverySpeedLabel(o.deliverySpeed, o.shippingPolicySnapshot, t)}</div>
-                        <div className="text-xs text-muted-foreground">
-                          {o.deliveryFee > 0 ? `KD ${o.deliveryFee.toFixed(3)}` : t("shipping.offer.free")}
-                        </div>
+                        {/* A frozen v2 fee shows its exact amount, including KD 0.000. */}
+                        <div className="text-xs text-muted-foreground">{`KD ${o.deliveryFee.toFixed(3)}`}</div>
+                        {o.shippingPolicySnapshot?.far === true && (
+                          <div className="mt-0.5 text-xs text-muted-foreground">{t("shipping.choices.far")}</div>
+                        )}
                       </>
                     ) : (
                       <span className="text-xs text-muted-foreground">—</span>
@@ -367,7 +369,10 @@ function OrderDetailDialog({ orderId, openPacking, onClose }: {
                   <Row label={t("shipping.checkout.speed")} value={deliverySpeedLabel(order.deliverySpeed, order.shippingPolicySnapshot, t)} />
                 )}
                 {order.deliverySpeed && (
-                  <Row label={t("shipping.checkout.fee")} value={order.deliveryFee > 0 ? `KD ${order.deliveryFee.toFixed(3)}` : t("shipping.offer.free")} />
+                  <Row label={t("shipping.checkout.fee")} value={`KD ${order.deliveryFee.toFixed(3)}`} />
+                )}
+                {order.deliverySpeed && order.shippingPolicySnapshot?.far === true && (
+                  <p className="text-xs text-muted-foreground">{t("shipping.choices.far")}</p>
                 )}
                 <Row label={tr("Total")} value={`KD ${order.total.toFixed(3)}`} bold />
               </div>

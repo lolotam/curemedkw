@@ -49,9 +49,9 @@ export default function OrderConfirmation() {
         : t("shipping.choices.nextDay");
   const deliveryFeeText = !hasDelivery
     ? ""
-    : order.deliveryFeeFils > 0
-      ? formatKwd(order.deliveryFeeFils, lang)
-      : t("shipping.offer.free");
+    // A frozen v2 fee shows its exact amount, including KD 0.000: the fee was
+    // confirmed, and "free" would hide what the order actually recorded.
+    : formatKwd(order.deliveryFeeFils, lang);
 
   const paid = order.paymentStatus === "paid";
   const refunded = order.paymentStatus === "refunded" || order.paymentStatus === "partially_refunded";
