@@ -20,6 +20,7 @@ const catalog = vi.hoisted(() => ({
     id: "heel-balm", slug: "heel-balm", brand: "flexitol", name: "Heel Balm", nameAr: "بلسم الكعب",
     mainImage: "https://example.com/heel.webp", shortDescription: "Catalog description", shortDescriptionAr: "وصف الكتالوج",
     stockStatus: "in_stock", price: 4, originalPrice: 6, featured: true, createdAt: "2026-12-18", categoryIds: ["skin"],
+    isOfferRelease: false,
   } as Product,
   held: false,
   hiddenPrices: false,
@@ -84,6 +85,7 @@ beforeEach(() => {
   catalog.held = false;
   catalog.hiddenPrices = false;
   catalog.product.stockStatus = "in_stock";
+  catalog.product.isOfferRelease = false;
   catalog.siteLogo = undefined;
   catalog.removeBg = false;
   catalog.brandHeaderLogos = {};
@@ -420,8 +422,16 @@ it("routes storefront links and keeps legal details visible in an inert draft pr
   expect(header.getByRole("link", { name: "Shop by category" })).toHaveAttribute("href", "#categories");
   expect(footer.getByRole("link", { name: /on Instagram/ })).toHaveAttribute("href", "https://www.instagram.com/curemedkw/");
   expect(footer.getByText(/COS-2026-0010/)).toBeVisible();
-  fireEvent.click(header.getByRole("link", { name: "About us" }));
+  expect(header.queryByRole("link", { name: "About us" })).toBeNull();
+  expect(header.queryByRole("link", { name: "Contact" })).toBeNull();
+  const headerRelease = header.getByRole("link", { name: "Releases & Sales" });
+  expect(headerRelease).toHaveClass("release-link");
+  expect(headerRelease).not.toHaveClass("lb-nav-link");
+  expect(headerRelease).toHaveAttribute("href", "/releases-sales");
+  fireEvent.click(footer.getByRole("link", { name: "About" }));
   expect(await screen.findByText("/about")).toBeVisible();
+  fireEvent.click(footer.getByRole("link", { name: "Contact" }));
+  expect(await screen.findByText("/contact")).toBeVisible();
   fireEvent.click(footer.getByRole("link", { name: "Privacy Policy" }));
   expect(await screen.findByText("/privacy-policy")).toBeVisible();
   fireEvent.click(footer.getByRole("link", { name: "Terms of Service" }));
@@ -585,4 +595,60 @@ it("keeps automatic and manual landing brand cards independent of the store logo
   expect(manualAnchor).toHaveAttribute("aria-disabled", "true");
   expect(manualAnchor).not.toHaveAttribute("href");
   expect(manualView.container.querySelector("#brands img")).toHaveAttribute("src", "https://cdn.example.com/manual-brand.png");
+});
+
+it("suppresses normalized /about, /contact and duplicate plain /releases-sales in header, keeps footer links without duplicates, and respects showMenu:false", () => {
+  const doc = createLandingDocument();
+  doc.sections = [];
+  doc.header = {
+    ...doc.header,
+    showMenu: true,
+    links: [
+      { id: "a1", enabled: true, title: copy("About Old", "عن قديم"), href: "https://WWW.curemedkw.com/About/?ref=1#top" },
+      { id: "c1", enabled: true, title: copy("Contact Old", "تواصل قديم"), href: "/CONTACT/" },
+      { id: "r1", enabled: true, title: copy("Dup Release", "مكرر"), href: "/releases-sales/" },
+      { id: "r2", enabled: true, title: copy("Filtered Release", "مصفى"), href: "/releases-sales?brand=flexitol" },
+      { id: "port", enabled: true, title: copy("Port Link", "منفذ"), href: "https://curemedkw.com:8443/about" },
+    ],
+  };
+  doc.footer = {
+    ...doc.footer,
+    links: [
+      { id: "fa", enabled: true, title: copy("Company Info", "معلومات الشركة"), href: "https://curemedkw.com/about/" },
+    ],
+  };
+  const snapshot = JSON.stringify(doc);
+  const view = render(mountLanding(doc, "en", false));
+  const header = within(screen.getByRole("banner"));
+  expect(header.queryByRole("link", { name: "About Old" })).toBeNull();
+  expect(header.queryByRole("link", { name: "Contact Old" })).toBeNull();
+  expect(header.queryByRole("link", { name: "Dup Release" })).toBeNull();
+  expect(header.getAllByRole("link", { name: "Releases & Sales" })).toHaveLength(1);
+  expect(header.getByRole("link", { name: "Filtered Release" })).toHaveAttribute("href", "/releases-sales?brand=flexitol");
+  expect(header.getByRole("link", { name: "Port Link" })).toHaveAttribute("href", "https://curemedkw.com:8443/about");
+
+  const footer = within(screen.getByRole("contentinfo"));
+  expect(footer.getAllByRole("link").filter((l) => /\/about\/?$/i.test(l.getAttribute("href") ?? ""))).toHaveLength(1);
+  expect(footer.getByRole("link", { name: "Contact" })).toHaveAttribute("href", "/contact");
+  expect(JSON.stringify(doc)).toBe(snapshot);
+
+  // Empty custom links still render .release-link once when showMenu is true
+  doc.header = { ...doc.header, showMenu: true, links: [] };
+  view.rerender(mountLanding(doc, "en", false));
+  expect(within(screen.getByRole("banner")).getAllByRole("link", { name: "Releases & Sales" })).toHaveLength(1);
+
+  // showMenu: false stays hidden
+  doc.header = { ...doc.header, showMenu: false, links: [] };
+  view.rerender(mountLanding(doc, "en", false));
+  expect(within(screen.getByRole("banner")).queryByRole("link", { name: "Releases & Sales" })).toBeNull();
+});
+
+it("renders Offer badge inside .lb-product-copy outside media trigger for selected landing product cards (T027)", () => {
+  catalog.product.isOfferRelease = true;
+  const { container } = renderLanding("en", false);
+  const copyBlock = container.querySelector("#picks .lb-product-copy") as HTMLElement;
+  const mediaBtn = container.querySelector("#picks .lb-product-media") as HTMLElement;
+  expect(within(copyBlock).getByText("Offer")).toHaveClass("bg-red-700", "text-white");
+  expect(within(mediaBtn).queryByText("Offer")).toBeNull();
+  expect(copyBlock.firstElementChild).toHaveTextContent("Offer");
 });

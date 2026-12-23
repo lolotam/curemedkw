@@ -9,6 +9,7 @@ import { HelmetProvider } from "react-helmet-async";
 import { MemoryRouter, Route, Routes, useLocation } from "react-router-dom";
 import ProductDetail from "@/pages/ProductDetail";
 import CategoryPage from "@/pages/CategoryPage";
+import ReleasesSales from "@/pages/ReleasesSales";
 
 type Q<T> = { data?: T; isLoading: boolean; isError: boolean; isSuccess: boolean };
 const ok = <T,>(data: T): Q<T> => ({ data, isLoading: false, isError: false, isSuccess: true });
@@ -53,6 +54,7 @@ vi.mock("@/lib/db", () => ({
   useSiteSetting: (key: string) => key === "product_gallery_autoplay" ? state.autoplay : state.ecommerce,
   useCategoryBySlug: () => state.category,
   useProductsByCategory: () => ({ data: [baseProduct], isSuccess: true }),
+  useOfferReleaseProducts: () => ({ data: [{ ...baseProduct, isOfferRelease: true }], isPending: false, isError: false, isLoadingError: false, isSuccess: true, refetch: vi.fn() }),
   useCategories: () => ({ data: [] }),
   useBrandingLogo: () => ({ data: state.siteLogo, isLoading: false, isPending: false, isError: false }),
   useBrandingLogoRemoveBg: () => ({ data: state.removeBg, isLoading: false, isPending: false, isError: false }),
@@ -82,6 +84,7 @@ const baseProduct = {
   sku: "S1",
   featured: false,
   landingTheme: null,
+  isOfferRelease: false,
 };
 const openVis = { global: false, brands: { kapiva: false } };
 const openSales = ok<unknown>({ shoppingEnabled: true, addToCartEnabled: true, checkoutEnabled: true });
@@ -505,5 +508,81 @@ describe("BrandPage SEO", () => {
     const ld = JSON.parse(head().ld);
     expect(ld.brand?.name).toBe(BRANDS.kapiva.name);
     expect(ld.image).toEqual(["https://cdn.example.com/prod-a.jpg"]);
+  });
+});
+
+describe("Releases & Sales SEO & product badge / discount guards (T015 + T029)", () => {
+  it("updates localized title/meta on language switch and keeps canonical/og:image on /releases-sales", async () => {
+    const view = renderAt(
+      "/releases-sales",
+      <I18nPreview lang="en" setLang={() => {}}><ReleasesSales /></I18nPreview>,
+      "/releases-sales",
+    );
+    await waitFor(() => {
+      expect(head().canonical).toBe("https://curemedkw.com/releases-sales");
+      expect(document.head.querySelector('meta[property="og:image"]')?.getAttribute("content")).toBe("https://curemedkw.com/favicon.png");
+      expect(document.title).toContain("Releases & Sales");
+    });
+
+    view.rerender(
+      <HelmetProvider>
+        <MemoryRouter initialEntries={["/releases-sales"]}>
+          <Routes>
+            <Route path="/releases-sales" element={<I18nPreview lang="ar" setLang={() => {}}><ReleasesSales /></I18nPreview>} />
+          </Routes>
+        </MemoryRouter>
+      </HelmetProvider>,
+    );
+    await waitFor(() => expect(document.title).toContain("الجديد والعروض"));
+  });
+
+  it("keeps Product JSON-LD offer gating unchanged by isOfferRelease", async () => {
+    state.product = ok({ ...baseProduct, isOfferRelease: true });
+    state.ecommerce = ok({ shoppingEnabled: false });
+    visit(baseProduct.slug);
+    await waitFor(() => expect(head().ld).not.toBe(""));
+    expect(JSON.parse(head().ld)).not.toHaveProperty("offers");
+  });
+
+  it("renders Offer badge above DefaultGallery and suppresses -0% / invalid discounts", () => {
+    state.product = ok({
+      ...baseProduct,
+      isOfferRelease: true,
+      price: 10,
+      originalPrice: 10.01,
+    });
+    const { container } = visit(baseProduct.slug);
+    const badge = screen.getByText("Offer");
+    expect(badge).toHaveClass("bg-red-700", "text-white");
+    expect(container.textContent).not.toContain("-0%");
+    const galleryWrapper = container.querySelector(".aspect-square")?.parentElement;
+    expect(galleryWrapper?.firstElementChild?.contains(badge)).toBe(true);
+  });
+
+  it("renders Offer and Featured together above gold_landing glow wrapper and suppresses -0%", () => {
+    state.product = ok({
+      ...baseProduct,
+      brand: "kapiva",
+      landingTheme: "gold_landing",
+      landingAssets: {},
+      featured: true,
+      isOfferRelease: true,
+      price: 10,
+      originalPrice: 10.01,
+    });
+    const { container } = renderAt("/kapiva/product/rich-cream", <ProductDetail />, PRODUCT_ROUTE);
+    const overview = within(container.querySelector("#overview") as HTMLElement);
+    const offer = overview.getByText("Offer");
+    const featured = overview.getByText("Featured");
+    expect(offer).toHaveClass("bg-red-700", "text-white");
+    expect(offer.parentElement?.contains(featured)).toBe(true);
+    expect(container.textContent).not.toContain("-0%");
+  });
+
+  it("suppresses sticky mobile prices when hidden or price <= 0 in ProductDetail", () => {
+    state.product = ok({ ...baseProduct, isOfferRelease: true, price: 0, originalPrice: 10 });
+    const { container } = visit(baseProduct.slug);
+    expect(container.textContent).not.toContain("-100%");
+    expect(container.textContent).not.toContain("-0%");
   });
 });

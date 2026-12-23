@@ -1,4 +1,6 @@
 // @vitest-environment node
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { catalog, type Product, publicStore } from "../../server/catalog";
 import { render } from "../../server/render";
@@ -60,7 +62,8 @@ describe("Public HTML before JavaScript", () => {
     expect(xml).toContain("/categories/hand-care");
     expect(xml).not.toMatch(/private|empty|lovable|\/home|<loc>[^<]*\?/);
     const urls = Array.from(xml.matchAll(/<loc>(.*?)<\/loc>/g), m => m[1]);
-    expect(new Set(urls).size).toBe(15);
+    expect(new Set(urls).size).toBe(16);
+    expect(urls).toContain(site + "/releases-sales");
     for (const url of urls) {
       const result = await render(shell, new URL(url).pathname, store);
       expect(result.status).toBe(200);
@@ -148,5 +151,92 @@ describe("Public HTML before JavaScript", () => {
   it("rewrites legacy store buttons only", () => {
     expect(storefrontHref("https://curemedkw.lovable.app/home?source=ad#top")).toBe("/curemed?source=ad#top");
     expect(storefrontHref("https://example.com/home")).toBe("https://example.com/home");
+  });
+});
+
+describe("Releases & Sales SSR, catalog projection and nginx allowlist (T014)", () => {
+  it("normalizes is_offer_release strictly via === true and deduplicates by id in catalog()", () => {
+    const out = catalog(
+      [
+        { ...item, id: "p1", slug: "s1", is_offer_release: true },
+        { ...item, id: "p1", slug: "s1-dup", is_offer_release: false },
+        { ...item, id: "p2", slug: "s2", is_offer_release: "true" as unknown as boolean },
+        { ...item, id: "p3", slug: "s3" },
+      ],
+      [],
+      [],
+    );
+    expect(out.products.map((p) => p.id)).toEqual(["p1", "p2", "p3"]);
+    expect(out.products.map((p) => p.is_offer_release)).toEqual([true, false, false]);
+  });
+
+  it("retries ONCE with previous explicit projection on strict missing is_offer_release column error (HTTP 400)", async () => {
+    const urls: URL[] = [];
+    vi.stubGlobal("fetch", vi.fn(async (url: URL) => {
+      urls.push(new URL(url.toString()));
+      if (!url.pathname.endsWith("/products")) return Response.json([]);
+      if ((url.searchParams.get("select") ?? "").includes("is_offer_release")) {
+        return Response.json(
+          { code: "42703", message: "column products.is_offer_release does not exist" },
+          { status: 400 },
+        );
+      }
+      return Response.json([item], { headers: { "Content-Range": "0-0/1" } });
+    }));
+    const store = publicStore("https://catalog.example", "test");
+    const result = await store.catalog();
+    expect(result.products).toHaveLength(1);
+    expect(result.products[0].is_offer_release).toBe(false);
+    const productUrls = urls.filter((u) => u.pathname.endsWith("/products"));
+    expect(productUrls).toHaveLength(2);
+    expect(productUrls[0].searchParams.get("select")).toContain("is_offer_release");
+    expect(productUrls[1].searchParams.get("select")).not.toContain("is_offer_release");
+  });
+
+  it.each([
+    [403, { code: "42501", message: "permission denied for table products" }],
+    [400, { code: "42703", message: "column products.other_col does not exist" }],
+    [400, { code: "PGRST204", message: "Could not find the 'is_offer_release' column of 'orders' in the schema cache" }],
+    [503, { message: "service unavailable" }],
+  ])("never downgrades non-matching product read errors (%s %o)", async (status, body) => {
+    const fetcher = vi.fn(async (url: URL) => {
+      if (!url.pathname.endsWith("/products")) return Response.json([]);
+      return Response.json(body, { status });
+    });
+    vi.stubGlobal("fetch", fetcher);
+    const store = publicStore("https://catalog.example", "test");
+    await expect(store.catalog()).rejects.toThrow();
+  });
+
+  it("renders bilingual /releases-sales HTML (populated & empty), redirects trailing slash, and links from /curemed nav", async () => {
+    const selected = { ...item, is_offer_release: true };
+    const populated = await render(shell, "/releases-sales", fixture([selected]));
+    expect(populated.status).toBe(200);
+    expect(populated.body.match(/<h1\b/g)).toHaveLength(1);
+    expect(populated.body).toContain('lang="en"');
+    expect(populated.body).toContain('lang="ar"');
+    expect(populated.body).toContain('rel="canonical" href="' + site + '/releases-sales"');
+    expect(populated.body).toContain('property="og:image" content="' + site + '/favicon.png"');
+    expect(populated.body).toContain(current);
+    expect(populated.body).not.toMatch(/12\.345|"offers"|<\/script><b>/);
+
+    const empty = await render(shell, "/releases-sales", fixture([{ ...item, is_offer_release: false }]));
+    expect(empty.status).toBe(200);
+    expect(empty.body).not.toContain(current);
+    expect(empty.body).toContain('href="/curemed"');
+
+    const slash = await render(shell, "/releases-sales/", fixture([selected]));
+    expect(slash.location).toBe(site + "/releases-sales");
+
+    const home = await render(shell, "/curemed", fixture([selected]));
+    expect(home.body).toMatch(/<nav\b[^>]*>[\s\S]*href="\/releases-sales"[\s\S]*<\/nav>/);
+  });
+
+  it("includes releases-sales in nginx.conf public allowlist without exposing private routes", () => {
+    const conf = readFileSync(resolve(process.cwd(), "nginx.conf"), "utf-8");
+    const match = conf.match(/location\s+~\s+\^\/\(\?:[\s\S]*?\)\s*\{/);
+    expect(match).not.toBeNull();
+    expect(match![0]).toContain("releases-sales");
+    expect(match![0]).not.toMatch(/\b(admin|account|checkout)\b/);
   });
 });

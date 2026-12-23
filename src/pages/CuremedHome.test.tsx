@@ -1,9 +1,9 @@
 ﻿import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { act, cleanup, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { Link, MemoryRouter } from "react-router-dom";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { BRAND_LIST } from "@/lib/brands";
-import type { BrandKey } from "@/lib/db";
+import type { BrandKey, Product } from "@/lib/db";
 import { I18nPreview } from "@/lib/i18n";
 import { getBrandLogo } from "@/lib/placeholder";
 import { getPublished } from "@/lib/landingStore";
@@ -13,19 +13,24 @@ import CuremedHome from "./CuremedHome";
 
 const cardLogos = vi.hoisted(() => ({
   byBrand: {} as Partial<Record<BrandKey, string>>,
+  featured: [] as Product[],
+  visibility: { global: false, brands: {} as Record<string, boolean> } as { global: boolean; brands: Record<string, boolean> } | undefined,
+  canAddToCart: true,
+  add: vi.fn(),
 }));
 
 vi.mock("@/lib/landingStore", () => ({ getPublished: vi.fn() }));
 vi.mock("@/lib/db", () => ({
   DEFAULT_PRODUCT_CARD_HOVER: {},
-  useFeaturedProducts: () => ({ data: [] }),
+  useFeaturedProducts: () => ({ data: cardLogos.featured }),
   useBrandingBrandCardLogo: (key: BrandKey) => ({ data: cardLogos.byBrand[key] }),
   useFeaturedGlassOpacity: () => ({}),
   useProductCardHover: () => ({}),
+  usePriceVisibility: () => ({ data: cardLogos.visibility }),
   useSiteSetting: () => ({}),
-  useEcommerceGates: () => ({}),
+  useEcommerceGates: () => ({ canAddToCart: cardLogos.canAddToCart }),
 }));
-vi.mock("@/lib/cart", () => ({ useCart: () => ({}) }));
+vi.mock("@/lib/cart", () => ({ useCart: () => ({ add: cardLogos.add }) }));
 vi.mock("@/components/landing/LandingPage", () => ({
   LandingPage: () => {
     useRevealStorefront(true);
@@ -54,6 +59,10 @@ vi.mock("@/components/site/AutoScrollMarquee", () => ({
 const published = vi.mocked(getPublished);
 beforeEach(() => {
   cardLogos.byBrand = {};
+  cardLogos.featured = [];
+  cardLogos.visibility = { global: false, brands: {} };
+  cardLogos.canAddToCart = true;
+  cardLogos.add.mockClear();
 });
 afterEach(() => {
   cleanup();
@@ -164,4 +173,87 @@ it.each(["en", "ar"] as const)("renders all 8 original BrandTile partners with c
     expect(clone).toHaveAttribute("aria-hidden", "true");
     expect(clone).toHaveAttribute("tabindex", "-1");
   }
+});
+
+const featuredFixture = (overrides: Partial<Product> = {}): Product => ({
+  id: "feat-1",
+  slug: "feat-1",
+  brand: "flexitol",
+  name: "Featured Balm",
+  nameAr: "بلسم مميز",
+  category: "Skin",
+  categoryAr: "بشرة",
+  categoryId: null,
+  categoryIds: [],
+  price: 8,
+  originalPrice: 10,
+  shortDescription: "",
+  shortDescriptionAr: "",
+  longDescription: "",
+  longDescriptionAr: "",
+  mainImage: "/feat.png",
+  gallery: [],
+  ingredients: [],
+  ingredientsAr: [],
+  benefits: [],
+  benefitsAr: [],
+  usage: "",
+  usageAr: "",
+  size: "50ml",
+  sku: "F-1",
+  stockStatus: "in_stock",
+  featured: true,
+  tags: [],
+  sourceUrl: "",
+  createdAt: "",
+  updatedAt: "",
+  landingTheme: "",
+  landingAssets: {},
+  isOfferRelease: true,
+  ...overrides,
+});
+
+it("renders FeaturedGlassCard Offer badge, guards hidden prices, -0%, sold-out stock/add, and keeps clone controls non-focusable (T028)", async () => {
+  published.mockResolvedValue(null);
+  cardLogos.visibility = { global: true, brands: {} };
+  cardLogos.featured = [
+    featuredFixture({ id: "feat-sold", slug: "feat-sold", name: "Sold Out Balm", stockStatus: "out_of_stock", isOfferRelease: true, price: 8, originalPrice: 10 }),
+  ];
+
+  renderHome();
+  const soldCard = (await screen.findAllByRole("link", { name: /Sold Out Balm/ }))[0];
+  expect(within(soldCard).getByText("Offer")).toHaveClass("bg-red-700", "text-white");
+  expect(within(soldCard).getByText("Contact us")).toBeVisible();
+  expect(within(soldCard).getByText("Out of Stock")).toBeVisible();
+  expect(within(soldCard).queryByText(/8\.000/)).toBeNull();
+  expect(within(soldCard).queryByText("-20%")).toBeNull();
+  expect(within(soldCard).queryByRole("button", { name: /add to cart/i })).toBeNull();
+
+  cleanup();
+  cardLogos.visibility = { global: false, brands: {} };
+  cardLogos.featured = [
+    featuredFixture({ id: "feat-zero", slug: "feat-zero", name: "Zero Price Balm", price: 0, originalPrice: 10, isOfferRelease: true }),
+  ];
+  renderHome();
+  const zeroCard = (await screen.findAllByRole("link", { name: /Zero Price Balm/ }))[0];
+  expect(within(zeroCard).getByText("Offer")).toBeVisible();
+  expect(within(zeroCard).queryByText("-100%")).toBeNull();
+  expect(within(zeroCard).queryByText("-0%")).toBeNull();
+
+  cleanup();
+  cardLogos.featured = [
+    featuredFixture({ id: "feat-open", slug: "feat-open", name: "Open Balm", price: 8, originalPrice: 10, isOfferRelease: true }),
+  ];
+  const { container } = renderHome();
+  const allOpenCards = [...container.querySelectorAll('a[href="/flexitol/product/feat-open"]')];
+  expect(allOpenCards.length).toBeGreaterThanOrEqual(2);
+  const clone = allOpenCards.find((el) => el.getAttribute("aria-hidden") === "true")!;
+  expect(clone).toHaveAttribute("tabindex", "-1");
+  const cloneBtn = clone.querySelector("button");
+  if (cloneBtn) expect(cloneBtn).toHaveAttribute("tabindex", "-1");
+
+  const primary = allOpenCards.find((el) => el.getAttribute("aria-hidden") !== "true")!;
+  const addBtn = within(primary as HTMLElement).getByRole("button", { name: /add to cart/i });
+  fireEvent.click(addBtn);
+  expect(cardLogos.add).toHaveBeenCalledOnce();
 });

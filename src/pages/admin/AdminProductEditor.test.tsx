@@ -7,6 +7,7 @@ import type { Product } from "@/lib/db";
 import AdminProductEditor from "./AdminProductEditor";
 
 const mocks = vi.hoisted(() => ({
+  lang: "en" as "en" | "ar",
   useProduct: vi.fn(),
   create: vi.fn(),
   update: vi.fn(),
@@ -30,7 +31,7 @@ vi.mock("@/lib/db", () => ({
 }));
 vi.mock("@/integrations/supabase/clientRuntime", () => ({ supabase: { functions: { invoke: mocks.invoke } } }));
 vi.mock("@/lib/auth", () => ({ useAuth: () => ({ user: { id: "test-admin" } }) }));
-vi.mock("@/lib/i18n", () => ({ useI18n: () => ({ lang: "en" }) }));
+vi.mock("@/lib/i18n", () => ({ useI18n: () => ({ lang: mocks.lang }) }));
 vi.mock("@/lib/logs", () => ({ logOperation: vi.fn() }));
 vi.mock("@/lib/landingStore", () => ({ uploadLandingMedia: vi.fn() }));
 vi.mock("@/components/admin/ProductImportFromUrl", () => ({ ProductImportFromUrl: () => null }));
@@ -48,7 +49,7 @@ const product: Product = {
   shortDescription: "", longDescription: "", shortDescriptionAr: "", longDescriptionAr: "",
   mainImage, gallery: [savedImage], ingredients: [], ingredientsAr: [], benefits: [], benefitsAr: [], usage: "", usageAr: "",
   size: "", sku: "SKU-1", stockStatus: "in_stock", featured: false, tags: [], sourceUrl: "",
-  createdAt: "", updatedAt: "", landingTheme: "", landingAssets: {},
+  createdAt: "", updatedAt: "", landingTheme: "", landingAssets: {}, isOfferRelease: false,
 };
 const otherProduct = { ...product, id: "other-id", slug: "other-product", mainImage: manualImage, gallery: [] };
 const outputs = ["https://images.example.test/result-1.png", "https://images.example.test/result-2.png"];
@@ -113,6 +114,7 @@ beforeEach(() => {
     unobserve() {}
     disconnect() {}
   });
+  mocks.lang = "en";
   localStorage.clear();
   sessionStorage.clear();
   vi.resetAllMocks();
@@ -658,5 +660,128 @@ describe("product editor landing style", () => {
       id: flexitolStyle.id,
       patch: expect.objectContaining({ brand: "kapiva", landingTheme: "" }),
     }));
+  });
+});
+
+describe("Releases & Sales (offer release) switch", () => {
+  const offerSwitch = () => document.getElementById("is-offer-release") as HTMLElement;
+
+  it.each([
+    ["en", "Releases & Sales", "Adds this product to"],
+    ["ar", "الجديد والعروض", "يضيف المنتج إلى"],
+  ] as const)("renders labeled switch #is-offer-release beside featured with localized help and bdi path (%s)", (lang, label, helpSnippet) => {
+    mocks.lang = lang;
+    renderEditor();
+    const sw = offerSwitch();
+    expect(sw).toBeInTheDocument();
+    expect(sw).toHaveAttribute("role", "switch");
+    expect(screen.getByLabelText(label)).toBe(sw);
+    const descId = sw.getAttribute("aria-describedby");
+    expect(descId).toBeTruthy();
+    const help = document.getElementById(descId!)!;
+    expect(help).toHaveTextContent(helpSnippet);
+    const bdi = help.querySelector('bdi[dir="ltr"]');
+    expect(bdi).toHaveTextContent("/releases-sales");
+  });
+
+  it("disables #is-offer-release while !hydrated (loading)", () => {
+    mocks.useProduct.mockReturnValue({ data: undefined, isLoading: true });
+    renderEditor();
+    const sw = document.getElementById("is-offer-release");
+    if (sw) expect(sw).toBeDisabled();
+    else expect(screen.queryByRole("switch", { name: "Releases & Sales" })).toBeNull();
+  });
+
+  it("creates a new product with explicit isOfferRelease off and on", async () => {
+    mocks.create.mockResolvedValueOnce({ ...product, isOfferRelease: false });
+    const first = renderEditor("new");
+    expect(offerSwitch()).not.toBeChecked();
+    edit("Name *", product.name);
+    edit("SKU *", product.sku);
+    click("Save");
+    await waitFor(() => expect(mocks.create).toHaveBeenCalledWith(expect.objectContaining({ isOfferRelease: false })));
+    first.unmount();
+
+    localStorage.clear();
+    mocks.create.mockResolvedValueOnce({ ...product, isOfferRelease: true });
+    renderEditor("new");
+    fireEvent.click(offerSwitch());
+    expect(offerSwitch()).toBeChecked();
+    edit("Name *", product.name);
+    edit("SKU *", product.sku);
+    click("Save");
+    await waitFor(() => expect(mocks.create).toHaveBeenCalledWith(expect.objectContaining({ isOfferRelease: true })));
+  });
+
+  it("toggles on->off and off->on, preserves price/featured/categories/tags, and clears offerReleaseEdit on save and discard", async () => {
+    mocks.useProduct.mockReturnValue({
+      data: { ...product, price: 7.5, featured: true, categoryIds: ["c1"], tags: ["new"], isOfferRelease: true },
+    });
+    renderEditor();
+    expect(offerSwitch()).toBeChecked();
+    fireEvent.click(offerSwitch());
+    expect(offerSwitch()).not.toBeChecked();
+    expect(draft().offerReleaseEdit).toBe(false);
+    click("Discard draft");
+    expect(draft()).toBeNull();
+    expect(offerSwitch()).toBeChecked();
+
+    fireEvent.click(offerSwitch());
+    expect(draft().offerReleaseEdit).toBe(false);
+    click("Save");
+    await waitFor(() => expect(mocks.update).toHaveBeenCalledWith({
+      id: product.id,
+      patch: expect.objectContaining({ isOfferRelease: false, price: 7.5, featured: true, categoryIds: ["c1"], tags: ["new"] }),
+    }));
+    await waitFor(() => expect(draft()).toBeNull());
+  });
+
+  it("does not let a legacy draft without offerReleaseEdit clobber a newer saved isOfferRelease: true", async () => {
+    localStorage.setItem("lov:product-draft:" + product.slug, JSON.stringify({
+      ...product, name: "Legacy edit", isOfferRelease: false,
+    }));
+    mocks.useProduct.mockReturnValue({ data: { ...product, isOfferRelease: true } });
+    renderEditor();
+    expect(offerSwitch()).toBeChecked();
+    click("Save");
+    await waitFor(() => expect(mocks.update).toHaveBeenCalledOnce());
+    expect(mocks.update.mock.calls[0][0].patch).not.toHaveProperty("isOfferRelease");
+  });
+
+  it("keeps intentional offerReleaseEdit across unrelated edits and preserves retryUpdatedAt on PRODUCT_SYNC_FAILED", async () => {
+    const committedAt = "2026-12-23T08:01:00Z";
+    mocks.update.mockRejectedValueOnce({ code: "PRODUCT_SYNC_FAILED", committedAt, message: "sync failed" });
+    renderEditor();
+    fireEvent.click(offerSwitch());
+    edit("Name *", "Renamed with offer");
+    expect(draft().offerReleaseEdit).toBe(true);
+    click("Save");
+    await waitFor(() => expect(draft().retryUpdatedAt).toBe(committedAt));
+    expect(mocks.errorToast).toHaveBeenCalledWith(
+      "Product saved, but category or tag sync failed. Save again to retry.",
+    );
+    expect(draft().offerReleaseEdit).toBe(true);
+    click("Save");
+    await waitFor(() => expect(draft()).toBeNull());
+    expect(mocks.update.mock.calls[1][0].expectedUpdatedAt).toBe(committedAt);
+  });
+
+  it.each([
+    ["en", { code: "42703", message: "column products.is_offer_release does not exist" }, "The collection setting is unavailable. Your changes were not saved."],
+    ["ar", { code: "PGRST204", message: "Could not find the 'is_offer_release' column of 'products' in the schema cache" }, "إعداد المجموعة غير متاح. لم تُحفظ التغييرات."],
+    ["en", { code: "42501", message: "SECRET_DB_DETAIL permission denied" }, "Could not save this product. Review your changes and try again."],
+    ["ar", { code: "500", message: "SECRET_DB_DETAIL internal failure" }, "تعذّر حفظ المنتج. راجع التغييرات وحاول مرة أخرى."],
+  ] as const)("shows safe translated error without raw DB text on %s failure (%o)", async (lang, error, expectedMessage) => {
+    mocks.lang = lang;
+    mocks.update.mockRejectedValueOnce(error);
+    renderEditor();
+    fireEvent.click(offerSwitch());
+    click("Save");
+    await waitFor(() => expect(mocks.errorToast).toHaveBeenCalledWith(expectedMessage));
+    const shown = mocks.errorToast.mock.calls.flat().join(" ");
+    expect(shown).not.toContain("Save failed:");
+    expect(shown).not.toContain("SECRET_DB_DETAIL");
+    expect(draft().offerReleaseEdit).toBe(true);
+    expect(mocks.invoke).not.toHaveBeenCalled();
   });
 });

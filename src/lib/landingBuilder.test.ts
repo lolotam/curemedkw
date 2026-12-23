@@ -79,4 +79,30 @@ describe("landing document", () => {
     expect(findLandingProduct("https://example.com/flexitol/product/heel-balm", [product])).toBeUndefined();
     expect(findLandingProduct("/kapiva/product/heel-balm", [product])).toBeUndefined();
   });
+
+  it("omits /about and /contact from createLandingDocument() default header links while preserving persisted documents", () => {
+    const draft = createLandingDocument();
+    const headerHrefs = draft.header.links.map((l) => l.href);
+    expect(headerHrefs).not.toContain("/about");
+    expect(headerHrefs).not.toContain("/contact");
+
+    // Legacy published document remains unmutated when parsed
+    const legacy = {
+      ...draft,
+      header: {
+        ...draft.header,
+        links: [
+          { id: "old-about", enabled: true, title: copy("About", "من نحن"), href: "https://curemedkw.com/about/" },
+          { id: "old-contact", enabled: true, title: copy("Contact", "تواصل"), href: "/contact?ref=nav#top" },
+          { id: "custom", enabled: true, title: copy("Tips", "نصائح"), href: "/categories/skin-care" },
+        ],
+      },
+    };
+    const parsed = readLandingDocument(JSON.parse(JSON.stringify(legacy)));
+    expect(parsed?.header.links.map((l) => l.href)).toEqual([
+      "https://curemedkw.com/about/",
+      "/contact?ref=nav#top",
+      "/categories/skin-care",
+    ]);
+  });
 });
