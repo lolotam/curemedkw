@@ -1,4 +1,4 @@
-import { localized, type LandingFooter } from "@/lib/landingBuilder";
+import { localized, matchLocalDestination, type LandingFooter } from "@/lib/landingBuilder";
 import { LandingAnchor } from "@/components/landing/LandingAnchor";
 import { useI18n } from "@/lib/i18n";
 import { BRAND_LIST, BRANDS } from "@/lib/brands";
@@ -101,11 +101,21 @@ export function SiteFooter({ brand = "curemed", landing, preview = false }: {
         <div>
           <h4 className="font-semibold mb-3 text-sm">{brandName}</h4>
           <ul className="space-y-2 text-sm text-muted-foreground">
-            {landing ? landing.links.filter((link) => link.enabled && link.href && localized(link.title, lang)).map((link) => (
-              <li key={link.id}><LandingAnchor href={link.href} preview={preview} className="hover:text-brand">
-                {localized(link.title, lang)}
-              </LandingAnchor></li>
-            )) : <>
+            {landing ? <>
+              {/* Saved documents stay untouched: local information links are
+                  suppressed at display time and re-supplied below, exactly once. */}
+              {landing.links.filter((link) => {
+                if (!link.enabled || !link.href || !localized(link.title, lang)) return false;
+                const kind = matchLocalDestination(link.href);
+                return kind !== "about" && kind !== "contact";
+              }).map((link) => (
+                <li key={link.id}><LandingAnchor href={link.href} preview={preview} className="hover:text-brand">
+                  {localized(link.title, lang)}
+                </LandingAnchor></li>
+              ))}
+              <li><LandingAnchor href="/about" preview={preview} className="hover:text-brand">{t("nav.about")}</LandingAnchor></li>
+              <li><LandingAnchor href="/contact" preview={preview} className="hover:text-brand">{t("nav.contact")}</LandingAnchor></li>
+            </> : <>
               <li><LandingAnchor href="/curemed" preview={preview} className="hover:text-brand">{t("nav.home")}</LandingAnchor></li>
               <li><LandingAnchor href="/about" preview={preview} className="hover:text-brand">{t("nav.about")}</LandingAnchor></li>
               <li><LandingAnchor href="/contact" preview={preview} className="hover:text-brand">{t("nav.contact")}</LandingAnchor></li>

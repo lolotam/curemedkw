@@ -452,3 +452,24 @@ All colors MUST be HSL.
     background-position: 0 0, 0 8px, 8px -8px, -8px 0px;
   }
 }
+
+/* ============ Releases & Sales header link (002-releases-and-sales) ============
+   One gentle two-second shadow cycle pair (0.5 Hz — far below any flashing
+   threshold), no scaling, no opacity change. Motion is a progressive
+   enhancement only: the label, icon, focus ring and contrast are static. */
+@keyframes release-glow {
+  0%, 100% { box-shadow: 0 0 0 0 rgba(185, 28, 28, 0); }
+  50% { box-shadow: 0 0 12px 3px rgba(185, 28, 28, 0.45); }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .release-link {
+    animation: release-glow 2s ease-in-out 2;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .release-link {
+    animation: none !important;
+  }
+}

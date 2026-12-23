@@ -15,6 +15,7 @@ import { AdminChannels, ChannelRedirect } from "@/components/admin/AdminChannels
 
 /* ---- Lazy-loaded pages ---- */
 const CuremedHome = lazy(() => import("./pages/CuremedHome"));
+const ReleasesSales = lazy(() => import("./pages/ReleasesSales"));
 const BrandPage = lazy(() => import("./pages/BrandPage"));
 const ProductDetail = lazy(() => import("./pages/ProductDetail"));
 const CategoryPage = lazy(() => import("./pages/CategoryPage"));
@@ -151,6 +152,8 @@ const router = createBrowserRouter(createRoutesFromElements(
     <Route path="/categories/:slug" element={<CategoryPage />} />
     <Route path="/category/:slug" element={<LegacyCategoryRedirect />} />
     <Route path="/terms-and-conditions" element={<Navigate to="/terms-of-service" replace />} />
+    {/* The collection route must win over the generic brand segment. */}
+    <Route path="/releases-sales" element={<ReleasesSales />} />
     <Route path="/:brand/product/:slug" element={<ProductDetail />} />
     <Route path="/:brand" element={<BrandPage />} />
     {/* Legacy WordPress URL redirects (preserve SEO signals) */}

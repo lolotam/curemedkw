@@ -8,6 +8,7 @@ import { ProductReviews } from "@/components/site/ProductReviews";
 import { ProductCard } from "@/components/site/ProductCard";
 import { AutoCarousel } from "@/components/site/AutoCarousel";
 import { StoreLogo } from "./StoreLogo";
+import { LocalizedOfferBadge } from "./OfferBadge";
 import { useScrollReveal } from "@/hooks/useScrollReveal";
 import { useI18n } from "@/lib/i18n";
 import { cn } from "@/lib/utils";
@@ -95,13 +96,16 @@ export function ProductLanding({
   const stock = STOCK_BADGE[product.stockStatus];
   const soldOut = product.stockStatus === "out_of_stock";
 
-  const hasDiscount = !priceHidden &&
-    !!product.originalPrice &&
-    product.originalPrice > product.price &&
-    product.price > 0;
+  // Unified savings guard, shared by the hero and the sticky mobile bar:
+  // finite, positive prices, original strictly above current, pct above zero.
+  const price = Number(product.price);
+  const originalPrice = product.originalPrice;
+  const hasDiscount = !priceHidden && Number.isFinite(price) && price > 0 &&
+    originalPrice != null && Number.isFinite(originalPrice) && originalPrice > price;
   const pct = hasDiscount
-    ? Math.round((1 - product.price / (product.originalPrice as number)) * 100)
+    ? Math.round((1 - price / originalPrice) * 100)
     : 0;
+  const showDiscount = hasDiscount && pct > 0;
 
   return (
     <div ref={rootRef} style={{ fontFamily: LANDING_FONT }} data-gold-brand={product.brand}>
@@ -153,6 +157,18 @@ export function ProductLanding({
         <div className="container relative grid grid-cols-1 lg:grid-cols-2 gap-10 lg:gap-16 items-center py-10 md:py-16 lg:py-20">
           {/* image */}
           <div className="reveal reveal-left order-2 lg:order-1" {...gallery.handlers}>
+            {/* Membership leads the image column, before the glow wrapper;
+                Featured moves into the same row, out of the image corners. */}
+            {(product.isOfferRelease === true || product.featured) && (
+              <div className="mb-2 flex flex-wrap items-center gap-2">
+                {product.isOfferRelease === true && <LocalizedOfferBadge />}
+                {product.featured && (
+                  <span className="inline-flex items-center gap-1.5 rounded-full bg-brand-secondary px-3 py-1 text-xs font-bold text-white shadow-md">
+                    <Star className="h-3.5 w-3.5 fill-current" /> {t("common.featured")}
+                  </span>
+                )}
+              </div>
+            )}
             <div className="relative">
               <div
                 aria-hidden
@@ -163,11 +179,6 @@ export function ProductLanding({
                 {gallery.src && <ImageZoom src={gallery.src} alt={name} onOpenChange={gallery.setZoomed} />}
                 {gallery.control}
               </div>
-              {product.featured && (
-                <span className="absolute top-4 ltr:left-4 rtl:right-4 inline-flex items-center gap-1.5 rounded-full bg-brand-secondary px-3 py-1 text-xs font-bold text-white shadow-md">
-                  <Star className="h-3.5 w-3.5 fill-current" /> {t("common.featured")}
-                </span>
-              )}
             </div>
             {gallery.list.length > 1 && (
               <div className="mt-4 flex gap-2.5 overflow-x-auto no-scrollbar">
@@ -228,11 +239,13 @@ export function ProductLanding({
                     {hasDiscount && (
                       <>
                         <span className="text-lg line-through text-muted-foreground">
-                          KD {(product.originalPrice as number).toFixed(2)}
+                          KD {originalPrice.toFixed(2)}
                         </span>
-                        <span className="inline-flex items-center rounded-full bg-brand-secondary px-2.5 py-0.5 text-xs font-bold text-white">
-                          -{pct}% {t("discount.off")}
-                        </span>
+                        {showDiscount && (
+                          <span className="inline-flex items-center rounded-full bg-brand-secondary px-2.5 py-0.5 text-xs font-bold text-white">
+                            -{pct}% {t("discount.off")}
+                          </span>
+                        )}
                       </>
                     )}
                   </div>
@@ -550,9 +563,9 @@ export function ProductLanding({
           ) : (
             <>
               <div className="flex flex-col leading-tight shrink-0">
-                {product.originalPrice && product.originalPrice > product.price && (
+                {hasDiscount && (
                   <span className="text-[10px] line-through text-muted-foreground">
-                    KD {product.originalPrice.toFixed(2)}
+                    KD {originalPrice.toFixed(2)}
                   </span>
                 )}
                 <span className={cn("text-base font-bold text-brand-secondary")}>

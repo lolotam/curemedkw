@@ -9,6 +9,7 @@ import { SiteLayout } from "@/components/site/SiteLayout";
 import { Seo } from "@/components/site/Seo";
 import { ProductCard } from "@/components/site/ProductCard";
 import { useProduct, useProductsByBrand, usePriceVisibility, useSiteSetting } from "@/lib/db";
+import { LocalizedOfferBadge } from "@/components/site/OfferBadge";
 import { ECOMMERCE_MODE_KEY } from "@/lib/ecommerceMode";
 import { absoluteUrl, buildProductJsonLd, canAdvertiseOffer, productCanonicalPath, productTitle } from "@/lib/siteSeo";
 import { BRANDS, slugToBrand } from "@/lib/brands";
@@ -228,7 +229,7 @@ export default function ProductDetail() {
         </div>
       </div>
       <section className="container py-6 md:py-16 grid grid-cols-1 lg:grid-cols-2 gap-6 lg:gap-16 pb-28 lg:pb-16">
-        <DefaultGallery key={product.id} images={images} name={name} autoplay={autoplay} />
+        <DefaultGallery key={product.id} images={images} name={name} autoplay={autoplay} offerRelease={product.isOfferRelease === true} />
         <div>
           <p className="text-xs font-semibold uppercase tracking-wider text-brand line-clamp-1">{meta.name} · {category}</p>
           <h1 className="mt-2 text-2xl sm:text-3xl md:text-4xl font-bold leading-tight">{name}</h1>
@@ -248,9 +249,16 @@ export default function ProductDetail() {
               </span>
             </div>
           ) : (() => {
-            const hasDiscount = !!product.originalPrice && product.originalPrice > product.price && product.price > 0;
-            const pct = hasDiscount ? Math.round((1 - product.price / (product.originalPrice as number)) * 100) : 0;
-            const save = hasDiscount ? ((product.originalPrice as number) - product.price) : 0;
+            // Unified savings guard, shared with the sticky mobile bar below:
+            // finite, positive prices only, original strictly above current,
+            // and a percentage that rounds above zero — never "-0%".
+            const price = Number(product.price);
+            const originalPrice = product.originalPrice;
+            const hasDiscount = Number.isFinite(price) && price > 0 &&
+              originalPrice != null && Number.isFinite(originalPrice) && originalPrice > price;
+            const pct = hasDiscount ? Math.round((1 - price / originalPrice) * 100) : 0;
+            const showDiscount = hasDiscount && pct > 0;
+            const save = hasDiscount ? (originalPrice - price) : 0;
             return (
               <div className="mt-6 space-y-2">
                 <div className="flex items-baseline gap-2 sm:gap-3 flex-wrap">
@@ -258,7 +266,9 @@ export default function ProductDetail() {
                     <>
                       <span className="text-3xl sm:text-4xl font-bold text-red-600">KD {product.price.toFixed(2)}</span>
                       <span className="text-base sm:text-xl line-through text-muted-foreground">KD {(product.originalPrice as number).toFixed(2)}</span>
-                      <span className="inline-flex items-center rounded-full bg-red-600 text-white px-2 sm:px-2.5 py-0.5 sm:py-1 text-[11px] sm:text-xs font-bold">-{pct}% {t("discount.off")}</span>
+                      {showDiscount && (
+                        <span className="inline-flex items-center rounded-full bg-red-600 text-white px-2 sm:px-2.5 py-0.5 sm:py-1 text-[11px] sm:text-xs font-bold">-{pct}% {t("discount.off")}</span>
+                      )}
                     </>
                   ) : (
                     <span className="text-3xl sm:text-4xl font-bold">KD {product.price.toFixed(2)}</span>
@@ -308,10 +318,21 @@ export default function ProductDetail() {
           ) : (
             <>
               <div className="flex flex-col leading-tight shrink-0">
-                {product.originalPrice && product.originalPrice > product.price && (
-                  <span className="text-[10px] line-through text-muted-foreground">KD {product.originalPrice.toFixed(2)}</span>
-                )}
-                <span className={cn("text-base font-bold", product.originalPrice && product.originalPrice > product.price ? "text-red-600" : "text-foreground")}>KD {product.price.toFixed(2)}</span>
+                {(() => {
+                  // Same unified guard as the main price block above.
+                  const price = Number(product.price);
+                  const originalPrice = product.originalPrice;
+                  const hasDiscount = Number.isFinite(price) && price > 0 &&
+                    originalPrice != null && Number.isFinite(originalPrice) && originalPrice > price;
+                  return (
+                    <>
+                      {hasDiscount && (
+                        <span className="text-[10px] line-through text-muted-foreground">KD {originalPrice.toFixed(2)}</span>
+                      )}
+                      <span className={cn("text-base font-bold", hasDiscount ? "text-red-600" : "text-foreground")}>KD {product.price.toFixed(2)}</span>
+                    </>
+                  );
+                })()}
               </div>
               <div className="flex-1">
                 <AddToCartButton product={product} fullWidth />
@@ -331,11 +352,20 @@ export default function ProductDetail() {
   );
 }
 
-function DefaultGallery({ images, name, autoplay }: { images: string[]; name: string; autoplay: boolean }) {
+function DefaultGallery({ images, name, autoplay, offerRelease }: {
+  images: string[]; name: string; autoplay: boolean; offerRelease: boolean;
+}) {
   const { lang } = useI18n();
   const gallery = useProductGallery(images, autoplay);
   return (
     <div {...gallery.handlers}>
+      {/* Collection membership leads the gallery, above the square image and
+          clear of the playback control pinned to its far end. */}
+      {offerRelease && (
+        <div className="mb-2 flex flex-wrap justify-start gap-2">
+          <LocalizedOfferBadge />
+        </div>
+      )}
       <div className="relative aspect-square rounded-2xl md:rounded-3xl overflow-hidden bg-brand-soft border border-border">
         {gallery.src && <ImageZoom src={gallery.src} alt={name} onOpenChange={gallery.setZoomed} />}
         {gallery.control}

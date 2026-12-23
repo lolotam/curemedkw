@@ -40,7 +40,8 @@
 .lb-nav-link { font-size: .9rem; font-weight: 650; padding: .35rem .2rem; }
 .lb-nav-link:hover { text-decoration: underline; text-underline-offset: .25em; }
 .lb-header-toggle, .lb-header-dropdown { display: none; }
-.lb-header-dropdown { padding: .5rem var(--lb-gutter); }
+/* Mobile dropdown scrolls in short viewports instead of clipping its links. */
+.lb-header-dropdown { padding: .5rem var(--lb-gutter); max-height: calc(100dvh - 4rem); overflow-y: auto; gap: .25rem; }
 .lb-header-dropdown .lb-nav-link { padding: .45rem 0; }
 [data-landing-header="stacked"] .lb-header-inner { display: grid; grid-template-columns: 1fr auto; }
 [data-landing-header="stacked"] .lb-header-actions { justify-self: end; }
@@ -175,8 +176,10 @@ video.lb-entry-media { object-fit: contain; }
 .lb-product-media { position: relative; width: 100%; aspect-ratio: 1.15; background: var(--lb-tint, hsl(var(--muted))); }
 .lb-product-media img { display: block; width: 100%; height: 100%; object-fit: contain; transition: transform .25s; }
 .lb-product-media:hover img { transform: scale(1.04); }
-.lb-stock { position: absolute; inset: auto auto .5rem .5rem; background: #703028; color: white; padding: .2rem .45rem; border-radius: .4rem; font-size: .75rem; }
+.lb-stock { position: absolute; inset-block-end: .5rem; inset-inline-start: .5rem; background: #703028; color: white; padding: .2rem .45rem; border-radius: .4rem; font-size: .75rem; }
 .lb-product-copy { display: flex; flex-direction: column; align-items: start; padding: .85rem; gap: .25rem; flex: 1; }
+/* Offer badge leads the copy block, hug its own content (002-releases-and-sales). */
+.lb-product-copy > .lb-offer { align-self: flex-start; }
 .lb-product-copy small, .lb-quick-grid small { font-weight: 650; color: var(--lb-muted, hsl(var(--muted-foreground))); }
 .lb-product h3 { font-weight: 700; font-size: .96rem; line-height: 1.25; overflow-wrap: anywhere; margin-bottom: .5rem; }
 .lb-price { font-size: .9rem; font-weight: 700; }

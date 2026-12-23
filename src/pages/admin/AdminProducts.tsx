@@ -4,6 +4,7 @@ import { Link, useSearchParams } from "react-router-dom";
 import { Plus, Package, Search, Star, Trash2, Pencil, Loader2, ExternalLink, ChevronDown, Check, ArrowUp, ArrowDown, ArrowUpDown, X } from "lucide-react";
 import { AdminPageHeader } from "@/components/admin/AdminPageHeader";
 import { AdminResultsPagination } from "@/components/admin/AdminResultsPagination";
+import { OfferBadge } from "@/components/site/OfferBadge";
 import { useAdminResultsPage } from "@/hooks/useAdminResultsPage";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -465,6 +466,7 @@ export default function AdminProducts() {
                           <p className="truncate text-xs text-muted-foreground" title={p.sku} dir="auto">{p.sku}</p>
                         </div>
                       </Link>
+                      {p.isOfferRelease === true && <OfferBadge label={tr("Offer")} />}
                     </div>
                   </td>
                   <td role="cell" className="px-2 py-2.5 align-middle">

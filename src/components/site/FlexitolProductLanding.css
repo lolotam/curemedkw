@@ -197,6 +197,17 @@
 
 /* ---------- Buy row ---------- */
 
+/* Collection membership badge leads the shared buy slot (002-releases-and-sales). */
+.fx-shop .fx-offer {
+  display: flex;
+  justify-content: flex-start;
+  margin-block: .5rem;
+}
+
+.fx-shop .fx-offer + .fx-buy {
+  margin-top: .75rem;
+}
+
 .fx-shop .fx-buy {
   display: flex;
   flex-wrap: wrap;
