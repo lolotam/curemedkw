@@ -19,6 +19,9 @@
 -- No tax, no cash on delivery, no weight charge and no distant-area
 -- surcharge exists.
 BEGIN;
+-- Bounded: an interrupted apply never holds the migration lock forever.
+SET LOCAL lock_timeout = '5s';
+SET LOCAL statement_timeout = '30s';
 SELECT pg_advisory_xact_lock(20261223,1);
 
 -- ---------------------------------------------------------------------------
@@ -37,8 +40,49 @@ ALTER TABLE public.orders
   ADD COLUMN IF NOT EXISTS delivery_speed text,
   ADD COLUMN IF NOT EXISTS shipping_policy_snapshot jsonb;
 
+-- On re-apply the three columns have to be exactly the ones this migration
+-- defines: another type, default or nullability means an incompatible
+-- history, and the apply aborts instead of guessing.
+DO $do$
+BEGIN
+  IF NOT EXISTS (
+    SELECT 1
+    FROM pg_catalog.pg_attribute a
+    LEFT JOIN pg_catalog.pg_attrdef d ON d.adrelid=a.attrelid AND d.adnum=a.attnum
+    WHERE a.attrelid='public.orders'::regclass
+      AND a.attname='delivery_fee' AND NOT a.attisdropped
+      AND format_type(a.atttypid,a.atttypmod)='numeric(10,3)'
+      AND a.attnotnull
+      AND pg_get_expr(d.adbin,d.adrelid)='0'
+  ) THEN
+    RAISE EXCEPTION 'shipping_fee_modes: incompatible existing column delivery_fee (expected numeric(10,3) NOT NULL DEFAULT 0)';
+  END IF;
+  IF NOT EXISTS (
+    SELECT 1 FROM pg_catalog.pg_attribute a
+    WHERE a.attrelid='public.orders'::regclass
+      AND a.attname='delivery_speed' AND NOT a.attisdropped
+      AND format_type(a.atttypid,a.atttypmod)='text'
+      AND NOT a.attnotnull
+  ) THEN
+    RAISE EXCEPTION 'shipping_fee_modes: incompatible existing column delivery_speed (expected nullable text)';
+  END IF;
+  IF NOT EXISTS (
+    SELECT 1 FROM pg_catalog.pg_attribute a
+    WHERE a.attrelid='public.orders'::regclass
+      AND a.attname='shipping_policy_snapshot' AND NOT a.attisdropped
+      AND format_type(a.atttypid,a.atttypmod)='jsonb'
+      AND NOT a.attnotnull
+  ) THEN
+    RAISE EXCEPTION 'shipping_fee_modes: incompatible existing column shipping_policy_snapshot (expected nullable jsonb)';
+  END IF;
+END
+$do$;
+
 -- Two shapes and nothing else. The constraint is NOT VALID so a scan of the
--- history is not needed here; it is enforced on every new write.
+-- history is not needed here; it is enforced on every new write. A v2 shape
+-- is also refused when its policy object is incomplete, its area is blank or
+-- its accepted instant is not a UTC ISO-8601 string, so a half-written
+-- snapshot never even reaches the frozen-order validator.
 DO $do$
 BEGIN
   IF NOT EXISTS (SELECT 1 FROM pg_catalog.pg_constraint
@@ -59,11 +103,15 @@ BEGIN
         AND shipping_policy_snapshot IS NOT NULL
         AND shipping_policy_snapshot ?& ARRAY['version','policy','area','far','acceptedAt']
         AND jsonb_typeof(shipping_policy_snapshot->'version') = 'number'
-        AND (shipping_policy_snapshot->>'version') ~ '^[1-9][0-9]{0,8}$'
+        AND (shipping_policy_snapshot->>'version') = '1'
         AND jsonb_typeof(shipping_policy_snapshot->'policy') = 'object'
+        AND shipping_policy_snapshot->'policy' ?& ARRAY['mode','freeThresholdKwd','sameDayEnabled','sameDayCutoffTime','sameDayDays']
+        AND shipping_policy_snapshot->'policy'->>'mode' IN ('free_all','paid','free_above_threshold')
         AND jsonb_typeof(shipping_policy_snapshot->'area') = 'string'
+        AND length(btrim(shipping_policy_snapshot->>'area'))>0
         AND jsonb_typeof(shipping_policy_snapshot->'far') = 'boolean'
         AND jsonb_typeof(shipping_policy_snapshot->'acceptedAt') = 'string'
+        AND (shipping_policy_snapshot->>'acceptedAt') ~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\.[0-9]{1,6})?Z$'
         AND subtotal IS NOT NULL
         AND discount_amount IS NOT NULL
         AND total IS NOT NULL
@@ -73,6 +121,13 @@ BEGIN
         AND total > 0
       )
     ) NOT VALID;
+  END IF;
+  -- A constraint left over from an earlier shape of this file is refused: the
+  -- tightened one is the only compatible definition.
+  IF EXISTS (SELECT 1 FROM pg_catalog.pg_constraint
+    WHERE conname='orders_shipping_shape_check' AND conrelid='public.orders'::regclass
+      AND pg_get_constraintdef(oid) NOT LIKE '%acceptedAt%') THEN
+    RAISE EXCEPTION 'shipping_fee_modes: incompatible existing orders_shipping_shape_check';
   END IF;
 END
 $do$;
@@ -236,9 +291,12 @@ $fn$;
 
 -- The validation trigger. It runs before the write, it validates only the
 -- one key, and it takes no lock: a save that has to wait for a checkout
--- would make the storefront wait for a shopper.
+-- would make the storefront wait for a shopper. It is SECURITY DEFINER with
+-- a fixed search path so an admin write under `authenticated` reaches the
+-- strict parser, which no client role may call directly.
 CREATE OR REPLACE FUNCTION private.site_settings_shipping_policy_validate()
-RETURNS trigger LANGUAGE plpgsql SET search_path=pg_catalog,public,private,pg_temp AS $fn$
+RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER
+SET search_path=pg_catalog,public,private,pg_temp AS $fn$
 BEGIN
   IF NEW.key='shipping_policy' THEN
     NEW.value:=private.shipping_policy_canonical(NEW.value);
@@ -255,9 +313,11 @@ CREATE TRIGGER site_settings_shipping_policy_validate
 -- The serialization trigger. It runs after the write and it only takes the
 -- exclusive advisory lock that a checkout reads under. The row lock is
 -- always taken before it, so a conflicting write waits for the row and never
--- for the other way round.
+-- for the other way round. SECURITY DEFINER keeps the lock path identical
+-- for every writer, admin or service, under any role.
 CREATE OR REPLACE FUNCTION private.site_settings_shipping_policy_lock()
-RETURNS trigger LANGUAGE plpgsql SET search_path=pg_catalog,public,private,pg_temp AS $fn$
+RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER
+SET search_path=pg_catalog,public,private,pg_temp AS $fn$
 BEGIN
   IF TG_OP='INSERT' THEN
     IF NEW.key='shipping_policy' THEN
@@ -1014,6 +1074,37 @@ BEGIN
   RETURN v_result;
 END
 $fn$;
+
+-- The one quote_changed builder. Both fresh creation and replay supersession
+-- answer through it, so the two shapes cannot drift: the recalculated items
+-- and amounts of the delta, then — for a v2 request only — the SQL-derived
+-- delivery proposal with an explicit coupon_invalid boolean, and the
+-- fee-inclusive total last, overriding the helper's net-only total. p_order
+-- is NULL on the fresh path (nothing exists yet) and the stored order on the
+-- replay path, which keeps the existing order fields on that answer.
+CREATE OR REPLACE FUNCTION private.checkout_quote_changed(
+  p_order public.orders,p_priced jsonb,p_subtotal numeric,p_discount numeric,p_reason text,
+  p_coupon_invalid boolean,p_is_v2 boolean,p_policy jsonb,p_speed text,p_fee bigint,
+  p_area text,p_server_time text,p_total_fils bigint)
+RETURNS jsonb LANGUAGE plpgsql STABLE SET search_path=pg_catalog,pg_temp AS $fn$
+DECLARE v_delta jsonb; v_result jsonb;
+BEGIN
+  v_delta:=private.checkout_quote_delta(p_priced,p_subtotal,p_discount,p_reason);
+  IF p_order.id IS NULL THEN
+    v_result:=v_delta;
+  ELSE
+    v_result:=private.checkout_order_result('quote_changed',p_order,p_reason)
+      ||jsonb_build_object('subtotal_millis',(p_subtotal*1000)::bigint,
+        'discount_millis',(p_discount*1000)::bigint,'items',v_delta->'items');
+  END IF;
+  IF p_is_v2 THEN
+    v_result:=v_result||jsonb_build_object('coupon_invalid',coalesce(p_coupon_invalid,false),
+      'delivery_speed',p_speed,'delivery_fee_millis',p_fee,'shipping_area',p_area,
+      'shipping_policy',p_policy,'server_time',p_server_time);
+  END IF;
+  RETURN v_result||jsonb_build_object('total_millis',p_total_fils);
+END
+$fn$;
 -- ---------------------------------------------------------------------------
 -- 5. The offer that is on the table now
 -- ---------------------------------------------------------------------------
@@ -1072,7 +1163,7 @@ DECLARE
   v_field text; v_limit integer;
   v_subtotal numeric; v_discount numeric:=0; v_total numeric;
   v_session private.checkout_sessions; v_order public.orders; v_prev public.orders;
-  v_stale_orders uuid[]; v_reason text;
+  v_stale_orders uuid[]; v_stale_id uuid; v_reason text;
   -- The delivery offer of a v2 request.
   v_is_v2 boolean:=false;
   v_exp_policy jsonb; v_exp_area text; v_exp_speed text; v_exp_fee bigint:=0;
@@ -1220,6 +1311,12 @@ BEGIN
       AND (v_token_hash IS NULL OR v_order.payment_session_token_hash IS DISTINCT FROM v_token_hash)) THEN
       RAISE EXCEPTION USING ERRCODE='42501',MESSAGE='checkout_key_conflict';
     END IF;
+    -- The session is read again under the order lock, in the one lock order
+    -- every path here follows (order, then session, then attempts). A
+    -- supersession that committed in between is never answered with the
+    -- stale row: an old copy saying otherwise cannot produce a reused reply.
+    SELECT * INTO v_session FROM private.checkout_sessions WHERE checkout_key=p_checkout_key FOR UPDATE;
+    IF NOT FOUND THEN RAISE EXCEPTION USING ERRCODE='42501',MESSAGE='checkout_key_conflict'; END IF;
     IF v_session.superseded_at IS NOT NULL THEN
       RAISE EXCEPTION USING ERRCODE='40001',MESSAGE='checkout_superseded';
     END IF;
@@ -1258,6 +1355,11 @@ BEGIN
     IF v_order.shipping_policy_snapshot IS NULL AND v_policy->>'mode'<>'free_all' THEN
       RAISE EXCEPTION USING ERRCODE='22023',MESSAGE='checkout_upgrade_required';
     END IF;
+    -- A coupon that is refused now is said on the delta, priced at zero and
+    -- recomputed into the delivery offer on that basis.
+    v_coupon_invalid:=NOT (v_quote->>'ok')::boolean
+      AND (v_session.coupon_id IS NOT NULL OR v_code IS NOT NULL);
+    IF v_coupon_invalid THEN v_discount:=0; END IF;
     v_now:=clock_timestamp();
     v_server_time:=to_char(v_now AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"');
     IF v_is_v2 THEN
@@ -1270,7 +1372,9 @@ BEGIN
       v_area_canonical:=v_dest->>'area';
       v_far:=coalesce((v_dest->>'far')::boolean,false);
       v_net_fils:=(v_subtotal*1000)::bigint-(v_discount*1000)::bigint;
-      v_offer:=private.shipping_current_offer(v_policy,v_country_code,v_far,v_exp_speed,v_net_fils,v_now);
+      -- A replacement is always offered as Next Day — the safe proposal the
+      -- contract names for a supersession — with the fee-inclusive total.
+      v_offer:=private.shipping_current_offer(v_policy,v_country_code,v_far,'next_day',v_net_fils,v_now);
       v_speed_out:=v_offer->>'speed';
       v_fee:=(v_offer->>'fee_millis')::bigint;
       v_total_fils:=v_net_fils+v_fee;
@@ -1278,15 +1382,12 @@ BEGIN
       v_fee:=0;
       v_total_fils:=(v_subtotal*1000)::bigint-(v_discount*1000)::bigint;
     END IF;
-    PERFORM private.checkout_close_open_attempts(v_order.id);
+    -- The session is superseded before its attempts are closed: the one
+    -- order of mutation every path here follows.
     UPDATE private.checkout_sessions SET superseded_at=now() WHERE checkout_key=p_checkout_key;
-    RETURN private.checkout_order_result('quote_changed',v_order,v_reason)
-      ||jsonb_build_object('subtotal_millis',(v_subtotal*1000)::bigint,'discount_millis',(v_discount*1000)::bigint,
-        'items',private.checkout_quote_delta(v_priced,v_subtotal,v_discount,v_reason)->'items')
-      ||(CASE WHEN v_is_v2 THEN jsonb_build_object('coupon_invalid',false,'delivery_speed',v_speed_out,
-        'delivery_fee_millis',v_fee,'shipping_area',v_area_canonical,'shipping_policy',v_policy,
-        'server_time',v_server_time) ELSE '{}'::jsonb END)
-      ||jsonb_build_object('total_millis',v_total_fils);
+    PERFORM private.checkout_close_open_attempts(v_order.id);
+    RETURN private.checkout_quote_changed(v_order,v_priced,v_subtotal,v_discount,v_reason,
+      v_coupon_invalid,v_is_v2,v_policy,v_speed_out,v_fee,v_area_canonical,v_server_time,v_total_fils);
   END IF;
 
   -- New order. A guest checkout is authorized by its session token alone: the
@@ -1341,7 +1442,12 @@ BEGIN
   v_priced:=private.checkout_price_items(v_norm);
   v_subtotal:=(v_priced->>'subtotal')::numeric;
   v_quote:=private.checkout_coupon_quote(v_code,v_subtotal);
-  v_discount:=coalesce((v_quote->>'discount')::numeric,0);
+  -- A coupon that is not valid any more prices at zero from here on: every
+  -- delta carries the real coupon_invalid boolean and the offer is recomputed
+  -- on that basis, so a simultaneous policy change cannot hide a rejected
+  -- zero-value coupon.
+  v_coupon_invalid:=NOT (v_quote->>'ok')::boolean AND v_code IS NOT NULL;
+  IF v_coupon_invalid THEN v_discount:=0; END IF;
   v_total:=round(v_subtotal-v_discount,3);
   v_net_fils:=(v_subtotal*1000)::bigint-(v_discount*1000)::bigint;
 
@@ -1349,57 +1455,29 @@ BEGIN
   v_now:=clock_timestamp();
   v_server_time:=to_char(v_now AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"');
 
-  -- The offer that is on the table now.
+  -- The offer that is on the table now, on the effective discount.
   IF v_is_v2 THEN
     v_offer:=private.shipping_current_offer(v_policy,v_country_code,v_far,v_exp_speed,v_net_fils,v_now);
     v_speed_out:=v_offer->>'speed';
     v_fee:=(v_offer->>'fee_millis')::bigint;
-  END IF;
-  v_total_fils:=(CASE WHEN v_is_v2 THEN v_net_fils+v_fee
-    ELSE (v_subtotal*1000)::bigint-(v_discount*1000)::bigint END);
-
-  -- A coupon that is not valid any more is a quote change of its own: the
-  -- shopper is told, the discount becomes zero and the offer is priced
-  -- again on that basis.
-  v_coupon_invalid:=NOT (v_quote->>'ok')::boolean AND v_code IS NOT NULL;
-  IF v_coupon_invalid THEN
-    v_discount:=0;
-    v_total:=round(v_subtotal,3);
-    v_net_fils:=(v_subtotal*1000)::bigint;
-    IF v_is_v2 THEN
-      v_offer:=private.shipping_current_offer(v_policy,v_country_code,v_far,v_exp_speed,v_net_fils,v_now);
-      v_speed_out:=v_offer->>'speed';
-      v_fee:=(v_offer->>'fee_millis')::bigint;
-    END IF;
-    v_total_fils:=(CASE WHEN v_is_v2 THEN v_net_fils+v_fee
-      ELSE (v_subtotal*1000)::bigint-(v_discount*1000)::bigint END);
-    RETURN private.checkout_quote_delta(v_priced,v_subtotal,0,'coupon_changed')
-      ||(CASE WHEN v_is_v2 THEN jsonb_build_object('coupon_invalid',true,'delivery_speed',v_speed_out,
-        'delivery_fee_millis',v_fee,'shipping_area',v_area_canonical,'shipping_policy',v_policy,
-        'server_time',v_server_time) ELSE '{}'::jsonb END)
-      ||jsonb_build_object('total_millis',v_total_fils);
-  END IF;
-
-  -- A price that moved needs a fresh confirmation.
-  IF (v_subtotal*1000)::bigint IS DISTINCT FROM (v_exp->>'subtotal_millis')::bigint THEN
-    v_reason:='price_changed';
-  ELSIF (v_discount*1000)::bigint IS DISTINCT FROM (v_exp->>'discount_millis')::bigint THEN
-    v_reason:='coupon_changed';
-  END IF;
-  IF v_reason IS NOT NULL THEN
-    RETURN private.checkout_quote_delta(v_priced,v_subtotal,v_discount,v_reason)
-      ||(CASE WHEN v_is_v2 THEN jsonb_build_object('coupon_invalid',false,'delivery_speed',v_speed_out,
-        'delivery_fee_millis',v_fee,'shipping_area',v_area_canonical,'shipping_policy',v_policy,
-        'server_time',v_server_time) ELSE '{}'::jsonb END)
-      ||jsonb_build_object('total_millis',v_total_fils);
+    v_total_fils:=v_net_fils+v_fee;
+  ELSE
+    v_total_fils:=v_net_fils;
   END IF;
 
   IF v_is_v2 THEN
-    -- The clock only decides when the policy and the area are the ones the
-    -- shopper confirmed. A policy that moved is a quote change, not a clock
-    -- refusal.
-    IF v_policy IS NOT DISTINCT FROM v_exp_policy AND v_area_canonical IS NOT DISTINCT FROM v_exp_area
-       AND v_exp_speed='same_day' THEN
+    -- (a) The policy and the area are compared first, whatever the clock
+    -- says: a threshold, a switch, a weekday or a closing time that moved —
+    -- or a quoted area that drifted — is a quote change, not a clock refusal.
+    IF v_policy IS DISTINCT FROM v_exp_policy
+       OR v_area_canonical IS DISTINCT FROM v_exp_area THEN
+      RETURN private.checkout_quote_changed(NULL,v_priced,v_subtotal,v_discount,'shipping_changed',
+        v_coupon_invalid,true,v_policy,v_speed_out,v_fee,v_area_canonical,v_server_time,v_total_fils);
+    END IF;
+    -- (b) Only on the confirmed policy and area does the clock decide: an
+    -- eligible weekday that has closed is a cutoff refusal, anything else is
+    -- an unavailable one.
+    IF v_exp_speed='same_day' THEN
       v_elig:=private.shipping_eligibility(v_policy,v_country_code,v_far,v_now);
       IF NOT coalesce((v_elig->>'eligible')::boolean,false) THEN
         IF (v_elig->>'reason')='cutoff' THEN
@@ -1408,19 +1486,23 @@ BEGIN
         RAISE EXCEPTION USING ERRCODE='22023',MESSAGE='same_day_unavailable';
       END IF;
     END IF;
-    -- Every policy field is compared, not only the price: a threshold, a
-    -- switch, a weekday or a closing time that moved needs a fresh
-    -- confirmation even when the total is the same.
-    IF v_policy IS DISTINCT FROM v_exp_policy
-       OR v_area_canonical IS DISTINCT FROM v_exp_area
-       OR v_fee IS DISTINCT FROM v_exp_fee
-       OR v_total_fils IS DISTINCT FROM (v_exp->>'total_millis')::bigint THEN
-      RETURN private.checkout_quote_delta(v_priced,v_subtotal,v_discount,'shipping_changed')
-        ||jsonb_build_object('coupon_invalid',false,'delivery_speed',v_speed_out,
-          'delivery_fee_millis',v_fee,'shipping_area',v_area_canonical,'shipping_policy',v_policy,
-          'server_time',v_server_time)
-        ||jsonb_build_object('total_millis',v_total_fils);
-    END IF;
+  END IF;
+
+  -- (c) The item price first, then the coupon, then the delivery fee and the
+  -- total. A moved total with held prices and a held coupon is still a fresh
+  -- confirmation.
+  IF (v_subtotal*1000)::bigint IS DISTINCT FROM (v_exp->>'subtotal_millis')::bigint THEN
+    v_reason:='price_changed';
+  ELSIF v_coupon_invalid
+    OR (v_discount*1000)::bigint IS DISTINCT FROM (v_exp->>'discount_millis')::bigint THEN
+    v_reason:='coupon_changed';
+  ELSIF v_total_fils IS DISTINCT FROM (v_exp->>'total_millis')::bigint
+    OR (v_is_v2 AND v_fee IS DISTINCT FROM v_exp_fee) THEN
+    v_reason:=CASE WHEN v_is_v2 THEN 'shipping_changed' ELSE 'coupon_changed' END;
+  END IF;
+  IF v_reason IS NOT NULL THEN
+    RETURN private.checkout_quote_changed(NULL,v_priced,v_subtotal,v_discount,v_reason,
+      v_coupon_invalid,v_is_v2,v_policy,v_speed_out,v_fee,v_area_canonical,v_server_time,v_total_fils);
   END IF;
 
   -- Nothing is collected for a zero or negative total. A basket that is
@@ -1438,17 +1520,39 @@ BEGIN
     v_total:=round(v_subtotal-v_discount,3);
   END IF;
 
+  -- No amount is written beyond what the columns can hold: a computed total
+  -- above the stored bounds is refused as a quote error, not rounded or
+  -- overflowed into the table.
+  IF v_subtotal IS NULL OR v_subtotal::text IN ('NaN','Infinity','-Infinity')
+    OR v_subtotal<0 OR v_subtotal>9999999.999
+    OR v_discount IS NULL OR v_discount::text IN ('NaN','Infinity','-Infinity')
+    OR v_discount<0 OR v_discount>9999999.999
+    OR (v_fee::numeric/1000)>9999999.999
+    OR v_total IS NULL OR v_total::text IN ('NaN','Infinity','-Infinity')
+    OR v_total<=0 OR v_total>9999999.999 THEN
+    RAISE EXCEPTION USING ERRCODE='22023',MESSAGE='invalid_checkout_quote';
+  END IF;
+
+  -- A v2 order stores the resolved canonical address (so 'KWT' and the
+  -- Arabic spellings persist as 'Kuwait' and its English places); a v1 order
+  -- keeps the historical address exactly as it always did, and its legacy
+  -- shape: a null speed, a null snapshot and a zero fee.
   INSERT INTO public.orders(user_id,customer_name,customer_email,customer_phone,country,governorate,city,area,block,
     street,building,address_line,notes,subtotal,discount_amount,coupon_code,total,payment_method,payment_status,
     order_status,payment_currency,language,payment_session_token_hash,delivery_fee,delivery_speed,
     shipping_policy_snapshot)
-    VALUES(v_actor,v_customer->>'name',v_customer->>'email',v_customer->>'phone',v_customer->>'country',
-    coalesce(v_customer->>'governorate',''),coalesce(v_customer->>'city',''),coalesce(v_customer->>'area',''),
+    VALUES(v_actor,v_customer->>'name',v_customer->>'email',v_customer->>'phone',
+    CASE WHEN v_is_v2 THEN v_dest->>'country' ELSE v_customer->>'country' END,
+    CASE WHEN v_is_v2 THEN coalesce(v_dest->>'governorate','') ELSE coalesce(v_customer->>'governorate','') END,
+    CASE WHEN v_is_v2 THEN coalesce(v_dest->>'city','') ELSE coalesce(v_customer->>'city','') END,
+    CASE WHEN v_is_v2 THEN coalesce(v_dest->>'area','') ELSE coalesce(v_customer->>'area','') END,
     coalesce(v_customer->>'block',''),coalesce(v_customer->>'street',''),coalesce(v_customer->>'building',''),
     coalesce(v_customer->>'address_line',''),coalesce(v_customer->>'notes',''),
     v_subtotal,v_discount,v_code,v_total,'pay_by_link'::public.payment_method,'pending_payment'::public.payment_status,
     'new'::public.order_status,'KWD',v_language,v_token_hash,
-    CASE WHEN v_is_v2 THEN v_fee::numeric/1000 ELSE 0 END,v_speed_out,v_snapshot)
+    CASE WHEN v_is_v2 THEN v_fee::numeric/1000 ELSE 0 END,
+    CASE WHEN v_is_v2 THEN v_speed_out END,
+    CASE WHEN v_is_v2 THEN v_snapshot END)
   RETURNING * INTO v_order;
   INSERT INTO public.order_items(order_id,product_id,product_name_snapshot,product_image_snapshot,brand_snapshot,
     quantity,unit_price,line_total)
@@ -1463,18 +1567,27 @@ BEGIN
   -- Earlier unpaid orders of the same checkout context, and the same shopper,
   -- are superseded. Their invoices are not cancelled at the provider; a late
   -- payment on one of them still settles through the normal payment path.
-  WITH closed AS (
-    UPDATE private.checkout_sessions s SET superseded_at=now()
-    WHERE s.superseded_at IS NULL AND s.checkout_key<>p_checkout_key AND v_token_hash IS NOT NULL
-      AND s.customer_id IS NOT DISTINCT FROM v_actor
-      AND EXISTS(SELECT 1 FROM public.orders o WHERE o.id=s.order_id
-        AND o.payment_session_token_hash IS NOT DISTINCT FROM v_token_hash
+  -- The orders are locked first, in one deterministic order, then their
+  -- sessions, then their attempts: the same order of locks every other path
+  -- follows, so no two writers can hold them the other way round.
+  v_stale_orders:='{}'::uuid[];
+  IF v_token_hash IS NOT NULL THEN
+    FOR v_stale_id IN SELECT o.id FROM public.orders o
+      WHERE o.payment_session_token_hash IS NOT DISTINCT FROM v_token_hash
         AND o.user_id IS NOT DISTINCT FROM v_actor
-        AND o.payment_status NOT IN ('paid','pending_status_update','refunded','partially_refunded'))
-    RETURNING s.order_id
-  )
-  SELECT array_agg(order_id) INTO v_stale_orders FROM closed;
-  IF v_stale_orders IS NOT NULL THEN
+        AND o.payment_status NOT IN ('paid','pending_status_update','refunded','partially_refunded')
+        AND EXISTS(SELECT 1 FROM private.checkout_sessions s WHERE s.order_id=o.id
+          AND s.superseded_at IS NULL AND s.checkout_key<>p_checkout_key
+          AND s.customer_id IS NOT DISTINCT FROM v_actor)
+      ORDER BY o.id FOR UPDATE
+    LOOP
+      v_stale_orders:=v_stale_orders||v_stale_id;
+    END LOOP;
+  END IF;
+  IF cardinality(v_stale_orders)>0 THEN
+    UPDATE private.checkout_sessions s SET superseded_at=now()
+      WHERE s.superseded_at IS NULL AND s.order_id=ANY(v_stale_orders)
+        AND s.customer_id IS NOT DISTINCT FROM v_actor;
     UPDATE public.payment_attempts pa SET checkout_state='superseded',claim_expires_at=NULL
       WHERE pa.provider='myfatoorah' AND pa.checkout_state IN ('creating','ready','unknown')
         AND pa.order_id=ANY(v_stale_orders);
@@ -1538,6 +1651,139 @@ END
 $fn$;
 
 -- ---------------------------------------------------------------------------
+-- 7a. The frozen-order shipping validator
+-- ---------------------------------------------------------------------------
+-- The one validator for the delivery facts an order was created with. Both
+-- the payment claim and the carrier price snapshot call it, and neither ever
+-- reprices from the current clock or the current policy. It answers
+-- {ok:true} or {ok:false,reason:...}: every structural check runs before any
+-- unsafe cast, so malformed state fails closed.
+CREATE OR REPLACE FUNCTION private.validate_frozen_order_shipping(p_order public.orders)
+RETURNS jsonb LANGUAGE plpgsql STABLE SET search_path=pg_catalog,public,private,pg_temp AS $fn$
+DECLARE
+  v_snapshot jsonb; v_policy jsonb; v_dest jsonb; v_elig jsonb;
+  v_at timestamptz; v_net bigint; v_expected_fee bigint; v_tax numeric;
+  v_subtotal numeric; v_discount numeric; v_total numeric;
+BEGIN
+  v_subtotal:=p_order.subtotal; v_discount:=p_order.discount_amount; v_total:=p_order.total;
+  -- Finite money first, shared by both shapes.
+  IF v_subtotal IS NULL OR v_subtotal::text IN ('NaN','Infinity','-Infinity') OR v_subtotal<0
+    OR v_discount IS NULL OR v_discount::text IN ('NaN','Infinity','-Infinity') OR v_discount<0
+    OR v_discount>v_subtotal
+    OR v_total IS NULL OR v_total::text IN ('NaN','Infinity','-Infinity') THEN
+    RETURN jsonb_build_object('ok',false,'reason','invalid_shipping_facts');
+  END IF;
+  -- An optional tax column is never supported, in either shape.
+  v_tax:=coalesce((to_jsonb(p_order)->>'tax_amount')::numeric,0);
+  IF v_tax::text IN ('NaN','Infinity','-Infinity') OR v_tax<>0 THEN
+    RETURN jsonb_build_object('ok',false,'reason','unsupported_fee_or_tax');
+  END IF;
+  v_snapshot:=p_order.shipping_policy_snapshot;
+  IF v_snapshot IS NULL THEN
+    -- Legacy: no speed, no snapshot, a zero fee and the plain money equation.
+    IF p_order.delivery_speed IS NOT NULL
+      OR p_order.delivery_fee IS NULL OR p_order.delivery_fee<>0
+      OR v_total IS DISTINCT FROM round(v_subtotal-v_discount,3) THEN
+      RETURN jsonb_build_object('ok',false,'reason','invalid_legacy_shipping');
+    END IF;
+    RETURN jsonb_build_object('ok',true);
+  END IF;
+  -- v2: every structural check is strict, before any cast.
+  IF jsonb_typeof(v_snapshot) IS DISTINCT FROM 'object'
+    OR v_snapshot-ARRAY['version','policy','area','far','acceptedAt']<>'{}'::jsonb
+    OR NOT (v_snapshot ?& ARRAY['version','policy','area','far','acceptedAt']) THEN
+    RETURN jsonb_build_object('ok',false,'reason','invalid_shipping_snapshot');
+  END IF;
+  IF (v_snapshot->>'version') IS DISTINCT FROM '1' THEN
+    RETURN jsonb_build_object('ok',false,'reason','invalid_shipping_snapshot');
+  END IF;
+  IF jsonb_typeof(v_snapshot->'policy') IS DISTINCT FROM 'object' THEN
+    RETURN jsonb_build_object('ok',false,'reason','invalid_shipping_snapshot');
+  END IF;
+  BEGIN
+    v_policy:=private.shipping_policy_canonical(v_snapshot->'policy');
+  EXCEPTION WHEN SQLSTATE '22023' THEN
+    RETURN jsonb_build_object('ok',false,'reason','invalid_shipping_policy');
+  END;
+  IF v_policy IS DISTINCT FROM v_snapshot->'policy' THEN
+    RETURN jsonb_build_object('ok',false,'reason','invalid_shipping_policy');
+  END IF;
+  IF jsonb_typeof(v_snapshot->'area') IS DISTINCT FROM 'string'
+    OR length(btrim(v_snapshot->>'area'))=0
+    OR jsonb_typeof(v_snapshot->'far') IS DISTINCT FROM 'boolean'
+    OR jsonb_typeof(v_snapshot->'acceptedAt') IS DISTINCT FROM 'string'
+    OR (v_snapshot->>'acceptedAt') !~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\.[0-9]{1,6})?Z$' THEN
+    RETURN jsonb_build_object('ok',false,'reason','invalid_shipping_snapshot');
+  END IF;
+  BEGIN
+    v_at:=(v_snapshot->>'acceptedAt')::timestamptz;
+  EXCEPTION WHEN others THEN
+    RETURN jsonb_build_object('ok',false,'reason','invalid_shipping_snapshot');
+  END;
+  IF p_order.delivery_speed IS NULL OR p_order.delivery_speed NOT IN ('next_day','same_day')
+    OR p_order.delivery_fee IS NULL OR p_order.delivery_fee<0 THEN
+    RETURN jsonb_build_object('ok',false,'reason','invalid_shipping_snapshot');
+  END IF;
+  -- The destination is re-derived from the order's own address fields —
+  -- never a hard-coded country — and must still be the one that was frozen.
+  v_dest:=private.shipping_resolve_destination(p_order.country,p_order.governorate,p_order.city,p_order.area);
+  IF NOT coalesce((v_dest->>'ok')::boolean,false) THEN
+    RETURN jsonb_build_object('ok',false,'reason','invalid_shipping_destination');
+  END IF;
+  IF (v_dest->>'area') IS DISTINCT FROM (v_snapshot->>'area')
+    OR (v_dest->>'far') IS DISTINCT FROM (v_snapshot->>'far') THEN
+    RETURN jsonb_build_object('ok',false,'reason','invalid_shipping_snapshot');
+  END IF;
+  -- Same Day is re-checked at the frozen instant, under the frozen policy.
+  IF p_order.delivery_speed='same_day' THEN
+    v_elig:=private.shipping_eligibility(v_policy,v_dest->>'country',
+      coalesce((v_snapshot->>'far')::boolean,false),v_at);
+    IF NOT coalesce((v_elig->>'eligible')::boolean,false) THEN
+      RETURN jsonb_build_object('ok',false,'reason','invalid_shipping_snapshot');
+    END IF;
+  END IF;
+  -- The fee is the one the frozen policy derives at the frozen rates, and
+  -- the total is the money equation the order promised.
+  v_net:=(v_subtotal*1000)::bigint-(v_discount*1000)::bigint;
+  v_expected_fee:=private.shipping_fee_from_policy(v_policy,v_net,p_order.delivery_speed);
+  IF (p_order.delivery_fee*1000)::bigint IS DISTINCT FROM v_expected_fee THEN
+    RETURN jsonb_build_object('ok',false,'reason','checkout_amount_mismatch');
+  END IF;
+  IF v_total IS DISTINCT FROM round(v_subtotal-v_discount+p_order.delivery_fee,3)
+    OR v_total<=0 THEN
+    RETURN jsonb_build_object('ok',false,'reason','order_total_mismatch');
+  END IF;
+  RETURN jsonb_build_object('ok',true);
+END
+$fn$;
+
+-- True when a stored attempt charges exactly this order: the amount and the
+-- currency of the row, and the amount, the currency and the external
+-- identifier of its stored body, must all match before any link leaves the
+-- server and before any stored body is replayed.
+CREATE OR REPLACE FUNCTION private.checkout_attempt_matches_order(
+  p_attempt public.payment_attempts,p_order public.orders,p_order_id uuid)
+RETURNS boolean LANGUAGE plpgsql STABLE SET search_path=pg_catalog,pg_temp AS $fn$
+BEGIN
+  IF p_attempt.amount IS DISTINCT FROM p_order.total
+    OR p_attempt.currency IS DISTINCT FROM p_order.payment_currency THEN
+    RETURN false;
+  END IF;
+  IF p_attempt.request_payload IS NULL
+    OR jsonb_typeof(p_attempt.request_payload->'Order') IS DISTINCT FROM 'object'
+    OR jsonb_typeof(p_attempt.request_payload#>'{Order,Amount}') IS DISTINCT FROM 'number' THEN
+    RETURN false;
+  END IF;
+  IF (p_attempt.request_payload#>>'{Order,Amount}')::numeric IS DISTINCT FROM p_order.total
+    OR p_attempt.request_payload#>>'{Order,Currency}' IS DISTINCT FROM p_order.payment_currency
+    OR p_attempt.request_payload#>>'{Order,ExternalIdentifier}' IS DISTINCT FROM p_order_id::text THEN
+    RETURN false;
+  END IF;
+  RETURN true;
+END
+$fn$;
+
+-- ---------------------------------------------------------------------------
 -- 8. The hosted-invoice claim
 -- ---------------------------------------------------------------------------
 -- The claim does not reprice anything and it does not read the current
@@ -1552,7 +1798,7 @@ DECLARE
   v_method text:=nullif(upper(btrim(coalesce(p_requested_method,''))),'');
   v_now timestamptz:=clock_timestamp(); v_generation integer; v_attempt_id uuid;
   v_subtotal numeric; v_count integer; v_bad integer; v_quote jsonb;
-  v_snapshot jsonb; v_net bigint; v_expected_fee bigint; v_elig jsonb;
+  v_frozen jsonb;
 BEGIN
   IF p_order_id IS NULL OR p_claim_token IS NULL
     OR (v_method IS NOT NULL AND v_method NOT IN ('KNET','CARD','APPLE_PAY','GOOGLE_PAY')) THEN
@@ -1603,7 +1849,7 @@ BEGIN
   IF v_order.payment_status='pending_status_update' THEN
     RETURN private.checkout_claim_result('verification_pending',v_order);
   END IF;
-  SELECT * INTO v_session FROM private.checkout_sessions WHERE order_id=p_order_id;
+  SELECT * INTO v_session FROM private.checkout_sessions WHERE order_id=p_order_id FOR UPDATE;
   IF FOUND AND v_session.superseded_at IS NOT NULL THEN
     RAISE EXCEPTION USING ERRCODE='40001',MESSAGE='checkout_superseded';
   END IF;
@@ -1625,32 +1871,15 @@ BEGIN
     RAISE EXCEPTION USING ERRCODE='22023',MESSAGE='checkout_total_not_positive';
   END IF;
 
-  -- The frozen delivery quote. It is checked against the frozen policy, at
-  -- the instant the order was authorized at: the current policy and the
-  -- current clock are never read here.
-  IF v_order.shipping_policy_snapshot IS NOT NULL THEN
-    v_snapshot:=v_order.shipping_policy_snapshot;
-    IF jsonb_typeof(v_snapshot->'policy') IS DISTINCT FROM 'object'
-      OR (v_snapshot->>'version') IS DISTINCT FROM '1'
-      OR jsonb_typeof(v_snapshot->'area') IS DISTINCT FROM 'string'
-      OR jsonb_typeof(v_snapshot->'far') IS DISTINCT FROM 'boolean'
-      OR jsonb_typeof(v_snapshot->'acceptedAt') IS DISTINCT FROM 'string'
-      OR v_order.delivery_speed IS NULL OR v_order.delivery_speed NOT IN ('next_day','same_day')
-      OR v_order.delivery_fee IS NULL OR v_order.delivery_fee<0 THEN
-      RAISE EXCEPTION USING ERRCODE='22023',MESSAGE='invalid_shipping_snapshot';
-    END IF;
-    v_net:=(v_order.subtotal*1000)::bigint-(v_order.discount_amount*1000)::bigint;
-    v_expected_fee:=private.shipping_fee_from_policy(v_snapshot->'policy',v_net,v_order.delivery_speed);
-    IF (coalesce(v_order.delivery_fee,0)*1000)::bigint IS DISTINCT FROM v_expected_fee THEN
+  -- The frozen delivery quote. The one shared validator checks it against
+  -- the frozen policy, at the instant the order was authorized at: the
+  -- current policy and the current clock are never read here.
+  v_frozen:=private.validate_frozen_order_shipping(v_order);
+  IF NOT coalesce((v_frozen->>'ok')::boolean,false) THEN
+    IF (v_frozen->>'reason')='checkout_amount_mismatch' THEN
       RAISE EXCEPTION USING ERRCODE='22023',MESSAGE='checkout_amount_mismatch';
     END IF;
-    IF v_order.delivery_speed='same_day' THEN
-      v_elig:=private.shipping_eligibility(v_snapshot->'policy','Kuwait',
-        coalesce((v_snapshot->>'far')::boolean,false),(v_snapshot->>'acceptedAt')::timestamptz);
-      IF NOT coalesce((v_elig->>'eligible')::boolean,false) THEN
-        RAISE EXCEPTION USING ERRCODE='22023',MESSAGE='invalid_shipping_snapshot';
-      END IF;
-    END IF;
+    RAISE EXCEPTION USING ERRCODE='22023',MESSAGE='invalid_shipping_snapshot';
   END IF;
 
   SELECT * INTO v_attempt FROM public.payment_attempts
@@ -1660,6 +1889,12 @@ BEGIN
     -- bound to its own row, which the payment owner records. Never by the
     -- order's status: that may describe an older invoice of the same order.
     IF v_attempt.checkout_state='ready' THEN
+      -- Before a stored link is handed back, the attempt and its stored body
+      -- have to charge exactly this order. A mismatch is a refusal, never an
+      -- automatic fork of a new invoice.
+      IF NOT private.checkout_attempt_matches_order(v_attempt,v_order,p_order_id) THEN
+        RAISE EXCEPTION USING ERRCODE='22023',MESSAGE='checkout_amount_mismatch';
+      END IF;
       RETURN private.checkout_claim_result('ready',v_order,v_attempt);
     ELSIF v_attempt.claim_expires_at>v_now THEN
       RETURN private.checkout_claim_result('in_progress',v_order,v_attempt);
@@ -1667,7 +1902,11 @@ BEGIN
       AND v_attempt.provider_requested_at+interval '250 minutes'>v_now THEN
       -- The previous caller died mid-request. Its outcome is unknown, so the
       -- same body goes out again under the same key: the provider answers
-      -- with the invoice it already created, or creates it once.
+      -- with the invoice it already created, or creates it once. The stored
+      -- body is verified against the order again before the replay.
+      IF NOT private.checkout_attempt_matches_order(v_attempt,v_order,p_order_id) THEN
+        RAISE EXCEPTION USING ERRCODE='22023',MESSAGE='checkout_amount_mismatch';
+      END IF;
       UPDATE public.payment_attempts SET checkout_state='unknown',status='failed',
         error_message='provider_outcome_unknown',claim_token=p_claim_token,claim_expires_at=v_now+interval '60 seconds'
         WHERE id=v_attempt.id;
@@ -1683,7 +1922,8 @@ BEGIN
   -- Attempts written before this release keep their own link when it is still
   -- the payable one. This function only reads them: the payment owner closes
   -- one when its own invoice is proven expired. Once the order has a managed
-  -- attempt, a pre-release row is never used again.
+  -- attempt, a pre-release row is never used again. A pre-release row is
+  -- verified against the order before its link is handed back, too.
   IF v_order.payment_status IS DISTINCT FROM 'payment_expired' THEN
     SELECT * INTO v_attempt FROM public.payment_attempts
       WHERE order_id=p_order_id AND provider='myfatoorah' AND checkout_state IS NULL AND status='created'
@@ -1691,7 +1931,12 @@ BEGIN
         AND NOT EXISTS(SELECT 1 FROM public.payment_attempts ma WHERE ma.order_id=p_order_id
           AND ma.provider='myfatoorah' AND ma.checkout_state IS NOT NULL)
       ORDER BY created_at DESC LIMIT 1;
-    IF FOUND THEN RETURN private.checkout_claim_result('ready',v_order,v_attempt); END IF;
+    IF FOUND THEN
+      IF NOT private.checkout_attempt_matches_order(v_attempt,v_order,p_order_id) THEN
+        RAISE EXCEPTION USING ERRCODE='22023',MESSAGE='checkout_amount_mismatch';
+      END IF;
+      RETURN private.checkout_claim_result('ready',v_order,v_attempt);
+    END IF;
   END IF;
 
   SELECT max(checkout_generation) INTO v_generation FROM public.payment_attempts
@@ -1724,7 +1969,7 @@ $fn$;
 -- speed, and both are read from the frozen snapshot.
 CREATE OR REPLACE FUNCTION private.shipa_price_snapshot(p_order public.orders)
 RETURNS jsonb LANGUAGE plpgsql VOLATILE SET search_path=pg_catalog,public,private,pg_temp AS $fn$
-DECLARE v_items jsonb; v_coupon jsonb; v_sum numeric; v_discount numeric; v_reasons text[]; v_net bigint;
+DECLARE v_items jsonb; v_coupon jsonb; v_sum numeric; v_discount numeric; v_reasons text[]; v_frozen jsonb;
 BEGIN
   v_items:=private.shipa_item_snapshot(p_order.id);
   v_coupon:=private.shipa_coupon_snapshot(p_order);
@@ -1741,20 +1986,12 @@ BEGIN
     OR p_order.total IS DISTINCT FROM round(p_order.subtotal-p_order.discount_amount+coalesce(p_order.delivery_fee,0),3) THEN
     v_reasons:=array_append(v_reasons,'order_total_mismatch');
   END IF;
-  IF p_order.shipping_policy_snapshot IS NOT NULL THEN
-    -- A v2 order carries a delivery fee. It has to be the fee of the frozen
-    -- policy, and a tax is never supported.
-    v_net:=(p_order.subtotal*1000)::bigint-(p_order.discount_amount*1000)::bigint;
-    IF p_order.delivery_fee IS NULL OR p_order.delivery_fee<0
-      OR (coalesce(p_order.delivery_fee,0)*1000)::bigint IS DISTINCT FROM
-         private.shipping_fee_from_policy(p_order.shipping_policy_snapshot->'policy',v_net,p_order.delivery_speed) THEN
-      v_reasons:=array_append(v_reasons,'unsupported_fee_or_tax');
-    END IF;
-    IF coalesce((to_jsonb(p_order)->>'tax_amount')::numeric,0)<>0 THEN
-      v_reasons:=array_append(v_reasons,'unsupported_fee_or_tax');
-    END IF;
-  ELSIF coalesce((to_jsonb(p_order)->>'delivery_fee')::numeric,0)<>0
-    OR coalesce((to_jsonb(p_order)->>'tax_amount')::numeric,0)<>0 THEN
+  -- The frozen delivery facts of the order, through the one shared
+  -- validator: the frozen policy at the frozen instant, never the current
+  -- clock or the current policy. A bad fact here blocks the carrier, and
+  -- both the fee and the tax are part of the same answer.
+  v_frozen:=private.validate_frozen_order_shipping(p_order);
+  IF NOT coalesce((v_frozen->>'ok')::boolean,false) THEN
     v_reasons:=array_append(v_reasons,'unsupported_fee_or_tax');
   END IF;
   IF p_order.payment_currency<>'KWD' THEN v_reasons:=array_append(v_reasons,'unsupported_currency'); END IF;
@@ -1887,12 +2124,16 @@ BEGIN
         OR private.shipping_is_far_area(v_delivery#>>'{destination,area}')) THEN
       v_reasons:=array_append(v_reasons,'destination_incomplete');
     END IF;
-    -- Only Kuwait is dispatched.
-    IF v_order.country IS DISTINCT FROM 'Kuwait'
-      OR v_delivery#>>'{destination,countryCode}' IS DISTINCT FROM 'Kuwait' THEN
+    -- Only Kuwait is dispatched: both the original place and the effective
+    -- place have to resolve to the same country code, not to a spelling.
+    IF (v_original->>'country_code') IS DISTINCT FROM 'KW'
+      OR (v_effective->>'country_code') IS DISTINCT FROM 'KW' THEN
       v_reasons:=array_append(v_reasons,'destination_incomplete');
     END IF;
   END IF;
+  -- Every reason is said once, in one order, so the review answer and the
+  -- digest below are stable however the checks overlapped.
+  SELECT coalesce(array_agg(DISTINCT r ORDER BY r),'{}') INTO v_reasons FROM unnest(v_reasons) r;
   SELECT encode(sha256(convert_to(jsonb_build_object('integration_id',c.integration_id,
     'environment',c.environment,'key_version',c.key_version,'nonce',c.nonce,'ciphertext',c.ciphertext)::text,'UTF8')),'hex')
     INTO v_credential_fingerprint FROM private.integration_credentials c
@@ -1927,13 +2168,23 @@ REVOKE ALL ON FUNCTION private.shipping_policy_default(),private.shipping_policy
   private.shipping_normalize_name(text),private.shipping_fee_from_policy(jsonb,bigint,text),
   private.shipping_current_offer(jsonb,text,boolean,text,bigint,timestamptz),
   private.shipping_orders_freeze(),private.site_settings_shipping_policy_validate(),
-  private.site_settings_shipping_policy_lock()
+  private.site_settings_shipping_policy_lock(),private.validate_frozen_order_shipping(public.orders),
+  private.checkout_quote_changed(public.orders,jsonb,numeric,numeric,text,boolean,boolean,jsonb,text,bigint,text,text,bigint),
+  private.checkout_attempt_matches_order(public.payment_attempts,public.orders,uuid)
   FROM PUBLIC,anon,authenticated,service_role;
 
 
 -- The storefront reads the offer and nothing else of the policy.
 REVOKE ALL ON FUNCTION public.get_shipping_offer() FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION public.get_shipping_offer() TO anon, authenticated;
+
+-- The storefront also reads the policy row itself, and only that one key:
+-- the dedicated permissive SELECT stays restricted to shipping_policy, so
+-- no other setting of the table becomes readable.
+DROP POLICY IF EXISTS "Read shipping policy" ON public.site_settings;
+CREATE POLICY "Read shipping policy" ON public.site_settings
+  FOR SELECT TO anon,authenticated
+  USING (key='shipping_policy');
 
 -- The policy is read by the server functions above, which run as their
 -- owner. No client role may call them.
@@ -1962,7 +2213,7 @@ CREATE OR REPLACE FUNCTION private.shipping_eligibility(
   p_policy jsonb,p_country text,p_far boolean,p_at timestamptz DEFAULT clock_timestamp())
 RETURNS jsonb LANGUAGE plpgsql VOLATILE SET search_path=pg_catalog,public,private,pg_temp AS $fn$
 DECLARE
-  v_local timestamp; v_dow integer; v_seconds integer; v_cutoff_seconds integer; v_cutoff text;
+  v_local timestamp; v_dow integer;
 BEGIN
   IF coalesce(p_policy->>'mode','free_all')='free_all' THEN
     RETURN jsonb_build_object('eligible',false,'reason','mode');
@@ -1983,14 +2234,10 @@ BEGIN
     WHERE CASE WHEN d ~ '^[0-9]$' THEN d::integer=v_dow ELSE false END) THEN
     RETURN jsonb_build_object('eligible',false,'reason','weekday');
   END IF;
-  v_cutoff:=coalesce(p_policy->>'sameDayCutoffTime','13:00');
-  v_cutoff_seconds:=substring(v_cutoff from 1 for 2)::integer*3600
-    +substring(v_cutoff from 4 for 2)::integer*60;
-  v_seconds:=extract(hour FROM v_local)*3600+extract(minute FROM v_local)*60
-    +extract(second FROM v_local)::integer;
-  -- The last minute before the closing time is closed: the wall clock has to
-  -- be strictly before it.
-  IF v_seconds>=v_cutoff_seconds THEN
+  -- The wall clock has to be strictly before the closing time. The two sides
+  -- are compared as times of day, so 12:59:59.600 is still open and
+  -- 13:00:00.000 is closed: no whole-second rounding decides an order.
+  IF (v_local)::time >= coalesce(p_policy->>'sameDayCutoffTime','13:00')::time THEN
     RETURN jsonb_build_object('eligible',false,'reason','cutoff');
   END IF;
   RETURN jsonb_build_object('eligible',true);

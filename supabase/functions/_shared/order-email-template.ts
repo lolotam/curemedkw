@@ -113,13 +113,21 @@ const SHIPPING_LABELS: Record<EmailLang, Record<string, string>> = {
     deliveryFee: "Delivery fee",
     nextDay: "Next Day",
     sameDay: "Same Day",
+    standard: "Standard delivery",
   },
   ar: {
     delivery: "التوصيل",
     deliveryFee: "رسوم التوصيل",
     nextDay: "التوصيل في اليوم التالي",
     sameDay: "التوصيل في نفس اليوم",
+    standard: "توصيل عادي",
   },
+};
+
+/** A zero fee is shown in full — never omitted — and named free. */
+const FREE_DELIVERY_LABEL: Record<EmailLang, string> = {
+  en: "Free",
+  ar: "مجانًا",
 };
 
 /**
@@ -140,6 +148,25 @@ function isFarSnapshot(snapshot: Record<string, unknown> | null | undefined): bo
 function shippingSpeedOf(order: OrderLike): ShippingSpeed | null {
   const speed = String(order.delivery_speed ?? "").trim().toLowerCase();
   return speed === "next_day" || speed === "same_day" ? speed : null;
+}
+
+/**
+ * The label a confirmed speed carries on a receipt. A far area is never
+ * promised a next-day delivery: its base rate is labelled Standard, beside
+ * the extra-time notice.
+ */
+function speedLabelOf(
+  shipping: { speed: ShippingSpeed; far: boolean },
+  lang: EmailLang,
+): string {
+  const l = SHIPPING_LABELS[lang];
+  if (shipping.far && shipping.speed === "next_day") return l.standard;
+  return shipping.speed === "same_day" ? l.sameDay : l.nextDay;
+}
+
+/** " (Free)" on a zero fee, so a free delivery still shows its three decimals. */
+function freeFeeSuffix(fee: string, lang: EmailLang): string {
+  return fee === "0.000" ? ` (${FREE_DELIVERY_LABEL[lang]})` : "";
 }
 
 const CELL = "padding:10px 12px;border-bottom:1px solid #eeeeee;font-size:13px;";
@@ -196,10 +223,10 @@ function buildShippingRow(
 ): string {
   const l = SHIPPING_LABELS[lang];
   const align = lang === "ar" ? "right" : "left";
-  const speed = shipping.speed === "same_day" ? l.sameDay : l.nextDay;
+  const speed = speedLabelOf(shipping, lang);
   const rows = [
     `<tr><td style="${CELL}color:#666666;">${esc(l.delivery)}</td><td style="${CELL}text-align:${align};font-weight:600;">${esc(speed)}</td></tr>`,
-    `<tr><td style="${CELL}color:#666666;">${esc(l.deliveryFee)}</td><td style="${CELL}text-align:${align};font-weight:600;">${esc(currency)} ${esc(shipping.fee)}</td></tr>`,
+    `<tr><td style="${CELL}color:#666666;">${esc(l.deliveryFee)}</td><td style="${CELL}text-align:${align};font-weight:600;">${esc(currency)} ${esc(shipping.fee)}${esc(freeFeeSuffix(shipping.fee, lang))}</td></tr>`,
   ].join("\n");
   const notice = shipping.far
     ? `<p style="margin:12px 0 0;font-size:13px;color:#444444;text-align:${align};">${esc(FAR_NOTICE[lang])}</p>`
@@ -294,9 +321,7 @@ export function buildOrderTokens(
   const shipping = speed
     ? { speed, fee: money(o.delivery_fee), far: isFarSnapshot(o.shipping_policy_snapshot) }
     : null;
-  const speedLabel = shipping
-    ? (shipping.speed === "same_day" ? SHIPPING_LABELS[lang].sameDay : SHIPPING_LABELS[lang].nextDay)
-    : "";
+  const speedLabel = shipping ? speedLabelOf(shipping, lang) : "";
 
   return {
     order_number: esc(orderNumber),
@@ -352,11 +377,14 @@ export function buildPlainText(
     "",
     t("items_summary"),
     "",
-    // The confirmed delivery. Nothing at all for a legacy order.
+    // The confirmed delivery. Nothing at all for a legacy order; a zero fee
+    // shows its three decimals and is named free.
     ...(tokens.delivery_fee
       ? [
         isAr ? `التوصيل: ${t("delivery_speed")}` : `Delivery: ${t("delivery_speed")}`,
-        isAr ? `رسوم التوصيل: ${t("currency")} ${t("delivery_fee")}` : `Delivery fee: ${t("currency")} ${t("delivery_fee")}`,
+        isAr
+          ? `رسوم التوصيل: ${t("currency")} ${t("delivery_fee")}${freeFeeSuffix(t("delivery_fee"), lang)}`
+          : `Delivery fee: ${t("currency")} ${t("delivery_fee")}${freeFeeSuffix(t("delivery_fee"), lang)}`,
       ]
       : []),
     ...(tokens.shipping_notice ? [t("shipping_notice")] : []),

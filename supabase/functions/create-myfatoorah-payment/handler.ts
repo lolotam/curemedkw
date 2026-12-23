@@ -107,6 +107,31 @@ export function readCreatedPayment(data: unknown): CreatePaymentData {
   return { InvoiceId: invoice, PaymentId: paymentId || null, PaymentURL: url };
 }
 
+/**
+ * True when a claimed request body charges exactly this order: the amount
+ * and the currency stored on the attempt must match the order this request
+ * already verified, before any link leaves the server and before any stored
+ * body is replayed to the provider. The claim SQL enforces the same facts —
+ * including the external identifier — under a lock; this repeats them
+ * defensively against the values read here, comparing the identifier
+ * whenever the copy carries one so a wrong id is always refused.
+ */
+export function claimPayloadMatchesOrder(
+  payload: unknown,
+  orderId: string,
+  amountKwd: number,
+  currency: string,
+): boolean {
+  if (!isRecord(payload) || !isRecord(payload["Order"])) return false;
+  const order = payload["Order"];
+  const amount = order["Amount"];
+  if (typeof amount !== "number" || !Number.isFinite(amount)) return false;
+  if (Math.round(amount * 1000) !== Math.round(amountKwd * 1000)) return false;
+  if (order["Currency"] !== currency) return false;
+  const external = order["ExternalIdentifier"];
+  return external === undefined || external === orderId;
+}
+
 /** A database refusal; `code` is the SQL message the payment RPC raised. */
 export class PaymentRpcError extends Error {
   code: string;
@@ -350,6 +375,22 @@ export async function handleCreatePayment(
         );
       case "ready":
         if (typeof claim.payment_url !== "string" || !claim.payment_url) throw new Error("payment_claim_invalid");
+        // The claim verifies the stored attempt and its body under a lock and
+        // does not return the body on this path. When one is present it is
+        // verified here too: it must charge exactly this order before the
+        // link is handed back.
+        if (
+          isRecord(claim.request_payload)
+          && !claimPayloadMatchesOrder(claim.request_payload, order_id, amount, currency)
+        ) {
+          console.error(`create-myfatoorah-payment: checkout_amount_mismatch order=${order_id}`);
+          return jsonError(
+            req,
+            "checkout_amount_mismatch",
+            RPC_REFUSALS.checkout_amount_mismatch.message,
+            RPC_REFUSALS.checkout_amount_mismatch.status,
+          );
+        }
         return jsonResponse(req, {
           success: true,
           order_id,
@@ -368,6 +409,19 @@ export async function handleCreatePayment(
     const idempotencyKey = String(claim.idempotency_key ?? "");
     if (!attemptId || !idempotencyKey || !isRecord(claim.request_payload)) {
       throw new Error("payment_claim_invalid");
+    }
+    // A stored body is only ever replayed when it charges exactly this
+    // order: the amount, the currency and the external identifier must match
+    // what this request already verified, or the attempt is refused instead
+    // of forwarded.
+    if (!claimPayloadMatchesOrder(claim.request_payload, order_id, amount, currency)) {
+      console.error(`create-myfatoorah-payment: checkout_amount_mismatch order=${order_id}`);
+      return jsonError(
+        req,
+        "checkout_amount_mismatch",
+        RPC_REFUSALS.checkout_amount_mismatch.message,
+        RPC_REFUSALS.checkout_amount_mismatch.status,
+      );
     }
     const providerRequest = deps.providerRequest ?? myfatoorahRequest;
     try {
