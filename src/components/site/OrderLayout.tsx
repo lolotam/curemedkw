@@ -41,7 +41,7 @@ export function OrderLayout({ design, page, totalFils, children }: {
               <Link to="/curemed"><ArrowLeft size={17} className="rtl:rotate-180" />{t("checkout.continueShopping")}</Link>
             </div>
             {design === "express" && count > 0 && (
-              <div className="order-spot">{t("cart.total")}<Money value={totalFils} /></div>
+              <div className="order-spot">{cart ? t("shipping.cart.net") : t("cart.total")}<Money value={totalFils} /></div>
             )}
           </div>
         </div>
@@ -98,10 +98,14 @@ export function OrderItems({ disabled = false }: { disabled?: boolean }) {
 }
 
 /** Amounts in integer fils. `disabled` freezes the summary while the order is being placed. */
-export function OrderSummary({ totalFils, discountFils, coupon, children, cart = false, disabled = false }: {
+export function OrderSummary({ totalFils, discountFils, coupon, shipping, delivery, children, cart = false, disabled = false }: {
   totalFils: number;
   discountFils: number;
   coupon: ReactNode;
+  /** The delivery block: the free-shipping offer and the speed choice. */
+  shipping?: ReactNode;
+  /** The chosen speed and its fee, once the store's policy is known. */
+  delivery?: { speedLabel: string; feeFils: number };
   children: ReactNode;
   cart?: boolean;
   disabled?: boolean;
@@ -113,10 +117,19 @@ export function OrderSummary({ totalFils, discountFils, coupon, children, cart =
       <h2>{t("cart.summary")}</h2>
       {!cart && <OrderItems disabled={disabled} />}
       <div className="order-coupon">{coupon}</div>
+      {shipping}
       <div className="order-row"><span>{t("cart.subtotal")}</span><Money value={subtotalFils} /></div>
       {discountFils > 0 && <div className="order-row"><span>{t("coupon.discount")}</span><Money value={-discountFils} /></div>}
-      {cart && <div className="order-row"><span>{t("cart.shipping")}</span><span>{t("cart.shippingNote")}</span></div>}
-      <div className="order-row order-total" aria-live="polite"><span>{t("cart.total")}</span><Money value={totalFils} /></div>
+      {delivery && (
+        <>
+          <div className="order-row"><span>{t("shipping.checkout.speed")}</span><span>{delivery.speedLabel}</span></div>
+          <div className="order-row"><span>{t("shipping.checkout.fee")}</span><Money value={delivery.feeFils} /></div>
+        </>
+      )}
+      <div className="order-row order-total" aria-live="polite">
+        <span>{cart ? t("shipping.cart.net") : t("cart.total")}</span>
+        <Money value={totalFils} />
+      </div>
       {children}
     </aside>
   );

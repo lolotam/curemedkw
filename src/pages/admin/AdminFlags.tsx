@@ -40,6 +40,7 @@ import {
   type HomeCarouselAutoscroll,
 } from "./AdminLandingPages";
 import { ImageCompressionCard } from "@/components/admin/ImageCompressionCard";
+import { ShippingPolicyCard } from "@/components/admin/ShippingPolicyCard";
 import { cn } from "@/lib/utils";
 
 
@@ -111,6 +112,8 @@ export default function AdminFlags() {
 
 
       <EcommerceModeCard />
+
+      <ShippingPolicyCard />
 
       <HomeCarouselAutoscrollCard />
 

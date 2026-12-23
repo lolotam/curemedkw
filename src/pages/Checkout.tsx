@@ -27,6 +27,10 @@ import {
   useProfile,
   useEcommerceGates,
   useSiteSetting,
+  usePriceVisibility,
+  useCheckoutConfirmation,
+  fetchCheckoutConfirmation,
+  type CheckoutConfirmation,
   type CreateOrderResult,
 } from "@/lib/db";
 import { holdNotice } from "@/lib/ecommerceMode";
@@ -56,15 +60,38 @@ import { couponDiscountFils, formatKwd, toFils } from "@/lib/checkoutMoney";
 import {
   checkoutFingerprint,
   clearCheckoutSession,
+  discardShippingExpectation,
+  loadCheckoutSession,
   pendingOrderFor,
   rememberCheckoutOrder,
+  rememberShippingExpectation,
+  reconstructLostResponseFingerprint,
   renewCheckoutSession,
   resolveCheckoutSession,
+  resumableOrderFor,
+  retireCheckoutSession,
   savePendingCart,
   type CheckoutCustomer,
   type CheckoutSession,
+  type ShippingExpectation,
 } from "@/lib/checkoutSession";
 import { canUseApplePay, canUseGooglePay } from "@/lib/deviceWallets";
+import { useShippingOffer, type ShippingOfferState } from "@/lib/useShippingOffer";
+import {
+  NEXT_DAY_FEE_FILS,
+  SAME_DAY_FEE_FILS,
+  computeShippingQuote,
+  resolveShippingDestination,
+  shippingEligibility,
+  type DeliverySpeed,
+} from "@/lib/shippingQuote";
+import {
+  DEFAULT_SHIPPING_POLICY,
+  canonicalizeShippingPolicy,
+} from "@/lib/shippingPolicy";
+import { ShippingOffer } from "@/components/site/ShippingOffer";
+import { ShippingChoices } from "@/components/site/ShippingChoices";
+import { BRAND_LIST } from "@/lib/brands";
 import knetLogo from "@/assets/payment/knet.png";
 import cardLogo from "@/assets/payment/visa-mastercard.png";
 import applePayLogo from "@/assets/payment/apple-pay.png";
@@ -145,14 +172,58 @@ const BASE_METHODS: PaymentMethodItem[] = [
 
 /** The key is no longer usable, and the refused call ordered nothing. */
 const STALE_KEY_CODES = new Set(["checkout_key_conflict", "checkout_superseded", "checkout_key_expired"]);
+/**
+ * Payment states that may still be paid for the same frozen order. A terminal
+ * state, a cancelled order, or a missing order can never be continued.
+ */
+const RETRYABLE_PAYMENT_STATUSES = new Set([
+  "pending_payment",
+  "payment_failed",
+  "payment_cancelled",
+  "payment_expired",
+]);
+/**
+ * The server refused the delivery offer: the closing time passed, Same Day is
+ * not on offer, or the policy changed. The refused offer is dropped and the
+ * shopper confirms a new one.
+ */
+const SHIPPING_REFUSAL_CODES = new Set([
+  "same_day_cutoff_passed",
+  "same_day_unavailable",
+  "checkout_upgrade_required",
+  "invalid_shipping_destination",
+  "invalid_shipping_quote",
+  "invalid_shipping_policy",
+]);
+/** The brands a cart line may carry. Any other brand has no known price. */
+const KNOWN_BRANDS = new Set<string>(BRAND_LIST.map((brand) => brand.key));
+
+/**
+ * The server offer, when this surface can read it.
+ *
+ * The read lives in db.ts. A storefront surface that does not expose it (a
+ * preview, a partially built bundle) has no server clock and no offer: the
+ * checkout keeps its legacy free-delivery path and claims nothing. The read
+ * fails before it registers any hook, so the hook order never changes.
+ */
+function useShippingOfferSafely(): ShippingOfferState | null {
+  try {
+    return useShippingOffer();
+  } catch {
+    return null;
+  }
+}
+
 /** Waits for another request's lease on the same order to end. */
 const PAYMENT_RETRY_DELAY_MS = 2_000;
 const PAYMENT_RETRY_LIMIT = 2;
 /** What the shopper must confirm after the server quoted different totals. */
-type QuoteNotice = "price_changed" | "coupon_changed" | "price_and_coupon_changed";
+type QuoteNotice = "price_changed" | "coupon_changed" | "shipping_changed" | "price_and_coupon_changed";
 const QUOTE_NOTICE_KEY: Record<QuoteNotice, string> = {
   price_changed: "checkout.quote.priceChanged",
   coupon_changed: "checkout.quote.couponChanged",
+  // The delivery offer moved on its own: the coupon still stands.
+  shipping_changed: "shipping.choices.changed",
   price_and_coupon_changed: "checkout.quote.priceAndCouponChanged",
 };
 
@@ -162,10 +233,18 @@ export default function Checkout() {
   const { items, subtotalFils, clear, setQuantity, remove, syncUnitPrices } = useCart();
   const { t, lang } = useI18n();
   const navigate = useNavigate();
-  const { showCart, canCheckout, mode } = useEcommerceGates();
+  const gates = useEcommerceGates();
+  const { showCart, canCheckout, mode } = gates;
+  // The gate read reports its own readiness. A pending or failed read is not
+  // an open shop: nothing is submitted and nothing is resumed from it.
+  const gateRead = gates as typeof gates & { isPending?: boolean; isError?: boolean };
+  const gatesPending = gateRead.isPending === true || gateRead.isLoading === true;
+  const gatesFailed = gateRead.isError === true || gateRead.error != null;
   const setting = useSiteSetting<unknown>(PAGE_STYLE_KEYS.checkout, "default");
   const design = pageStyle(setting.data);
-  const { applied, discountFils, totalFils, updateCoupon } = useCartCoupon(subtotalFils);
+  // The product net after the coupon. Only this amount counts toward the
+  // free-delivery minimum; the delivery fee is added on top of it.
+  const { applied, discountFils, totalFils: productNetFils, updateCoupon } = useCartCoupon(subtotalFils);
   const createOrder = useCreateOrder();
   const { user } = useAuth();
   const { data: profile } = useProfile(user?.id);
@@ -247,6 +326,103 @@ export default function Checkout() {
   const areaOptions = selectedGov?.areas ?? [];
   const isKuwait = selectedCountry?.code === "KW";
 
+  // ---------------------------------------------------------------------
+  // Delivery
+  // ---------------------------------------------------------------------
+  // The offer comes from the server, with the server's clock: a device that
+  // is an hour out must not decide whether Same Day is still open.
+  const offer = useShippingOfferSafely();
+  const policy = offer?.policy ?? null;
+  // The corrected server clock, or the device clock on a surface that cannot
+  // read the offer at all.
+  const [deviceNow] = useState(() => new Date());
+  const now = offer?.now ?? deviceNow;
+  const { data: visibility } = usePriceVisibility();
+  // The confirmed speed. It only ever moves back to Next Day on its own.
+  const [speed, setSpeed] = useState<DeliverySpeed>("next_day");
+  // Set when the server refused the offer the shopper was looking at.
+  const [shippingNotice, setShippingNotice] = useState<string | null>(null);
+  // The canonical destination, when the address the shopper typed is a real
+  // one: Kuwait sends the area as the city, the other countries the governorate.
+  const destination = useMemo(() => {
+    if (!form.country || !form.governorate || !form.area) return null;
+    const city = isKuwait ? form.area : form.governorate;
+    const resolved = resolveShippingDestination(form.country, form.governorate, city, form.area);
+    return resolved.ok ? resolved : null;
+  }, [form.country, form.governorate, form.area, isKuwait]);
+  // Why Same Day is on offer or not, in one fixed order.
+  const eligibility = useMemo(
+    () => shippingEligibility(
+      policy ?? DEFAULT_SHIPPING_POLICY,
+      destination?.country ?? "",
+      destination?.far ?? false,
+      now,
+    ),
+    [policy, destination, now],
+  );
+  // The offer for this basket. The speed falls back to Next Day whenever Same
+  // Day cannot run, and the fee follows it.
+  const quote = useMemo(
+    () => policy
+      ? computeShippingQuote(
+        policy,
+        productNetFils,
+        destination?.country ?? "",
+        destination?.far ?? false,
+        speed,
+        now,
+      )
+      : null,
+    [policy, productNetFils, destination, speed, now],
+  );
+  const deliveryFeeFils = quote?.feeFils ?? 0;
+  // What the shopper pays: the products after the coupon, plus delivery.
+  const payableTotalFils = productNetFils + deliveryFeeFils;
+  // The delivery offer the shopper confirms. It travels with the request.
+  // It is built from the confirmed fields, not from the whole quote, so the
+  // corrected clock ticking by does not change the request.
+  const confirmedSpeed = quote?.speed;
+  const confirmedFeeFils = quote?.feeFils;
+  const shippingExpectation = useMemo((): ShippingExpectation | null => {
+    if (!policy || !confirmedSpeed || confirmedFeeFils === undefined || !destination) return null;
+    try {
+      return {
+        speed: confirmedSpeed,
+        feeFils: confirmedFeeFils,
+        policy: canonicalizeShippingPolicy(policy),
+        area: destination.area,
+      };
+    } catch {
+      return null;
+    }
+  }, [policy, confirmedSpeed, confirmedFeeFils, destination]);
+  // Prices must be allowed for every line before a price-derived offer shows.
+  const pricesVisible = useMemo(() => {
+    if (!visibility || visibility.global) return false;
+    return items.every((item) => KNOWN_BRANDS.has(item.brand) && visibility.brands[item.brand] === false);
+  }, [visibility, items]);
+  const thresholdFils = policy?.mode === "free_above_threshold" ? Math.round(policy.freeThresholdKwd * 1000) : 0;
+  const offerVisible =
+    !gatesPending && !gatesFailed && !gates.isOnHold && thresholdFils > 0 && pricesVisible;
+  // The frozen order this shopper can come back to, whatever they changed in
+  // the cart since. It is checked again on the server before anything is paid.
+  const [resumableOrderId, setResumableOrderId] = useState<string | null>(null);
+  const [guestToken, setGuestToken] = useState<string | null>(null);
+  useEffect(() => {
+    const stored = loadCheckoutSession();
+    setGuestToken(stored?.guestToken ?? null);
+    setResumableOrderId(resumableOrderFor(user?.id ?? null));
+  }, [user?.id]);
+  const confirmation = useCheckoutConfirmation(resumableOrderId ?? undefined, guestToken);
+  const resumableOrder = useMemo(() => {
+    const read = confirmation.data;
+    if (!read || !resumableOrderId || read.orderId !== resumableOrderId) return null;
+    if (read.orderStatus === "cancelled") return null;
+    if (read.paymentMethod !== "online") return null;
+    if (!RETRYABLE_PAYMENT_STATUSES.has(read.paymentStatus)) return null;
+    return read;
+  }, [confirmation.data, resumableOrderId]);
+
   const onCountryChange = (val: string) =>
     setForm((f) => ({ ...f, country: val, governorate: "", area: "" }));
   const onGovChange = (val: string) =>
@@ -288,13 +464,14 @@ export default function Checkout() {
         language: lang,
         subtotalFils,
         discountFils,
-        totalFils,
+        totalFils: payableTotalFils,
+        shippingExpectation: shippingExpectation ?? undefined,
       })
         .then((fingerprint) => setPendingOrderId(pendingOrderFor(fingerprint, user?.id ?? null)))
         .catch(() => setPendingOrderId(null));
     }, 300);
     return () => clearTimeout(timer);
-  }, [busy, lineItems, couponCode, lang, subtotalFils, discountFils, totalFils, user?.id, buildCustomer]);
+  }, [busy, lineItems, couponCode, lang, subtotalFils, discountFils, payableTotalFils, shippingExpectation, user?.id, buildCustomer]);
 
   // Shopping closed entirely: the cart icon is hidden, so this page is only
   // reachable by a stale link or a bookmark. Send the visitor to the catalogue.
@@ -303,7 +480,7 @@ export default function Checkout() {
   if (setting.isPending) return <SiteLayout><div role="status" className="min-h-80 animate-pulse bg-muted" /></SiteLayout>;
 
   if (items.length === 0) {
-    if (design !== "default") return <OrderLayout page="checkout" design={design} totalFils={totalFils} />;
+    if (design !== "default") return <OrderLayout page="checkout" design={design} totalFils={payableTotalFils} />;
     return (
       <SiteLayout>
         <section className="relative overflow-hidden py-24 md:py-32">
@@ -336,7 +513,9 @@ export default function Checkout() {
   }
 
   // Nothing is collected for a zero total: online payment is switched off and said so.
-  const zeroTotal = totalFils <= 0;
+  // A full discount with free delivery leaves nothing to pay; the same
+  // discount with paid delivery still has the delivery fee to pay.
+  const zeroTotal = payableTotalFils <= 0;
 
   const reportOrderError = (code: string) => {
     switch (code) {
@@ -348,6 +527,11 @@ export default function Checkout() {
         break;
       case "checkout_total_not_positive":
         toast.error(t("checkout.error.zeroTotal"));
+        break;
+      case "same_day_cutoff_passed":
+      case "same_day_unavailable":
+      case "checkout_upgrade_required":
+        toast.error(t("shipping.choices.changed"));
         break;
       case "checkout_key_conflict":
       case "checkout_superseded":
@@ -462,6 +646,53 @@ export default function Checkout() {
     setRedirecting(false);
   };
 
+  // Continues a frozen order: the same order, the same amount, the same
+  // items. The status is checked again on the server before anything is paid,
+  // and the basket that goes with it is the confirmed one, never the live cart.
+  const resumePayment = async (orderId: string) => {
+    if (!guestToken) {
+      toast.error(t("shipping.checkout.resumeFailed"));
+      return;
+    }
+    let read: CheckoutConfirmation | null = null;
+    try {
+      read = await fetchCheckoutConfirmation(orderId, guestToken);
+    } catch {
+      read = null;
+    }
+    if (!read || read.orderId !== orderId || read.orderStatus === "cancelled"
+      || read.paymentMethod !== "online" || !RETRYABLE_PAYMENT_STATUSES.has(read.paymentStatus)) {
+      setResumableOrderId(null);
+      toast.error(t("shipping.checkout.resumeFailed"));
+      return;
+    }
+    // The paid basket is the confirmed one: an edited cart must never be
+    // attached to an order that was already made.
+    const confirmedItems = read.items
+      .filter((item) => typeof item.productId === "string" && item.productId.length > 0)
+      .map((item) => ({ productId: item.productId as string, quantity: item.quantity }));
+    if (confirmedItems.length === 0 || confirmedItems.length !== read.items.length) {
+      toast.error(t("shipping.checkout.resumeFailed"));
+      return;
+    }
+    setRedirecting(true);
+    saveGuestToken(orderId, guestToken);
+    savePendingCart({ orderId, items: confirmedItems });
+    try {
+      const res = await createMyFatoorahPayment(orderId, null, guestToken);
+      if (res.success && res.payment_url) {
+        window.location.href = res.payment_url;
+        return;
+      }
+      reportPaymentError(orderId, res);
+    } catch {
+      toast.error(t("checkout.payment.gatewayUnreachable"), {
+        description: t("checkout.payment.gatewayUnreachableDesc"),
+      });
+    }
+    setRedirecting(false);
+  };
+
   const placeOrder = async () => {
     const customer = buildCustomer();
     const customerId = user?.id ?? null;
@@ -473,11 +704,55 @@ export default function Checkout() {
       language: lang,
       subtotalFils,
       discountFils,
-      totalFils,
+      totalFils: payableTotalFils,
+      shippingExpectation: shippingExpectation ?? undefined,
     });
+    // A request whose answer never arrived is retried with its own key, its
+    // own token and the offer it was sent with, even across the closing time
+    // or a policy change. The totals are rebuilt from the stored fee, not
+    // from today's offer, so a later policy cannot hide the original one.
+    const stored = loadCheckoutSession();
+    let expectation = shippingExpectation;
+    let recovered: CheckoutSession | null = null;
+    if (stored?.shippingExpectation && !stored.orderId) {
+      const candidate = await reconstructLostResponseFingerprint(
+        {
+          customerId,
+          items: lineItems,
+          couponCode,
+          customer,
+          language: lang,
+          subtotalFils,
+          discountFils,
+          totalFils: payableTotalFils,
+        },
+        stored.shippingExpectation,
+      ).catch(() => null);
+      if (candidate && candidate === stored.fingerprint) {
+        recovered = stored;
+        expectation = stored.shippingExpectation;
+      }
+    }
     // Same request as before keeps its key, so its unpaid order is reused. The
     // session belongs to this shopper: another sign-in in this tab gets a new one.
-    let session = resolveCheckoutSession(fingerprint, customerId);
+    const base = recovered ?? resolveCheckoutSession(fingerprint, customerId);
+    // The confirmed offer travels with the request, and is stored before the
+    // request is sent, so a lost answer can still be recognized.
+    let session = expectation ? rememberShippingExpectation(base, expectation) : base;
+    const requestTotalFils = expectation
+      ? Math.max(0, subtotalFils - discountFils) + expectation.feeFils
+      : payableTotalFils;
+    const requestQuote = expectation
+      ? {
+        subtotalFils,
+        discountFils,
+        totalFils: requestTotalFils,
+        deliverySpeed: expectation.speed,
+        deliveryFeeFils: expectation.feeFils,
+        shippingPolicy: expectation.policy,
+        shippingArea: expectation.area,
+      }
+      : { subtotalFils, discountFils, totalFils: requestTotalFils };
     for (let attempt = 0; ; attempt += 1) {
       let result: CreateOrderResult;
       try {
@@ -486,7 +761,7 @@ export default function Checkout() {
           customer,
           items: lineItems,
           couponCode,
-          expectedQuote: { subtotalFils, discountFils, totalFils },
+          expectedQuote: requestQuote,
           // The server digests the token and stores only the digest.
           paymentSessionToken: session.guestToken,
           language: lang,
@@ -499,11 +774,24 @@ export default function Checkout() {
           session = renewCheckoutSession(fingerprint, customerId);
           continue;
         }
+        // The delivery offer was refused: the closing time passed, Same Day is
+        // not on offer, or the policy changed. The refused offer is dropped,
+        // its key is retired, and the shopper confirms a new one.
+        if (SHIPPING_REFUSAL_CODES.has(code)) {
+          discardShippingExpectation();
+          retireCheckoutSession(customerId);
+          setShippingNotice(t("shipping.choices.changed"));
+          offer?.refetch();
+        }
         reportOrderError(code);
         return;
       }
       if (result.status === "quote_changed") {
         applyQuoteChange(result);
+        // The policy may have moved with the prices: the offer is read again,
+        // and the shopper confirms the new total from scratch.
+        discardShippingExpectation();
+        offer?.refetch();
         return;
       }
       if (result.status === "previous_order_open") {
@@ -542,6 +830,25 @@ export default function Checkout() {
     // from filling in a form that will be refused.
     if (!canCheckout) {
       toast.error(t("shop.hold.checkoutClosed"));
+      return;
+    }
+    // A gate that cannot be read is not an open shop.
+    if (gatesPending || gatesFailed) {
+      toast.error(t("checkout.error.generic"));
+      return;
+    }
+    // A frozen order this shopper already started is continued, never
+    // repriced: its own id and token carry it, even after the closing time
+    // or an edited basket.
+    if (resumableOrder) {
+      submitLock.current = true;
+      setSubmitting(true);
+      try {
+        await resumePayment(resumableOrder.orderId);
+      } finally {
+        submitLock.current = false;
+        setSubmitting(false);
+      }
       return;
     }
     if (!form.customerName.trim() || !form.customerEmail.trim() || !form.customerPhone.trim()) {
@@ -774,6 +1081,49 @@ export default function Checkout() {
       disabled={busy}
     />
   );
+  // The delivery block: one shared offer and one speed choice, above the totals.
+  const speedLabel = quote
+    ? destination?.far
+      ? t("shipping.choices.standard")
+      : quote.speed === "same_day"
+        ? t("shipping.choices.sameDay")
+        : t("shipping.choices.nextDay")
+    : t("shipping.choices.nextDay");
+  const deliverySummary = quote ? { speedLabel, feeFils: deliveryFeeFils } : undefined;
+  const shippingBlock = (
+    <>
+      <ShippingOffer
+        mode={policy?.mode}
+        thresholdFils={thresholdFils}
+        productNetFils={productNetFils}
+        visible={offerVisible}
+      />
+      {quote && (
+        <ShippingChoices
+          mode={policy?.mode}
+          value={quote.speed}
+          onChange={(next) => {
+            // A speed that cannot run is never selected, even by a stale click.
+            if (next === "same_day" && !eligibility.eligible) {
+              setSpeed("next_day");
+              return;
+            }
+            setSpeed(next);
+          }}
+          nextDayFeeFils={quote.free ? 0 : NEXT_DAY_FEE_FILS}
+          sameDayFeeFils={quote.free ? 0 : SAME_DAY_FEE_FILS}
+          sameDayEligible={eligibility.eligible}
+          sameDayReason={eligibility.reason}
+          cutoffTime={policy?.sameDayCutoffTime ?? DEFAULT_SHIPPING_POLICY.sameDayCutoffTime}
+          far={destination?.far ?? false}
+          disabled={busy}
+        />
+      )}
+      {offer?.isError === true && (
+        <p role="alert" className="shipping-choices-note">{t("shipping.offer.readFailed")}</p>
+      )}
+    </>
+  );
   const noticeClass =
     "mt-4 rounded-lg border px-3 py-2.5 text-xs dark:bg-slate-950/40";
   const hold = !canCheckout && (
@@ -792,6 +1142,16 @@ export default function Checkout() {
     <p role="status" className={cn(noticeClass, "border-sky-300/70 bg-sky-50 text-sky-900 dark:border-sky-500/30 dark:text-sky-100")}>
       {t(QUOTE_NOTICE_KEY[quoteNotice])}
     </p>
+  );
+  // The server refused the delivery offer the shopper was looking at.
+  const shippingNoticePanel = shippingNotice && !busy && (
+    <p role="alert" className={cn(noticeClass, "border-amber-300/70 bg-amber-50 text-amber-900 dark:border-amber-500/30 dark:text-amber-100")}>
+      {shippingNotice}
+    </p>
+  );
+  // An order this shopper already started can be continued as it is.
+  const resumableNotice = resumableOrder && !busy && !quoteNotice && (
+    <p className="mt-4 text-xs text-muted-foreground">{t("shipping.checkout.resume")}</p>
   );
   const pendingOrderNotice = pendingOrderId && !busy && !quoteNotice && (
     <p className="mt-4 text-xs text-muted-foreground">{t("checkout.pendingOrder")}</p>
@@ -824,7 +1184,7 @@ export default function Checkout() {
 
   if (design !== "default") {
     return (
-      <OrderLayout page="checkout" design={design} totalFils={totalFils}>
+      <OrderLayout page="checkout" design={design} totalFils={payableTotalFils}>
         <CheckoutSteps
           key={design}
           design={design}
@@ -834,10 +1194,19 @@ export default function Checkout() {
           onSubmit={submit}
           disabled={busy}
           summary={(ready) => (
-            <OrderSummary totalFils={totalFils} discountFils={discountFils} coupon={coupon} disabled={busy}>
+            <OrderSummary
+              totalFils={payableTotalFils}
+              discountFils={discountFils}
+              coupon={coupon}
+              shipping={shippingBlock}
+              delivery={deliverySummary}
+              disabled={busy}
+            >
               {hold}
               {zeroTotalNotice}
               {quoteNoticePanel}
+              {shippingNoticePanel}
+              {resumableNotice}
               {pendingOrderNotice}
               {ready && payButton}
             </OrderSummary>
@@ -993,6 +1362,8 @@ export default function Checkout() {
                   {coupon}
                 </div>
 
+                {shippingBlock}
+
                 <div className="space-y-3 text-sm border-t border-border/60 pt-4">
                   <div className="flex justify-between">
                     <span className="text-muted-foreground">{t("cart.subtotal")}</span>
@@ -1009,10 +1380,22 @@ export default function Checkout() {
                       </span>
                     </div>
                   )}
+                  {deliverySummary && (
+                    <>
+                      <div className="flex justify-between">
+                        <span className="text-muted-foreground">{t("shipping.checkout.speed")}</span>
+                        <span className="font-semibold">{deliverySummary.speedLabel}</span>
+                      </div>
+                      <div className="flex justify-between">
+                        <span className="text-muted-foreground">{t("shipping.checkout.fee")}</span>
+                        <span className="font-semibold">{formatKwd(deliverySummary.feeFils, lang)}</span>
+                      </div>
+                    </>
+                  )}
                   <div className="flex justify-between items-baseline pt-2">
                     <span className="font-semibold text-base">{t("cart.total")}</span>
                     <span className="font-extrabold text-2xl bg-gradient-to-r from-sky-500 via-violet-500 to-pink-500 bg-clip-text text-transparent">
-                      {formatKwd(totalFils, lang)}
+                      {formatKwd(payableTotalFils, lang)}
                     </span>
                   </div>
                 </div>
@@ -1020,6 +1403,8 @@ export default function Checkout() {
                 {hold}
                 {zeroTotalNotice}
                 {quoteNoticePanel}
+                {shippingNoticePanel}
+                {resumableNotice}
                 {pendingOrderNotice}
                 {payButton}
               </GlowCard>
