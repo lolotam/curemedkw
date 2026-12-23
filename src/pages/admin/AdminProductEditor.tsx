@@ -564,9 +564,6 @@ function ProductEditor({ id }: { id?: string }) {
     // cannot clobber a newer saved value. Only `offerReleaseEdit` is sent.
     const { autoplayEdit, galleryAutoplay: _stored, retryUpdatedAt, offerReleaseEdit, isOfferRelease: _storedOfferRelease, ...fields } = form;
     const submittedDraft = lastDraft.current;
-    // The flag value this save actually submits, so completion can tell a
-    // settled choice apart from a newer toggle made while the request flew.
-    const submittedOfferRelease = offerReleaseEdit ?? false;
     // The saved pair is always valid for the brand, even from a draft that
     // was restored with a style the brand cannot use.
     const payload = { ...fields, landingTheme: normalizeLandingThemeForBrand(form.landingTheme, form.brand),
@@ -587,14 +584,18 @@ function ProductEditor({ id }: { id?: string }) {
         }
         savedStyle.current = created.landingTheme;
         setEditor(state => {
-          if (state.revision === revision) return { form: state.form, canonical };
+          if (state.revision === revision) {
+            // No newer toggle happened while the create request flew; the
+            // created row already carries the submitted flag, so settle.
+            return { form: { ...state.form, offerReleaseEdit: undefined }, canonical };
+          }
           const base = created.galleryAutoplay ?? null;
           const value = state.form.autoplayEdit ? state.form.autoplayEdit.value : null;
           return { ...state, canonical, form: { ...state.form,
             autoplayEdit: value === base ? undefined : { base, value },
-            // The created row already carries the submitted flag; keep any
-            // newer toggle made while the create request was in flight.
-            offerReleaseEdit: state.form.offerReleaseEdit === submittedOfferRelease
+            // Compare against the flag actually persisted on the created row;
+            // keep any newer toggle made while the request was in flight.
+            offerReleaseEdit: state.form.offerReleaseEdit === created.isOfferRelease
               ? undefined
               : state.form.offerReleaseEdit,
           } };
@@ -630,9 +631,10 @@ function ProductEditor({ id }: { id?: string }) {
           const next = state.revision === revision
             ? { form: current, canonical: updated.slug || existing.slug || existing.id }
             : state;
-          // The saved row carries the submitted flag; clear the edit only when
-          // no newer toggle happened while the request was in flight.
-          const settledOfferRelease = current.offerReleaseEdit === submittedOfferRelease
+          // Compare against the flag actually persisted on the updated row:
+          // clearing on the submitted value would wrongly settle a newer
+          // toggle made while the request was in flight.
+          const settledOfferRelease = current.offerReleaseEdit === updated.isOfferRelease
             ? undefined
             : current.offerReleaseEdit;
           if (!autoplayEdit) return {
@@ -1267,7 +1269,9 @@ function ProductEditor({ id }: { id?: string }) {
                   onCheckedChange={(v) => setForm((f) => ({
                     ...f,
                     // Reverting to the stored choice clears the intentional edit.
-                    offerReleaseEdit: v === (isNew ? false : (existing?.isOfferRelease ?? false)) ? undefined : v,
+                    // While a save is in flight it may commit the opposite
+                    // boolean, so the stored value is not yet settled.
+                    offerReleaseEdit: !saving && v === (isNew ? false : (existing?.isOfferRelease ?? false)) ? undefined : v,
                   }))}
                 />
               </div>
