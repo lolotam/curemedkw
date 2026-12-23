@@ -11,6 +11,7 @@
 
 import { useI18n } from "@/lib/i18n";
 import { formatKwd } from "@/lib/checkoutMoney";
+import { formatCutoffTime } from "@/lib/shippingPolicy";
 import type { DeliverySpeed, ShippingEligibilityReason } from "@/lib/shippingQuote";
 import type { ShippingPolicyMode } from "@/lib/shippingPolicy";
 import { cn } from "@/lib/utils";
@@ -36,18 +37,6 @@ export interface ShippingChoicesProps {
   far: boolean;
   /** Freezes the group while the order is being placed. */
   disabled?: boolean;
-}
-
-/** The closing time in the reader's 12-hour form, e.g. "1:00 PM" / "1:00 ظهرًا". */
-export function formatCutoffTime(cutoff: string, lang: "ar" | "en"): string {
-  const [rawHours, rawMinutes] = (cutoff ?? "").split(":");
-  const hours = Number(rawHours);
-  const minutes = Number(rawMinutes);
-  if (!Number.isInteger(hours) || !Number.isInteger(minutes)) return cutoff ?? "";
-  const hour12 = hours % 12 === 0 ? 12 : hours % 12;
-  const mm = String(minutes).padStart(2, "0");
-  if (lang === "ar") return hour12 + ":" + mm + " " + (hours < 12 ? "صباحًا" : "ظهرًا");
-  return hour12 + ":" + mm + " " + (hours < 12 ? "AM" : "PM");
 }
 
 /** Reasons that mean the store does not offer Same Day at all. */

@@ -217,6 +217,23 @@ export function canonicalizeShippingPolicy(input: ShippingPolicy): ShippingPolic
 }
 
 /**
+ * The closing time in the reader's 12-hour form, e.g. "1:00 PM" / "1:00 ظهرًا".
+ *
+ * It lives here, not in a component file, because a policy value is read by
+ * the storefront, the admin card and the receipt alike.
+ */
+export function formatCutoffTime(cutoff: string, lang: "ar" | "en"): string {
+  const [rawHours, rawMinutes] = (cutoff ?? "").split(":");
+  const hours = Number(rawHours);
+  const minutes = Number(rawMinutes);
+  if (!Number.isInteger(hours) || !Number.isInteger(minutes)) return cutoff ?? "";
+  const hour12 = hours % 12 === 0 ? 12 : hours % 12;
+  const mm = String(minutes).padStart(2, "0");
+  if (lang === "ar") return hour12 + ":" + mm + " " + (hours < 12 ? "صباحًا" : "ظهرًا");
+  return hour12 + ":" + mm + " " + (hours < 12 ? "AM" : "PM");
+}
+
+/**
  * The threshold an admin typed, as a KWD number, or null when the draft is
  * not a usable amount. Plain decimal digits only: no sign, no exponent, no
  * thousands separator, at most three decimals, and strictly positive.

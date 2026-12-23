@@ -1,5 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { supabase } from "@/integrations/supabase/clientRuntime";
+import type { Json } from "@/integrations/supabase/types";
 import { convertToWebP } from "@/lib/imageConvert";
 import { logOperation } from "@/lib/logs";
 import {
@@ -1452,6 +1453,11 @@ export function useEcommerceGates(): EcommerceGatesState {
   return {
     ...resolveEcommerceMode(query.data),
     isLoading: query.isLoading,
+    // How the setting read is doing, on top of the resolved gates: a read
+    // that has not settled yet, and a read that failed. Both are additive,
+    // so every existing consumer of the gates keeps working unchanged.
+    isPending: query.isPending,
+    isError: query.isError,
     error: (query.error as Error | null) ?? null,
     refetch: () => {
       void query.refetch();
@@ -1469,6 +1475,10 @@ export function useEcommerceGates(): EcommerceGatesState {
 export interface EcommerceGatesState extends EcommerceGates {
   /** True while the setting is still being read. */
   isLoading: boolean;
+  /** True until the read has settled, successfully or not. */
+  isPending: boolean;
+  /** True when the read failed. */
+  isError: boolean;
   /** The read error, when the setting could not be read. */
   error: Error | null;
   /** Reads the setting again. */
@@ -1898,6 +1908,23 @@ export interface ExpectedQuote {
   shippingArea?: string;
 }
 
+/**
+ * The confirmed policy as plain JSON.
+ *
+ * The wire type is `Json`, and an interface has no index signature, so the
+ * canonical fields are copied into a literal. The copy is exact: the server
+ * re-reads the policy and refuses anything it would not have accepted.
+ */
+function shippingPolicyToJson(policy: ShippingPolicy): Json {
+  return {
+    mode: policy.mode,
+    freeThresholdKwd: policy.freeThresholdKwd,
+    sameDayEnabled: policy.sameDayEnabled,
+    sameDayCutoffTime: policy.sameDayCutoffTime,
+    sameDayDays: [...policy.sameDayDays],
+  };
+}
+
 export type CreateOrderStatus = "created" | "reused" | "quote_changed" | "previous_order_open";
 
 export interface CreateOrderResult {
@@ -2005,6 +2032,24 @@ export function useCreateOrder() {
   return useMutation({
     mutationFn: async (input: CreateOrderInput): Promise<CreateOrderResult> => {
       const c = input.customer;
+      // The confirmed quote. The shipping fields travel together: the server
+      // expects either the three amounts of a v1 request or the complete v2
+      // shape, and a request that mixes the two is refused.
+      const expectedQuote: Json = {
+        subtotal_millis: input.expectedQuote.subtotalFils,
+        discount_millis: input.expectedQuote.discountFils,
+        total_millis: input.expectedQuote.totalFils,
+        ...(input.expectedQuote.deliverySpeed &&
+        input.expectedQuote.shippingPolicy &&
+        input.expectedQuote.shippingArea !== undefined
+          ? {
+            delivery_speed: input.expectedQuote.deliverySpeed,
+            delivery_fee_millis: input.expectedQuote.deliveryFeeFils ?? 0,
+            shipping_policy: shippingPolicyToJson(input.expectedQuote.shippingPolicy),
+            shipping_area: input.expectedQuote.shippingArea,
+          }
+          : {}),
+      };
       const { data, error } = await supabase.rpc("create_checkout_order", {
         p_checkout_key: input.checkoutKey,
         p_customer: {
@@ -2023,23 +2068,7 @@ export function useCreateOrder() {
         },
         p_items: input.items.map((i) => ({ product_id: i.productId, quantity: i.quantity })),
         p_coupon_code: input.couponCode ?? null,
-        p_expected_quote: {
-          subtotal_millis: input.expectedQuote.subtotalFils,
-          discount_millis: input.expectedQuote.discountFils,
-          total_millis: input.expectedQuote.totalFils,
-          // The shipping fields travel together: the server expects either
-          // the three amounts of a v1 request or the complete v2 shape.
-          ...(input.expectedQuote.deliverySpeed &&
-          input.expectedQuote.shippingPolicy &&
-          input.expectedQuote.shippingArea !== undefined
-            ? {
-              delivery_speed: input.expectedQuote.deliverySpeed,
-              delivery_fee_millis: input.expectedQuote.deliveryFeeFils ?? 0,
-              shipping_policy: input.expectedQuote.shippingPolicy,
-              shipping_area: input.expectedQuote.shippingArea,
-            }
-            : {}),
-        },
+        p_expected_quote: expectedQuote,
         p_payment_session_token: input.paymentSessionToken ?? null,
         p_language: input.language,
       });

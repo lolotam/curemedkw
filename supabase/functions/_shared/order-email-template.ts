@@ -7,10 +7,10 @@
 //
 // ESCAPING CONTRACT
 // Every token is HTML-escaped when the token map is *built* (`buildOrderTokens`).
-// `items_rows` and `address_block` are the only exceptions: they are HTML
-// fragments assembled here from already-escaped parts. `renderTemplate` is a
-// dumb string replace and never escapes — so a template author can rely on
-// tokens being safe, and we never double-escape.
+// `items_rows`, `address_block` and `shipping_row` are the only exceptions:
+// they are HTML fragments assembled here from already-escaped parts.
+// `renderTemplate` is a dumb string replace and never escapes — so a template
+// author can rely on tokens being safe, and we never double-escape.
 
 export type EmailLang = "ar" | "en";
 export type EmailAudience = "customer" | "admin";
@@ -39,6 +39,10 @@ export const ORDER_EMAIL_TOKENS = [
   "items_rows",
   "items_summary",
   "address_block",
+  "delivery_fee",
+  "delivery_speed",
+  "shipping_notice",
+  "shipping_row",
   "notes",
   "invoice_url",
   "storefront_url",
@@ -93,6 +97,51 @@ const LABELS: Record<EmailLang, Record<string, string>> = {
   },
 };
 
+/**
+ * The confirmed delivery of a v2 order.
+ *
+ * A legacy order has no confirmed speed and no frozen policy, so it has no
+ * delivery block at all: the receipt shows nothing rather than a blank row,
+ * a placeholder or an invented zero.
+ */
+export const SHIPPING_SPEEDS = ["next_day", "same_day"] as const;
+export type ShippingSpeed = (typeof SHIPPING_SPEEDS)[number];
+
+const SHIPPING_LABELS: Record<EmailLang, Record<string, string>> = {
+  en: {
+    delivery: "Delivery",
+    deliveryFee: "Delivery fee",
+    nextDay: "Next Day",
+    sameDay: "Same Day",
+  },
+  ar: {
+    delivery: "التوصيل",
+    deliveryFee: "رسوم التوصيل",
+    nextDay: "التوصيل في اليوم التالي",
+    sameDay: "التوصيل في نفس اليوم",
+  },
+};
+
+/**
+ * The distant-area notice. The standard rate still applies there; delivery
+ * only takes longer, and Same Day never runs. No arrival date is promised.
+ */
+const FAR_NOTICE: Record<EmailLang, string> = {
+  en: "Standard rate applies. Delivery to this area takes extra time. Same Day is unavailable.",
+  ar: "تُطبّق التعرفة العادية. التوصيل لهذه المنطقة يستغرق وقتًا إضافيًا، والتوصيل في نفس اليوم غير متاح.",
+};
+
+/** The frozen policy snapshot of a v2 order, when it says the area is far. */
+function isFarSnapshot(snapshot: Record<string, unknown> | null | undefined): boolean {
+  return !!snapshot && snapshot.far === true;
+}
+
+/** The confirmed speed of an order, or null for a legacy order. */
+function shippingSpeedOf(order: OrderLike): ShippingSpeed | null {
+  const speed = String(order.delivery_speed ?? "").trim().toLowerCase();
+  return speed === "next_day" || speed === "same_day" ? speed : null;
+}
+
 const CELL = "padding:10px 12px;border-bottom:1px solid #eeeeee;font-size:13px;";
 
 function buildItemsRows(items: OrderItemLike[], lang: EmailLang): string {
@@ -132,6 +181,35 @@ ${notes ? `<br/><em>${esc(l.notes)}: ${esc(notes)}</em>` : ""}
 </div>`;
 }
 
+/**
+ * The delivery block of a receipt: the confirmed speed, the fee that was
+ * charged, and — for a distant area — the extra-time notice.
+ *
+ * A pre-escaped HTML fragment, like the address block. A legacy order never
+ * reaches it: its shipping row stays an empty string, so the receipt shows no
+ * blank row, no placeholder and no invented zero.
+ */
+function buildShippingRow(
+  shipping: { speed: ShippingSpeed; fee: string; far: boolean },
+  lang: EmailLang,
+  currency: string,
+): string {
+  const l = SHIPPING_LABELS[lang];
+  const align = lang === "ar" ? "right" : "left";
+  const speed = shipping.speed === "same_day" ? l.sameDay : l.nextDay;
+  const rows = [
+    `<tr><td style="${CELL}color:#666666;">${esc(l.delivery)}</td><td style="${CELL}text-align:${align};font-weight:600;">${esc(speed)}</td></tr>`,
+    `<tr><td style="${CELL}color:#666666;">${esc(l.deliveryFee)}</td><td style="${CELL}text-align:${align};font-weight:600;">${esc(currency)} ${esc(shipping.fee)}</td></tr>`,
+  ].join("\n");
+  const notice = shipping.far
+    ? `<p style="margin:12px 0 0;font-size:13px;color:#444444;text-align:${align};">${esc(FAR_NOTICE[lang])}</p>`
+    : "";
+  return `<table role="presentation" width="100%" style="border-collapse:collapse;margin-top:14px;font-size:14px;">
+${rows}
+</table>
+${notice}`;
+}
+
 export interface OrderItemLike {
   product_name_snapshot?: string | null;
   quantity?: number | string | null;
@@ -151,6 +229,12 @@ export interface OrderLike {
   discount_amount?: number | string | null;
   coupon_code?: string | null;
   total?: number | string | null;
+  /** The confirmed delivery fee in KWD. A legacy order has none. */
+  delivery_fee?: number | string | null;
+  /** The confirmed delivery speed: `next_day` or `same_day`. */
+  delivery_speed?: string | null;
+  /** The frozen shipping policy snapshot of the order. */
+  shipping_policy_snapshot?: Record<string, unknown> | null;
   governorate?: string | null;
   area?: string | null;
   block?: string | null;
@@ -177,43 +261,66 @@ export interface BuildTokenOptions {
   currency?: string;
 }
 
+/**
+ * The order the receipt is built from.
+ *
+ * A stored order is read as `OrderLike`. A caller that only holds an untyped
+ * row — straight from the database, for example — is accepted too: this
+ * renderer is the one place that decides which fields exist, and it formats
+ * every value defensively instead of trusting it.
+ */
 export function buildOrderTokens(
-  order: OrderLike,
+  order: OrderLike | Record<string, unknown>,
   items: OrderItemLike[],
   opts: BuildTokenOptions,
 ): TokenMap {
+  const o = order as OrderLike;
   const lang = opts.lang;
   const storefront = String(opts.storefrontUrl ?? "").replace(/\/+$/, "");
-  const orderNumber = String(order.order_number ?? "");
+  const orderNumber = String(o.order_number ?? "");
   const currency = opts.currency ?? "KD";
 
-  const orderDate = order.created_at
-    ? new Date(order.created_at).toISOString().slice(0, 10)
+  const orderDate = o.created_at
+    ? new Date(o.created_at).toISOString().slice(0, 10)
     : "";
 
   const itemsSummary = items
     .map((it) => `• ${it.product_name_snapshot} x${it.quantity}`)
     .join("\n");
 
+  // The confirmed delivery. A legacy order has no speed, so it has no
+  // delivery block at all.
+  const speed = shippingSpeedOf(o);
+  const shipping = speed
+    ? { speed, fee: money(o.delivery_fee), far: isFarSnapshot(o.shipping_policy_snapshot) }
+    : null;
+  const speedLabel = shipping
+    ? (shipping.speed === "same_day" ? SHIPPING_LABELS[lang].sameDay : SHIPPING_LABELS[lang].nextDay)
+    : "";
+
   return {
     order_number: esc(orderNumber),
     order_date: esc(orderDate),
-    customer_name: esc(order.customer_name),
-    customer_email: esc(order.customer_email),
-    customer_phone: esc(order.customer_phone),
+    customer_name: esc(o.customer_name),
+    customer_email: esc(o.customer_email),
+    customer_phone: esc(o.customer_phone),
     payment_method: esc(
-      isCodOrder(order) ? COD_LABEL[lang] : order.payment_online_method || order.payment_method || "—",
+      isCodOrder(o) ? COD_LABEL[lang] : o.payment_online_method || o.payment_method || "—",
     ),
-    subtotal: esc(money(order.subtotal)),
-    discount_amount: esc(money(order.discount_amount)),
-    coupon_code: esc(order.coupon_code ?? ""),
-    total: esc(money(order.total)),
+    subtotal: esc(money(o.subtotal)),
+    discount_amount: esc(money(o.discount_amount)),
+    coupon_code: esc(o.coupon_code ?? ""),
+    total: esc(money(o.total)),
     currency: esc(currency),
     // Pre-escaped HTML fragments — see the escaping contract at the top.
     items_rows: buildItemsRows(items, lang),
-    address_block: buildAddressBlock(order, lang),
+    address_block: buildAddressBlock(o, lang),
     items_summary: esc(itemsSummary),
-    notes: esc(order.notes ?? ""),
+    delivery_fee: shipping ? esc(shipping.fee) : "",
+    delivery_speed: shipping ? esc(speedLabel) : "",
+    shipping_notice: shipping?.far ? esc(FAR_NOTICE[lang]) : "",
+    shipping_row: shipping ? buildShippingRow(shipping, lang, currency) : "",
+    notes: esc(o.notes ?? ""),
     invoice_url: esc(storefront && orderNumber ? `${storefront}/order/${orderNumber}` : ""),
     storefront_url: esc(storefront),
     store_name: esc(opts.storeName ?? "Curemed"),
@@ -244,6 +351,15 @@ export function buildPlainText(
     ...(opts.cod ? [isAr ? `الدفع: ${t("payment_method")}` : `Payment: ${t("payment_method")}`] : []),
     "",
     t("items_summary"),
+    "",
+    // The confirmed delivery. Nothing at all for a legacy order.
+    ...(tokens.delivery_fee
+      ? [
+        isAr ? `التوصيل: ${t("delivery_speed")}` : `Delivery: ${t("delivery_speed")}`,
+        isAr ? `رسوم التوصيل: ${t("currency")} ${t("delivery_fee")}` : `Delivery fee: ${t("currency")} ${t("delivery_fee")}`,
+      ]
+      : []),
+    ...(tokens.shipping_notice ? [t("shipping_notice")] : []),
     "",
     isAr
       ? `الإجمالي: ${t("currency")} ${t("total")}`
@@ -333,6 +449,8 @@ ${customerRows}
 <tr><td style="padding:3px 0;color:#666666;">${isAr ? "الخصم" : "Discount"}</td><td style="padding:3px 0;text-align:${isAr ? "left" : "right"};">- {{currency}} {{discount_amount}}</td></tr>
 <tr><td style="padding:10px 0 0;font-size:16px;font-weight:700;">${isAr ? "الإجمالي" : "Total"}</td><td style="padding:10px 0 0;text-align:${isAr ? "left" : "right"};font-size:16px;font-weight:700;">{{currency}} {{total}}</td></tr>
 </table>
+
+{{shipping_row}}
 
 {{address_block}}
 </div>

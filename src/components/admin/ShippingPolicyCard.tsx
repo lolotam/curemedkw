@@ -28,7 +28,7 @@ import {
 } from "@/lib/shippingPolicy";
 import { SHIPPING_OFFER_QUERY_KEY } from "@/lib/useShippingOffer";
 import { useAdminText } from "@/lib/adminText";
-import { formatCutoffTime } from "@/components/site/ShippingChoices";
+import { formatCutoffTime } from "@/lib/shippingPolicy";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";

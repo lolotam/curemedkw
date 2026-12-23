@@ -1,4 +1,5 @@
 import { useAdminText } from "@/lib/adminText";
+import { useI18n } from "@/lib/i18n";
 import { useMemo, useState } from "react";
 import { Loader2, Package, Eye, Trash2, Search, MessageSquare, Send, Copy } from "lucide-react";
 import { supabase } from "@/integrations/supabase/clientRuntime";
@@ -54,8 +55,25 @@ const PAY_COLORS: Record<PaymentStatus, string> = {
   partially_refunded: "bg-zinc-500/10 text-zinc-700 dark:text-zinc-300",
 };
 
+/**
+ * The confirmed delivery speed of a frozen order.
+ *
+ * A distant area is labelled as standard delivery: the rate is the ordinary
+ * one there, only the time differs. A legacy order has no confirmed speed
+ * and shows no delivery at all.
+ */
+function deliverySpeedLabel(
+  speed: string,
+  snapshot: Record<string, unknown> | null,
+  t: (key: string) => string,
+): string {
+  if (snapshot?.far === true) return t("shipping.choices.standard");
+  return speed === "same_day" ? t("shipping.choices.sameDay") : t("shipping.choices.nextDay");
+}
+
 export default function AdminOrders() {
   const tr = useAdminText();
+  const { t } = useI18n();
   const { data: orders = [], isLoading } = useOrders();
   const updateOrder = useUpdateOrder();
   const deleteOrder = useDeleteOrder();
@@ -140,6 +158,7 @@ export default function AdminOrders() {
               <TableRow>
                 <TableHead>{tr("Order #")}</TableHead>
                 <TableHead>{tr("Customer")}</TableHead>
+                <TableHead>{tr("Delivery")}</TableHead>
                 <TableHead>{tr("Total")}</TableHead>
                 <TableHead>{tr("Payment")}</TableHead>
                 <TableHead>{tr("Status")}</TableHead>
@@ -163,7 +182,19 @@ export default function AdminOrders() {
                     <div className="font-medium">{o.customerName}</div>
                     <div className="text-xs text-muted-foreground">{o.customerPhone}</div>
                   </TableCell>
-                  <TableCell className="font-semibold">{tr("KD")} {o.total.toFixed(2)}</TableCell>
+                  <TableCell>
+                    {o.deliverySpeed ? (
+                      <>
+                        <div className="font-medium">{deliverySpeedLabel(o.deliverySpeed, o.shippingPolicySnapshot, t)}</div>
+                        <div className="text-xs text-muted-foreground">
+                          {o.deliveryFee > 0 ? `KD ${o.deliveryFee.toFixed(3)}` : t("shipping.offer.free")}
+                        </div>
+                      </>
+                    ) : (
+                      <span className="text-xs text-muted-foreground">—</span>
+                    )}
+                  </TableCell>
+                  <TableCell className="font-semibold">{tr("KD")} {o.total.toFixed(3)}</TableCell>
                   <TableCell>
                     <span className={cn("text-[10px] uppercase font-semibold rounded-full px-2 py-1", PAY_COLORS[o.paymentStatus])}>
                       {tr(o.paymentStatus)}
@@ -242,6 +273,7 @@ function OrderDetailDialog({ orderId, openPacking, onClose }: {
   onClose: () => void;
 }) {
   const tr = useAdminText();
+  const { t } = useI18n();
   const { data: order, isLoading } = useOrder(orderId ?? undefined);
   const updateOrder = useUpdateOrder();
   const notify = useCreateNotification();
@@ -322,16 +354,22 @@ function OrderDetailDialog({ orderId, openPacking, onClose }: {
                       <p className="font-medium text-sm">{i.productNameSnapshot}</p>
                       <p className="text-xs text-muted-foreground">{i.brandSnapshot} · ×{i.quantity}</p>
                     </div>
-                    <p className="text-sm font-semibold">{tr("KD")} {Number(i.lineTotal).toFixed(2)}</p>
+                    <p className="text-sm font-semibold">{tr("KD")} {Number(i.lineTotal).toFixed(3)}</p>
                   </li>
                 ))}
               </ul>
               <div className="border-t border-border pt-3 mt-1 space-y-1 text-sm">
-                <Row label={tr("Subtotal")} value={`KD ${order.subtotal.toFixed(2)}`} />
+                <Row label={tr("Subtotal")} value={`KD ${order.subtotal.toFixed(3)}`} />
                 {order.discountAmount > 0 && (
-                  <Row label={`Discount${order.couponCode ? ` (${order.couponCode})` : ""}`} value={`- KD ${order.discountAmount.toFixed(2)}`} />
+                  <Row label={`Discount${order.couponCode ? ` (${order.couponCode})` : ""}`} value={`- KD ${order.discountAmount.toFixed(3)}`} />
                 )}
-                <Row label={tr("Total")} value={`KD ${order.total.toFixed(2)}`} bold />
+                {order.deliverySpeed && (
+                  <Row label={t("shipping.checkout.speed")} value={deliverySpeedLabel(order.deliverySpeed, order.shippingPolicySnapshot, t)} />
+                )}
+                {order.deliverySpeed && (
+                  <Row label={t("shipping.checkout.fee")} value={order.deliveryFee > 0 ? `KD ${order.deliveryFee.toFixed(3)}` : t("shipping.offer.free")} />
+                )}
+                <Row label={tr("Total")} value={`KD ${order.total.toFixed(3)}`} bold />
               </div>
             </Section>
 
