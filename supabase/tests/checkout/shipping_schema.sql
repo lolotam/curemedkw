@@ -119,10 +119,10 @@ BEGIN
   -- 8. Verify orders CHECK refuses mixed legacy/v2 shapes.
   BEGIN
     INSERT INTO public.orders (
-      order_number, customer_name, customer_email, customer_phone,
+      order_number, customer_name, customer_email, customer_phone, payment_method,
       subtotal, discount_amount, total, delivery_fee, delivery_speed, shipping_policy_snapshot
     ) VALUES (
-      'CM-BAD-SHAPE', 'Test', 't@example.test', '+96550000001',
+      'CM-BAD-SHAPE', 'Test', 't@example.test', '+96550000001', 'pay_by_link',
       10, 0, 10, 0, 'next_day', NULL
     );
     RAISE EXCEPTION 'mixed_order_shape_accepted';

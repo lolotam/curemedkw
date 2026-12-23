@@ -48,7 +48,7 @@ describe("OrderConfirmation shipping breakdown (T024)", () => {
     );
 
     expect(screen.getByText(/CM-V2-100/)).toBeInTheDocument();
-    expect(screen.getByText(/1\.250/)).toBeInTheDocument();
+    expect(screen.getByText(/KD 1\.250/)).toBeInTheDocument();
     expect(screen.getByText(/21\.250/)).toBeInTheDocument();
     expect(screen.getByText(/extra time/i)).toBeInTheDocument();
   });

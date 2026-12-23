@@ -1,7 +1,7 @@
 import type { ReactNode } from "react";
 import { render, screen, waitFor } from "@testing-library/react";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { CartProvider } from "@/lib/cart";
 import { I18nPreview } from "@/lib/i18n";
 import PaymentCallback from "./PaymentCallback";
@@ -21,6 +21,24 @@ vi.mock("@/lib/db", () => ({
 vi.mock("@/components/site/SiteLayout", () => ({
   SiteLayout: ({ children }: { children: ReactNode }) => <>{children}</>,
 }));
+
+beforeAll(() => {
+  vi.stubGlobal(
+    "IntersectionObserver",
+    class {
+      observe() {}
+      unobserve() {}
+      disconnect() {}
+      takeRecords() {
+        return [];
+      }
+    },
+  );
+});
+
+afterAll(() => {
+  vi.unstubAllGlobals();
+});
 
 describe("PaymentCallback shipping & edited-cart safety (T024, OBJ-04)", () => {
   beforeEach(() => {

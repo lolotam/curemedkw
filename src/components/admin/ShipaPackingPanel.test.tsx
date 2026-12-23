@@ -26,7 +26,8 @@ const order: Order = {
   customerEmail: "buyer@example.test", customerPhone: "+96550000001", country: "Kuwait",
   governorate: "Hawally", city: "Hawally", area: "Hawally", block: "1", street: "1",
   building: "2", addressLine: "Test address", notes: "", adminNotes: "",
-  subtotal: 20, discountAmount: 0, total: 20, couponCode: null, paymentMethod: "pay_by_link",
+  subtotal: 20, discountAmount: 0, deliveryFee: 0, deliverySpeed: null, shippingPolicySnapshot: null,
+  total: 20, couponCode: null, paymentMethod: "pay_by_link",
   paymentStatus: "paid", orderStatus: "processing", createdAt: "2026-11-01T00:00:00Z",
   updatedAt: "2026-11-01T00:00:00Z", items: [],
 };
