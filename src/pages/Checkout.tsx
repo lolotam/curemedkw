@@ -306,6 +306,10 @@ export default function Checkout() {
   // The server offer this surface anchors between the quote change and the
   // next offer read, and the flag for a read the shopper is waiting on.
   const [serverOfferOverride, setServerOfferOverride] = useState<OfferSnapshot | null>(null);
+  // What the override replaced: the server time and policy of the offer read
+  // as it stood when the snapshot was taken. The moment a read lands with a
+  // different one, the snapshot stands down — a newer read always wins.
+  const [overrideBase, setOverrideBase] = useState<{ serverTime: string | null; policyKey: string | null } | null>(null);
   const [awaitingOfferRefresh, setAwaitingOfferRefresh] = useState(false);
   // True while a stored request may still be a lost answer: set synchronously
   // from the stored session, then refined by the fingerprint comparison.
@@ -411,6 +415,18 @@ export default function Checkout() {
     }
     return offer?.now ?? deviceNow;
   }, [serverOfferOverride, offer, deviceNow]);
+  // The instant `offer.now` stood at, with the monotonic reading taken at the
+  // same moment, so the submit-time re-check derives the live instant from
+  // the anchor instead of reusing a value that was rendered seconds ago.
+  const offerNowMs = offer?.now.getTime();
+  const offerNowRef = useRef<{ ms: number; perfMs: number } | null>(null);
+  useEffect(() => {
+    if (offerNowMs === undefined) {
+      offerNowRef.current = null;
+      return;
+    }
+    offerNowRef.current = { ms: offerNowMs, perfMs: performance.now() };
+  }, [offerNowMs, offer?.serverTime]);
   // The price-visibility row, read through the storefront hook. A `true`
   // flag — `global` or a brand's — hides that price; a read that has not
   // settled, or that failed, hides prices until it does.
@@ -527,6 +543,26 @@ export default function Checkout() {
     if (!RETRYABLE_PAYMENT_STATUSES.has(read.paymentStatus)) return null;
     return read;
   }, [confirmation.data, resumableOrderId]);
+  // Whether the frozen order's own lines may be shown and its amount paid:
+  // every line needs a known brand whose price the visibility row allows, a
+  // real product id and a positive whole quantity. The check runs against
+  // the frozen order's items alone — never against the cart as it stands
+  // now — so an edited cart can neither reveal nor pay for an order whose
+  // own lines are hidden, and a visible frozen order stays resumable even
+  // when the cart picked up a hidden brand since.
+  const resumableOrderEligible = useMemo(() => {
+    const visibility = visibilityQuery.data;
+    if (!resumableOrder || visibilityPending || visibilityFailed || !visibility) return false;
+    if (visibility.global !== false) return false;
+    if (!Array.isArray(resumableOrder.items) || resumableOrder.items.length === 0) return false;
+    return resumableOrder.items.every((item) =>
+      typeof item.productId === "string" && item.productId.length > 0
+      && Number.isInteger(item.quantity) && item.quantity > 0
+      && typeof item.brand === "string" && item.brand.length > 0
+      && KNOWN_BRANDS.has(item.brand)
+      && visibility.brands[item.brand] === false
+    );
+  }, [resumableOrder, visibilityPending, visibilityFailed, visibilityQuery.data]);
 
   const onCountryChange = (val: string) =>
     setForm((f) => ({ ...f, country: val, governorate: "", area: "" }));
@@ -640,7 +676,27 @@ export default function Checkout() {
     if (!offer || offer.isError === true || offer.isFetching === true || offer.isPending === true) return;
     setAwaitingOfferRefresh(false);
     setServerOfferOverride(null);
+    setOverrideBase(null);
   }, [awaitingOfferRefresh, offer]);
+
+  // The quote-change snapshot is a stand-in, never a survivor: the first read
+  // that lands with a different server time or a different policy replaces it
+  // outright, without waiting for any flag — so an older snapshot can never
+  // talk over a newer read. A failed read closes the offer entirely.
+  useEffect(() => {
+    if (!serverOfferOverride || !overrideBase) return;
+    if (offer?.isError === true) {
+      setServerOfferOverride(null);
+      setOverrideBase(null);
+      return;
+    }
+    const currentServerTime = offer?.serverTime ?? null;
+    const currentPolicyKey = offer?.policy ? JSON.stringify(offer.policy) : null;
+    if (currentServerTime !== overrideBase.serverTime || currentPolicyKey !== overrideBase.policyKey) {
+      setServerOfferOverride(null);
+      setOverrideBase(null);
+    }
+  }, [serverOfferOverride, overrideBase, offer]);
 
   // Nothing is collected for a zero total: online payment is switched off and said so.
   // A full discount with free delivery leaves nothing to pay; the same
@@ -704,8 +760,11 @@ export default function Checkout() {
     toast.error(t(QUOTE_NOTICE_KEY[notice]));
     // The answer carries the policy it quoted when it can: anchor it here and
     // put it in the offer cache, so the shopper reads the replacement without
-    // a round trip. Otherwise the offer itself must be read again before
-    // anything can be confirmed.
+    // a round trip. The cache carries the offer in its anchored shape —
+    // `shippingPolicy`, not this surface's `policy` — so the offer hook reads
+    // it back as a real offer and every surface sees the same one. The
+    // snapshot stands only until a read lands with a different server time
+    // or policy, which the base below watches for.
     if (result.shippingPolicy && result.serverTime && Number.isFinite(Date.parse(result.serverTime))) {
       const snapshot: OfferSnapshot = {
         policy: result.shippingPolicy,
@@ -714,7 +773,16 @@ export default function Checkout() {
         receivedPerfMs: performance.now(),
       };
       setServerOfferOverride(snapshot);
-      queryClient?.setQueryData(SHIPPING_OFFER_CACHE_KEY, snapshot);
+      setOverrideBase({
+        serverTime: offer?.serverTime ?? null,
+        policyKey: offer?.policy ? JSON.stringify(offer.policy) : null,
+      });
+      queryClient?.setQueryData(SHIPPING_OFFER_CACHE_KEY, {
+        shippingPolicy: result.shippingPolicy,
+        serverTime: result.serverTime,
+        serverMs: snapshot.serverMs,
+        receivedPerfMs: snapshot.receivedPerfMs,
+      });
       setAwaitingOfferRefresh(false);
       if (result.deliverySpeed === "next_day") setSpeed("next_day");
     } else {
@@ -825,22 +893,26 @@ export default function Checkout() {
       return;
     }
     // The paid basket is the confirmed one: an edited cart must never be
-    // attached to an order that was already made, and a line whose brand has
-    // no visible price is never attached either.
+    // attached to an order that was already made, and every line of that
+    // order must be a real one — a known brand whose price the visibility row
+    // allows, a real product id and a positive whole quantity. One bad or
+    // hidden line refuses the resume outright.
     const visibility = visibilityQuery.data;
-    const confirmedItems = read.items
-      .filter((item) => {
-        if (typeof item.productId !== "string" || item.productId.length === 0) return false;
-        if (typeof item.brand === "string" && item.brand !== "") {
-          if (!KNOWN_BRANDS.has(item.brand) || !visibility || visibility.brands[item.brand] !== false) return false;
-        }
-        return true;
-      })
-      .map((item) => ({ productId: item.productId as string, quantity: item.quantity }));
-    if (confirmedItems.length === 0 || confirmedItems.length !== read.items.length) {
+    const itemsValid = Array.isArray(read.items) && read.items.length > 0
+      && read.items.every((item) =>
+        typeof item.productId === "string" && item.productId.length > 0
+        && Number.isInteger(item.quantity) && item.quantity > 0
+        && typeof item.brand === "string" && item.brand.length > 0
+        && KNOWN_BRANDS.has(item.brand)
+        && visibility?.brands[item.brand] === false
+      );
+    if (!itemsValid) {
+      setResumableOrderId(null);
       toast.error(t("shipping.checkout.resumeFailed"));
       return;
     }
+    const confirmedItems = read.items
+      .map((item) => ({ productId: item.productId as string, quantity: item.quantity }));
     setRedirecting(true);
     saveGuestToken(orderId, guestToken);
     savePendingCart({ orderId, items: confirmedItems });
@@ -860,13 +932,17 @@ export default function Checkout() {
   };
 
   // The frozen order keeps its own action: it is never tied to the live cart,
-  // the current offer or the payable total, only to the gates and prices.
+  // the current offer or the payable total, only to the gates and to the
+  // visibility of the frozen order's own lines.
   const resumeDisabled =
     busy || !canCheckout || gatesPending || gatesFailed || visibilityPending || visibilityFailed
-    || visibilityQuery.data?.global !== false;
+    || visibilityQuery.data?.global !== false
+    || !resumableOrderEligible;
 
   // An order this shopper already started, shown apart from "Pay now" with
   // everything it froze: its number, its speed, its confirmed fee and total.
+  // The amounts belong to the frozen order, so they show exactly when its own
+  // lines are visible — not when the current cart's are.
   const resumableOrderPanel = resumableOrder && (
     <div className={cn(noticeClass, "border-emerald-300/70 bg-emerald-50 text-emerald-900 dark:border-emerald-500/30 dark:bg-emerald-950/40 dark:text-emerald-100")}>
       <p className="font-semibold">{resumableOrder.orderNumber}</p>
@@ -880,13 +956,13 @@ export default function Checkout() {
               : t("shipping.choices.nextDay")}
         </p>
       )}
-      {pricesVisible && (
+      {resumableOrderEligible && (
         <p>
           {t("shipping.checkout.fee")}: {formatKwd(resumableOrder.deliveryFeeFils, lang)}
           {resumableOrder.shippingFar ? ` · ${t("shipping.choices.far")}` : ""}
         </p>
       )}
-      {pricesVisible && (
+      {resumableOrderEligible && (
         <p className="font-semibold">{formatKwd(resumableOrder.totalFils, lang)}</p>
       )}
       <Button
@@ -909,6 +985,28 @@ export default function Checkout() {
     </div>
   );
 
+  // A gate read or a price-visibility read that failed is closed, but it is
+  // never silent: the shopper sees why and can read again. Defined before the
+  // early returns below, so an empty cart still shows it.
+  const readErrorPanel = readFailed && (
+    <div role="alert" className={cn(noticeClass, "border-rose-300/70 bg-rose-50 text-rose-900 dark:border-rose-500/30 dark:bg-slate-950/40 dark:text-rose-100")}>
+      <p>{t("checkout.error.generic")}</p>
+      <Button
+        type="button"
+        variant="outline"
+        className="mt-2"
+        onClick={() => {
+          gates.refetch?.();
+          visibilityQuery.refetch?.();
+          offer?.refetch();
+          setAwaitingOfferRefresh(false);
+        }}
+      >
+        {lang === "ar" ? "حاول مرة أخرى" : "Try again"}
+      </Button>
+    </div>
+  );
+
   // Shopping closed entirely: the cart icon is hidden, so this page is only
   // reachable by a stale link or a bookmark. Send the visitor to the catalogue.
   if (!showCart && !gatesPending && !gatesFailed) return <Navigate to="/curemed" replace />;
@@ -916,6 +1014,35 @@ export default function Checkout() {
   if (setting.isPending) return <SiteLayout><div role="status" className="min-h-80 animate-pulse bg-muted" /></SiteLayout>;
 
   if (items.length === 0) {
+    // A failed gate or visibility read closes the shop even with an empty
+    // cart, and it is never silent: the error and its retry are shown, and
+    // the frozen order's panel stands down — a closed shop cannot resume a
+    // payment.
+    if (readErrorPanel) {
+      if (design !== "default") {
+        return <OrderLayout page="checkout" design={design} totalFils={payableTotalFils} hidePrices emptyExtra={readErrorPanel} />;
+      }
+      return (
+        <SiteLayout>
+          <section className="relative overflow-hidden py-24 md:py-32">
+            <ColorfulHeroBg />
+            <div className="container max-w-xl text-center">
+              <Reveal>
+                <div className="flex justify-center">
+                  <Icon3D icon={ShoppingBag} variant="violet" size="lg" />
+                </div>
+                <h1 className="mt-6 text-4xl md:text-5xl font-bold tracking-tight">
+                  <span className="bg-gradient-to-r from-sky-500 via-violet-500 to-pink-500 bg-clip-text text-transparent">
+                    {t("cart.empty.title")}
+                  </span>
+                </h1>
+                {readErrorPanel}
+              </Reveal>
+            </div>
+          </section>
+        </SiteLayout>
+      );
+    }
     if (design !== "default") {
       return <OrderLayout page="checkout" design={design} totalFils={payableTotalFils} hidePrices={!pricesVisible} emptyExtra={resumableOrderPanel} />;
     }
@@ -984,9 +1111,14 @@ export default function Checkout() {
     // The confirmed offer travels with the request, and is stored before the
     // request is sent, so a lost answer can still be recognized.
     let session = expectation ? rememberShippingExpectation(base, expectation) : base;
+    // The amount the request carries: the products after the coupon, plus the
+    // confirmed fee when there is one. A recovered v1 answer has no offer of
+    // its own, so it sends exactly the product net its digest was built from —
+    // never today's live total, even if the policy has since moved to paid.
+    const productNetExpectedFils = Math.max(0, subtotalFils - discountFils);
     const requestTotalFils = expectation
-      ? Math.max(0, subtotalFils - discountFils) + expectation.feeFils
-      : payableTotalFils;
+      ? productNetExpectedFils + expectation.feeFils
+      : productNetExpectedFils;
     const requestQuote = expectation
       ? {
         subtotalFils,
@@ -1013,6 +1145,17 @@ export default function Checkout() {
         });
       } catch (error) {
         const code = error instanceof CheckoutOrderError ? error.code : "checkout_unavailable";
+        // A recovered answer that the server refuses on its key is never
+        // retried under a fresh one: the lost request belongs to the key it
+        // was sent with, and a new key would place a second order instead of
+        // recovering the first. The session is cleared and a fresh
+        // confirmation asked for.
+        if (recoveredMatch && STALE_KEY_CODES.has(code)) {
+          clearCheckoutSession();
+          setRecoverableMatch(false);
+          reportOrderError(code);
+          return;
+        }
         // The key was closed, expired, or issued to another request. That call
         // ordered nothing, so one retry with a fresh key is safe.
         if (STALE_KEY_CODES.has(code) && attempt === 0) {
@@ -1057,11 +1200,32 @@ export default function Checkout() {
         navigate(`/order-confirmation/${result.orderId}`, { replace: true });
         return;
       }
-      if (!result.orderId) {
+      // The stored order has to be the one the shopper confirmed — complete
+      // and consistent — before any payment starts. A reply that misses its
+      // id or amounts, or that carries different ones, never opens a payment
+      // page: the shopper sees the refusal instead of a charge that was never
+      // agreed. A v2 reply must also carry exactly the speed and the fee the
+      // confirmed offer named; a recovered v1 answer has no offer to check
+      // against.
+      if (
+        !result.orderId
+        || !Number.isInteger(result.subtotalFils)
+        || !Number.isInteger(result.discountFils)
+        || !Number.isInteger(result.totalFils)
+        || result.subtotalFils !== subtotalFils
+        || result.discountFils !== discountFils
+        || result.totalFils !== requestTotalFils
+        || (expectation !== null
+          && (result.deliverySpeed !== expectation.speed || result.deliveryFeeFils !== expectation.feeFils))
+      ) {
         reportOrderError("checkout_unavailable");
         return;
       }
       session = rememberCheckoutOrder(session, result.orderId);
+      // The resume panel is armed before the payment starts, so a visit that
+      // fails to reach the provider still shows the order it can come back to.
+      setResumableOrderId(result.orderId);
+      setGuestToken(session.guestToken);
       await startPayment(result.orderId, session);
       return;
     }
@@ -1080,6 +1244,13 @@ export default function Checkout() {
     }
     // A gate that cannot be read is not an open shop.
     if (gatesPending || gatesFailed) {
+      toast.error(t("checkout.error.generic"));
+      return;
+    }
+    // A price-visibility row that failed, is still loading, or that hides a
+    // line is never worked around — not even by a lost-answer recovery: no
+    // request at all leaves while the prices it would charge are hidden.
+    if (visibilityPending || visibilityFailed || !pricesVisible) {
       toast.error(t("checkout.error.generic"));
       return;
     }
@@ -1107,6 +1278,32 @@ export default function Checkout() {
       toast.error(t("checkout.error.address"));
       return;
     }
+    // The live instant at the click, on the monotonic clock: the override's
+    // anchor, else the cached offer's anchor, else the offer's observed
+    // instant plus the ticks since it was observed — never a rendered value
+    // that the seconds have already left behind.
+    const getLiveNow = (): Date => {
+      if (serverOfferOverride) {
+        return new Date(serverOfferOverride.serverMs
+          + Math.max(0, performance.now() - serverOfferOverride.receivedPerfMs));
+      }
+      const cached = queryClient?.getQueryData(SHIPPING_OFFER_CACHE_KEY) as
+        | { serverMs?: unknown; receivedPerfMs?: unknown }
+        | undefined;
+      if (
+        cached
+        && typeof cached.serverMs === "number" && Number.isFinite(cached.serverMs)
+        && typeof cached.receivedPerfMs === "number" && Number.isFinite(cached.receivedPerfMs)
+        && cached.receivedPerfMs >= 0
+      ) {
+        return new Date(cached.serverMs + Math.max(0, performance.now() - cached.receivedPerfMs));
+      }
+      if (offerNowRef.current) {
+        return new Date(offerNowRef.current.ms
+          + Math.max(0, performance.now() - offerNowRef.current.perfMs));
+      }
+      return offer?.now ?? new Date();
+    };
     submitLock.current = true;
     setSubmitting(true);
     setQuoteNotice(null);
@@ -1117,20 +1314,17 @@ export default function Checkout() {
       // a free one and the live total reads zero.
       const recoveredMatch = await findLostResponseSession();
       if (!recoveredMatch) {
-        // A price-visibility row that failed, or that hides a line, is never
-        // worked around: no new order leaves without shown prices.
-        if (visibilityPending || visibilityFailed || !pricesVisible) {
-          toast.error(t("checkout.error.generic"));
-          return;
-        }
-        // Same Day may have closed while the shopper was typing. The choice
-        // falls back to Next Day and waits for an explicit confirmation.
-        if (speed === "same_day" && !shippingEligibility(
+        // Same Day may have closed while the shopper was typing, so the
+        // eligibility is checked again at the click on the live clock. The
+        // choice falls back to Next Day and waits for an explicit
+        // confirmation; nothing is ordered in the meantime.
+        const submitEligibility = shippingEligibility(
           effectivePolicy ?? DEFAULT_SHIPPING_POLICY,
           destination?.country ?? "",
           destination?.far ?? false,
-          offer?.now ?? new Date(),
-        )) {
+          getLiveNow(),
+        );
+        if (speed === "same_day" && !submitEligibility.eligible) {
           setSpeed("next_day");
           setShippingNotice(t("shipping.choices.changed"));
           return;
@@ -1353,26 +1547,6 @@ export default function Checkout() {
         : t("shipping.choices.nextDay")
     : t("shipping.choices.nextDay");
   const deliverySummary = quote && pricesVisible ? { speedLabel, feeFils: deliveryFeeFils } : undefined;
-  // A gate read or a price-visibility read that failed is closed, but it is
-  // never silent: the shopper sees why and can read again.
-  const readErrorPanel = readFailed && (
-    <div role="alert" className={cn(noticeClass, "border-rose-300/70 bg-rose-50 text-rose-900 dark:border-rose-500/30 dark:bg-slate-950/40 dark:text-rose-100")}>
-      <p>{t("checkout.error.generic")}</p>
-      <Button
-        type="button"
-        variant="outline"
-        className="mt-2"
-        onClick={() => {
-          gates.refetch?.();
-          visibilityQuery.refetch?.();
-          offer?.refetch();
-          setAwaitingOfferRefresh(false);
-        }}
-      >
-        {lang === "ar" ? "حاول مرة أخرى" : "Try again"}
-      </Button>
-    </div>
-  );
   const shippingBlock = (
     <>
       <ShippingOffer

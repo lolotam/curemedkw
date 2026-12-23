@@ -57,14 +57,17 @@ BEGIN
   ) THEN
     RAISE EXCEPTION 'shipping_fee_modes: incompatible existing column delivery_fee (expected numeric(10,3) NOT NULL DEFAULT 0)';
   END IF;
+  -- The two optional columns must carry no default either: a column with a
+  -- default of its own writes a value this migration never defined.
   IF NOT EXISTS (
     SELECT 1 FROM pg_catalog.pg_attribute a
     WHERE a.attrelid='public.orders'::regclass
       AND a.attname='delivery_speed' AND NOT a.attisdropped
       AND format_type(a.atttypid,a.atttypmod)='text'
       AND NOT a.attnotnull
+      AND NOT a.atthasdef
   ) THEN
-    RAISE EXCEPTION 'shipping_fee_modes: incompatible existing column delivery_speed (expected nullable text)';
+    RAISE EXCEPTION 'shipping_fee_modes: incompatible existing column delivery_speed (expected nullable text without default)';
   END IF;
   IF NOT EXISTS (
     SELECT 1 FROM pg_catalog.pg_attribute a
@@ -72,17 +75,26 @@ BEGIN
       AND a.attname='shipping_policy_snapshot' AND NOT a.attisdropped
       AND format_type(a.atttypid,a.atttypmod)='jsonb'
       AND NOT a.attnotnull
+      AND NOT a.atthasdef
   ) THEN
-    RAISE EXCEPTION 'shipping_fee_modes: incompatible existing column shipping_policy_snapshot (expected nullable jsonb)';
+    RAISE EXCEPTION 'shipping_fee_modes: incompatible existing column shipping_policy_snapshot (expected nullable jsonb without default)';
   END IF;
 END
 $do$;
 
 -- Two shapes and nothing else. The constraint is NOT VALID so a scan of the
 -- history is not needed here; it is enforced on every new write. A v2 shape
--- is also refused when its policy object is incomplete, its area is blank or
--- its accepted instant is not a UTC ISO-8601 string, so a half-written
--- snapshot never even reaches the frozen-order validator.
+-- is also refused when its policy object is incomplete, any field has the
+-- wrong JSON type, its area is blank or its accepted instant is not a real
+-- UTC ISO-8601 second, so a half-written snapshot never even reaches the
+-- frozen-order validator.
+--
+-- Every check is an inline expression, on purpose: a CHECK runs with the
+-- inserting role's privileges, so a helper function here would need EXECUTE
+-- for client roles — and no client role may hold EXECUTE on a private
+-- function. A jsonb object cannot carry a duplicate key, so key-set presence
+-- (?&) plus the empty difference (-) pins each object to exactly its five
+-- keys.
 DO $do$
 BEGIN
   IF NOT EXISTS (SELECT 1 FROM pg_catalog.pg_constraint
@@ -101,17 +113,73 @@ BEGIN
         AND delivery_speed IS NOT NULL
         AND delivery_speed IN ('next_day','same_day')
         AND shipping_policy_snapshot IS NOT NULL
+        AND jsonb_typeof(shipping_policy_snapshot) = 'object'
         AND shipping_policy_snapshot ?& ARRAY['version','policy','area','far','acceptedAt']
+        AND shipping_policy_snapshot-ARRAY['version','policy','area','far','acceptedAt']='{}'::jsonb
         AND jsonb_typeof(shipping_policy_snapshot->'version') = 'number'
         AND (shipping_policy_snapshot->>'version') = '1'
         AND jsonb_typeof(shipping_policy_snapshot->'policy') = 'object'
         AND shipping_policy_snapshot->'policy' ?& ARRAY['mode','freeThresholdKwd','sameDayEnabled','sameDayCutoffTime','sameDayDays']
+        -- Parenthesized on purpose: `-> 'k' - ARRAY[...]` would otherwise let
+        -- the delete bind before the arrow reads the key.
+        AND (shipping_policy_snapshot->'policy')-ARRAY['mode','freeThresholdKwd','sameDayEnabled','sameDayCutoffTime','sameDayDays']='{}'::jsonb
+        AND jsonb_typeof(shipping_policy_snapshot->'policy'->'mode') = 'string'
         AND shipping_policy_snapshot->'policy'->>'mode' IN ('free_all','paid','free_above_threshold')
+        -- CASE on purpose: PostgreSQL does not promise the order in which
+        -- ANDed terms of a CHECK are evaluated, so the ::numeric casts below
+        -- must never run on a value that is not a JSON number (that would
+        -- raise 22P02 instead of failing the check as 23514). The bounds are
+        -- the ones private.shipping_policy_canonical enforces, exactly:
+        -- every mode keeps a threshold of 0..9999999.999 in multiples of
+        -- 0.001, and only free_above_threshold requires one above zero, so
+        -- an admin who switches modes never strands the stored value.
+        AND (CASE WHEN jsonb_typeof(shipping_policy_snapshot->'policy'->'freeThresholdKwd') = 'number'
+          THEN (shipping_policy_snapshot->'policy'->>'freeThresholdKwd')::numeric >= 0
+           AND (shipping_policy_snapshot->'policy'->>'freeThresholdKwd')::numeric <= 9999999.999
+           AND (shipping_policy_snapshot->'policy'->>'freeThresholdKwd')::numeric
+             = round((shipping_policy_snapshot->'policy'->>'freeThresholdKwd')::numeric,3)
+           AND (shipping_policy_snapshot->'policy'->>'mode' <> 'free_above_threshold'
+             OR (shipping_policy_snapshot->'policy'->>'freeThresholdKwd')::numeric > 0)
+          ELSE false END)
+        AND jsonb_typeof(shipping_policy_snapshot->'policy'->'sameDayEnabled') = 'boolean'
+        AND jsonb_typeof(shipping_policy_snapshot->'policy'->'sameDayCutoffTime') = 'string'
+        AND shipping_policy_snapshot->'policy'->>'sameDayCutoffTime' ~ '^(?:[01][0-9]|2[0-3]):[0-5][0-9]$'
+        AND jsonb_typeof(shipping_policy_snapshot->'policy'->'sameDayDays') = 'array'
+        -- The days: the exact text form jsonb prints arrays in, single-digit
+        -- integers 0..6, and no digit repeated — the lookahead scans from the
+        -- start and refuses any digit that appears a second time (spelled per
+        -- digit: PostgreSQL regex has no back references inside a lookahead),
+        -- so the days are distinct.
+        AND ((shipping_policy_snapshot->'policy'->'sameDayDays')::text = '[]'
+          OR (shipping_policy_snapshot->'policy'->'sameDayDays')::text
+            ~ '^(?!(?:.*0.*0|.*1.*1|.*2.*2|.*3.*3|.*4.*4|.*5.*5|.*6.*6))\[(?:[0-6])(?:, [0-6])*\]$')
         AND jsonb_typeof(shipping_policy_snapshot->'area') = 'string'
         AND length(btrim(shipping_policy_snapshot->>'area'))>0
         AND jsonb_typeof(shipping_policy_snapshot->'far') = 'boolean'
-        AND jsonb_typeof(shipping_policy_snapshot->'acceptedAt') = 'string'
-        AND (shipping_policy_snapshot->>'acceptedAt') ~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\.[0-9]{1,6})?Z$'
+        -- CASE on purpose, the same AND-order hazard as above: the ::int
+        -- casts below may only run once acceptedAt is a string of the exact
+        -- digit shape, because on any other value substring lands outside
+        -- the digits and ''::int raises 22P02 instead of failing the check.
+        AND (CASE WHEN jsonb_typeof(shipping_policy_snapshot->'acceptedAt') = 'string'
+           AND (shipping_policy_snapshot->>'acceptedAt') ~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\.[0-9]{1,6})?Z$'
+          THEN
+           -- A real instant, not just digits in the shape of one: the month runs
+           -- 1..12, the day exists in that month (leap years included) and the
+           -- clock is a 0..23 / 0..59 / 0..59 one. 2026-02-31T10:00:00Z and
+           -- 2026-13-01T00:00:00Z are refused here, at the insert.
+           substring(shipping_policy_snapshot->>'acceptedAt',6,2)::int BETWEEN 1 AND 12
+           AND substring(shipping_policy_snapshot->>'acceptedAt',9,2)::int BETWEEN 1 AND
+             CASE substring(shipping_policy_snapshot->>'acceptedAt',6,2)::int
+               WHEN 2 THEN CASE WHEN substring(shipping_policy_snapshot->>'acceptedAt',1,4)::int % 4 = 0
+                                AND (substring(shipping_policy_snapshot->>'acceptedAt',1,4)::int % 100 <> 0
+                                  OR substring(shipping_policy_snapshot->>'acceptedAt',1,4)::int % 400 = 0)
+                           THEN 29 ELSE 28 END
+               WHEN 4 THEN 30 WHEN 6 THEN 30 WHEN 9 THEN 30 WHEN 11 THEN 30
+               ELSE 31 END
+           AND substring(shipping_policy_snapshot->>'acceptedAt',12,2)::int BETWEEN 0 AND 23
+           AND substring(shipping_policy_snapshot->>'acceptedAt',15,2)::int BETWEEN 0 AND 59
+           AND substring(shipping_policy_snapshot->>'acceptedAt',18,2)::int BETWEEN 0 AND 59
+          ELSE false END)
         AND subtotal IS NOT NULL
         AND discount_amount IS NOT NULL
         AND total IS NOT NULL
@@ -123,10 +191,25 @@ BEGIN
     ) NOT VALID;
   END IF;
   -- A constraint left over from an earlier shape of this file is refused: the
-  -- tightened one is the only compatible definition.
+  -- tightened one is the only compatible definition. The text of the existing
+  -- definition must carry the complete money conditions and the two markers
+  -- only the tightened shape has — the February leap branch (THEN 29, ELSE 28)
+  -- and the strict single-digit day range (\[0-6\]) — so a lookalike that
+  -- merely mentions acceptedAt is never accepted. The probes are single
+  -- tokens on purpose: the deparsed text wraps long expressions across lines.
   IF EXISTS (SELECT 1 FROM pg_catalog.pg_constraint
     WHERE conname='orders_shipping_shape_check' AND conrelid='public.orders'::regclass
-      AND pg_get_constraintdef(oid) NOT LIKE '%acceptedAt%') THEN
+      AND NOT (
+           pg_get_constraintdef(oid) LIKE '%delivery_fee%'
+       AND pg_get_constraintdef(oid) LIKE '%delivery_speed%'
+       AND pg_get_constraintdef(oid) LIKE '%subtotal%'
+       AND pg_get_constraintdef(oid) LIKE '%discount_amount%'
+       AND pg_get_constraintdef(oid) LIKE '%total%'
+       AND pg_get_constraintdef(oid) LIKE '%acceptedAt%'
+       AND pg_get_constraintdef(oid) LIKE '%THEN 29%'
+       AND pg_get_constraintdef(oid) LIKE '%ELSE 28%'
+       AND pg_get_constraintdef(oid) LIKE '%\[0-6\]%'
+      )) THEN
     RAISE EXCEPTION 'shipping_fee_modes: incompatible existing orders_shipping_shape_check';
   END IF;
 END
@@ -1442,12 +1525,14 @@ BEGIN
   v_priced:=private.checkout_price_items(v_norm);
   v_subtotal:=(v_priced->>'subtotal')::numeric;
   v_quote:=private.checkout_coupon_quote(v_code,v_subtotal);
-  -- A coupon that is not valid any more prices at zero from here on: every
-  -- delta carries the real coupon_invalid boolean and the offer is recomputed
-  -- on that basis, so a simultaneous policy change cannot hide a rejected
-  -- zero-value coupon.
+  -- The discount is the one the server priced for the coupon, valid or not:
+  -- a valid coupon keeps its discount (a 100% coupon with a paid fee still
+  -- owes the fee), and a coupon that is not valid any more prices at zero
+  -- from here on. Every delta carries the real coupon_invalid boolean and
+  -- the offer is recomputed on that basis, so a simultaneous policy change
+  -- cannot hide a rejected zero-value coupon.
   v_coupon_invalid:=NOT (v_quote->>'ok')::boolean AND v_code IS NOT NULL;
-  IF v_coupon_invalid THEN v_discount:=0; END IF;
+  v_discount:=CASE WHEN (v_quote->>'ok')::boolean THEN coalesce((v_quote->>'discount')::numeric,0) ELSE 0 END;
   v_total:=round(v_subtotal-v_discount,3);
   v_net_fils:=(v_subtotal*1000)::bigint-(v_discount*1000)::bigint;
 
@@ -1780,6 +1865,31 @@ BEGIN
     RETURN false;
   END IF;
   RETURN true;
+END
+$fn$;
+
+-- The claim answer. The same fields the atomic-checkout migration defined,
+-- with the additions a stored link needs: a `ready` answer also carries the
+-- amount and the currency stored on the attempt — so the payment handler
+-- verifies them against the order it read before any link leaves — and its
+-- stored body travels with it, exactly as on a live answer, so the handler
+-- can verify that body too. Nothing else of the shape moves.
+CREATE OR REPLACE FUNCTION private.checkout_claim_result(p_state text,p_order public.orders,
+  p_attempt public.payment_attempts DEFAULT NULL)
+RETURNS jsonb LANGUAGE plpgsql STABLE SET search_path=pg_catalog,pg_temp AS $fn$
+DECLARE v_live boolean:=p_state IN ('created','replay');
+BEGIN
+  RETURN jsonb_build_object('state',p_state,'order_id',p_order.id,'attempt_id',p_attempt.id,
+    'idempotency_key',CASE WHEN v_live THEN p_attempt.idempotency_key END,
+    'request_payload',CASE WHEN v_live OR p_state='ready' THEN p_attempt.request_payload END,
+    'checkout_generation',CASE WHEN v_live THEN p_attempt.checkout_generation END,
+    'checkout_state',p_attempt.checkout_state,
+    'invoice_id',CASE WHEN p_state='ready' THEN p_attempt.invoice_id END,
+    'payment_id',CASE WHEN p_state='ready' THEN p_attempt.payment_id END,
+    'payment_url',CASE WHEN p_state='ready' THEN p_attempt.payment_url END,
+    'amount',CASE WHEN p_state='ready' THEN p_attempt.amount END,
+    'currency',CASE WHEN p_state='ready' THEN p_attempt.currency END,
+    'payment_status',p_order.payment_status,'order_status',p_order.order_status);
 END
 $fn$;
 
@@ -2170,7 +2280,8 @@ REVOKE ALL ON FUNCTION private.shipping_policy_default(),private.shipping_policy
   private.shipping_orders_freeze(),private.site_settings_shipping_policy_validate(),
   private.site_settings_shipping_policy_lock(),private.validate_frozen_order_shipping(public.orders),
   private.checkout_quote_changed(public.orders,jsonb,numeric,numeric,text,boolean,boolean,jsonb,text,bigint,text,text,bigint),
-  private.checkout_attempt_matches_order(public.payment_attempts,public.orders,uuid)
+  private.checkout_attempt_matches_order(public.payment_attempts,public.orders,uuid),
+  private.checkout_claim_result(text,public.orders,public.payment_attempts)
   FROM PUBLIC,anon,authenticated,service_role;
 
 

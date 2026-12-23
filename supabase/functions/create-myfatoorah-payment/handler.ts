@@ -108,13 +108,25 @@ export function readCreatedPayment(data: unknown): CreatePaymentData {
 }
 
 /**
+ * Exact money comparison in KWD without silent rounding: the candidate must
+ * be a finite number that lands on the expected amount's whole fils — so
+ * `21.2504` against `21.250` is refused, not rounded into agreement.
+ */
+function exactKwdMatches(candidate: unknown, expectedKwd: number): boolean {
+  if (typeof candidate !== "number" || !Number.isFinite(candidate)) return false;
+  const expectedFils = Math.round(expectedKwd * 1000);
+  if (Math.abs(expectedKwd * 1000 - expectedFils) > 1e-6) return false;
+  return Math.abs(candidate * 1000 - expectedFils) < 1e-6;
+}
+
+/**
  * True when a claimed request body charges exactly this order: the amount
  * and the currency stored on the attempt must match the order this request
- * already verified, before any link leaves the server and before any stored
- * body is replayed to the provider. The claim SQL enforces the same facts —
- * including the external identifier — under a lock; this repeats them
- * defensively against the values read here, comparing the identifier
- * whenever the copy carries one so a wrong id is always refused.
+ * already verified, and the external identifier must be present and equal —
+ * a body that carries no identifier is never accepted — before any link
+ * leaves the server and before any stored body is replayed to the provider.
+ * The claim SQL enforces the same facts under a lock; this repeats them
+ * defensively against the values read here.
  */
 export function claimPayloadMatchesOrder(
   payload: unknown,
@@ -124,12 +136,9 @@ export function claimPayloadMatchesOrder(
 ): boolean {
   if (!isRecord(payload) || !isRecord(payload["Order"])) return false;
   const order = payload["Order"];
-  const amount = order["Amount"];
-  if (typeof amount !== "number" || !Number.isFinite(amount)) return false;
-  if (Math.round(amount * 1000) !== Math.round(amountKwd * 1000)) return false;
+  if (!exactKwdMatches(order["Amount"], amountKwd)) return false;
   if (order["Currency"] !== currency) return false;
-  const external = order["ExternalIdentifier"];
-  return external === undefined || external === orderId;
+  return order["ExternalIdentifier"] === orderId;
 }
 
 /** A database refusal; `code` is the SQL message the payment RPC raised. */
@@ -375,12 +384,23 @@ export async function handleCreatePayment(
         );
       case "ready":
         if (typeof claim.payment_url !== "string" || !claim.payment_url) throw new Error("payment_claim_invalid");
-        // The claim verifies the stored attempt and its body under a lock and
-        // does not return the body on this path. When one is present it is
-        // verified here too: it must charge exactly this order before the
-        // link is handed back.
+        // The stored attempt must charge exactly the order this request read:
+        // the amount and the currency the claim returned are verified on their
+        // own, and its stored body — returned on this path too — must match as
+        // well. Any absence or mismatch refuses the link: no payment URL
+        // leaves and no new invoice is opened instead.
+        if (!exactKwdMatches(claim.amount, amount) || claim.currency !== currency) {
+          console.error(`create-myfatoorah-payment: checkout_amount_mismatch order=${order_id}`);
+          return jsonError(
+            req,
+            "checkout_amount_mismatch",
+            RPC_REFUSALS.checkout_amount_mismatch.message,
+            RPC_REFUSALS.checkout_amount_mismatch.status,
+          );
+        }
         if (
-          isRecord(claim.request_payload)
+          claim.request_payload !== undefined
+          && claim.request_payload !== null
           && !claimPayloadMatchesOrder(claim.request_payload, order_id, amount, currency)
         ) {
           console.error(`create-myfatoorah-payment: checkout_amount_mismatch order=${order_id}`);

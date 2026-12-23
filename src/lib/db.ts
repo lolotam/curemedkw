@@ -1994,6 +1994,17 @@ function recordFils(value: unknown): number {
   return typeof value === "number" && Number.isFinite(value) ? value : 0;
 }
 
+/**
+ * A fils amount the server actually sent: a finite, non-negative integer.
+ * Anything else — a decimal, a negative value, or an absent field — has no
+ * value here at all, so a caller never mistakes a gap for a zero.
+ */
+function recordStrictFils(value: unknown): number | undefined {
+  return typeof value === "number" && Number.isFinite(value) && Number.isInteger(value) && value >= 0
+    ? value
+    : undefined;
+}
+
 function recordText(value: unknown): string | undefined {
   return typeof value === "string" && value ? value : undefined;
 }
@@ -2012,11 +2023,35 @@ function toCreateOrderResult(row: unknown): CreateOrderResult {
   } catch {
     shippingPolicy = undefined;
   }
+  const orderId = recordText(r.order_id);
+  // A stored order is its amounts: a `created` or `reused` reply that misses
+  // the order id or any of the three fils amounts, or that carries a
+  // non-integer, negative or non-finite one, is refused outright instead of
+  // being paid for with a silent zero in the gap. An unknown speed is
+  // refused the same way.
+  if (status === "created" || status === "reused") {
+    if (
+      !orderId
+      || recordStrictFils(r.subtotal_millis) === undefined
+      || recordStrictFils(r.discount_millis) === undefined
+      || recordStrictFils(r.total_millis) === undefined
+    ) {
+      throw new CheckoutOrderError("invalid_order_response");
+    }
+    if (
+      r.delivery_speed !== undefined
+      && r.delivery_speed !== null
+      && r.delivery_speed !== "next_day"
+      && r.delivery_speed !== "same_day"
+    ) {
+      throw new CheckoutOrderError("invalid_order_response");
+    }
+  }
   return {
     status: status === "created" || status === "reused" || status === "quote_changed" || status === "previous_order_open"
       ? status
       : "quote_changed",
-    orderId: recordText(r.order_id),
+    orderId,
     orderNumber: recordText(r.order_number),
     paymentStatus: recordText(r.payment_status) as PaymentStatus | undefined,
     subtotalFils: recordFils(r.subtotal_millis),
@@ -2030,7 +2065,7 @@ function toCreateOrderResult(row: unknown): CreateOrderResult {
       }))
       : undefined,
     deliverySpeed: r.delivery_speed === "same_day" ? "same_day" : r.delivery_speed === "next_day" ? "next_day" : undefined,
-    deliveryFeeFils: typeof r.delivery_fee_millis === "number" ? r.delivery_fee_millis : undefined,
+    deliveryFeeFils: recordStrictFils(r.delivery_fee_millis),
     shippingArea: recordText(r.shipping_area),
     shippingPolicy,
     couponInvalid: typeof r.coupon_invalid === "boolean" ? r.coupon_invalid : undefined,

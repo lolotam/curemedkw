@@ -204,7 +204,12 @@ export function useShippingOffer(options: UseShippingOfferOptions = {}): Shippin
   }, [enabled]);
 
   // The offer is read again at the Kuwait midnight and at the configured
-  // closing time, so a policy changed in between is never applied late.
+  // closing time, so a policy changed in between is never applied late. The
+  // anchor's instant and receipt tick are dependencies on purpose: a new
+  // anchor — a fresh read, or a snapshot pushed into the cache — reschedules
+  // the timer at once, even while the cutoff text itself stays "13:00", so a
+  // deadline is never left sitting on the device clock from before the first
+  // server answer.
   const cutoff = anchor?.shippingPolicy.sameDayCutoffTime ?? DEFAULT_SHIPPING_POLICY.sameDayCutoffTime;
   useEffect(() => {
     if (!enabled) return;
@@ -225,7 +230,7 @@ export function useShippingOffer(options: UseShippingOfferOptions = {}): Shippin
     };
     schedule();
     return () => window.clearTimeout(timer);
-  }, [enabled, cutoff]);
+  }, [enabled, cutoff, anchor?.serverMs, anchor?.receivedPerfMs]);
 
   const now = useMemo(() => {
     if (!anchor) return new Date();
