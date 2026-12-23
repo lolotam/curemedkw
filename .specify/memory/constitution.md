@@ -36,11 +36,50 @@ merge can trigger its existing automatic deployment. Manual deployment and produ
 migrations require separate owner approval, including a merge that applies a migration.
 Report delivery and verified deployment separately.
 
+### VI. Unified CureMed Brand Identity
+
+All public storefront pages MUST present CureMed as the store identity wherever a site
+logo is displayed. Shared headers, footers, product-page navigation, campaign layouts
+and landing-page previews MUST use the approved CureMed logo and its accessible name.
+
+Brand-specific and landing-page settings MUST NOT replace the store identity. Partner
+logos MAY appear in explicitly designated brand directories, partner menus, catalog
+content, product imagery and brand-specific structured data identifying the actual
+manufacturer or brand.
+
+The storefront MUST preserve the distinction between CureMed as the store and the
+brands whose products it carries. New exceptions require explicit owner approval.
+
+### VII. Promotional & Bundle Pricing Integrity
+
+The server MUST determine all payable product prices, promotion eligibility, bundle
+composition, applicable discounts, coupon interactions and final order totals from
+authoritative data.
+
+Client-provided amounts and discount calculations MUST NOT authorize a charge.
+A client quote may be used to detect changes and require renewed customer confirmation.
+
+Checkout MUST validate availability and pricing and persist the resulting order,
+items and checkout session atomically. Bundle and promotion changes MUST preserve
+idempotency, payment retry safeguards, verified coupon settlement and applicable
+inventory consistency.
+
+Every promotion MUST define its eligibility, price basis, rounding, coupon interaction
+and behavior when availability or prices change. Displayed savings MUST correspond to
+the applicable server-authorized offer.
+
+Promotional functionality MUST preserve price-visibility rules, checkout and shipping
+holds, and the existing release controls.
+
 ## Project constraints
 
 Keep application delivery, database changes and fulfillment operations separate. Confirm the
 released revision and health before reporting deployment. Report gaps in live verification
 without inferring approval from a successful build.
+
+Promotional animation MUST respect prefers-reduced-motion, avoid rapid flashing and
+preserve a readable, operable static presentation. Information and actions MUST remain
+available without animation or color alone.
 
 ## Development workflow
 
@@ -52,6 +91,11 @@ The [delivery policy](../../docs/delivery-pipeline.md) defines roles, checks and
 limits. For ordinary Medium work, planning includes producing and checking the task list.
 Keep the complete Heavy workflow and stronger project requirements.
 
+Changes affecting storefront identity MUST demonstrate consistency across affected
+layouts, previews and supported languages. Promotional pricing changes MUST include
+independent evidence for server-side validation, quote changes, retries, settlement,
+applicable inventory behavior and hold enforcement.
+
 ## Governance
 
 Record owner-approved amendments here and explain their scope in the pull request.
@@ -60,4 +104,4 @@ and the patch version for clarifications. Update the amendment date and check th
 in [AGENTS.md](../../AGENTS.md) and [CLAUDE.md](../../CLAUDE.md). An unresolved conflict
 with an owner decision or a hold must be raised with the owner before the affected action.
 
-**Version**: 1.0.0 | **Ratified**: 2026-12-22 | **Last Amended**: 2026-12-22
+**Version**: 1.1.0 | **Ratified**: 2026-12-22 | **Last Amended**: 2026-12-23
