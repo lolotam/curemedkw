@@ -434,7 +434,7 @@ function ReleaseLink({ preview, active, onClick }: {
       onClick={preview ? undefined : onClick}
       aria-current={!preview && active ? "page" : undefined}
       className={cn(
-        "release-link inline-flex w-fit shrink-0 items-center gap-1.5 rounded-full bg-red-700 px-3 py-2 text-xs font-semibold text-white hover:bg-red-800 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2",
+        "release-link inline-flex w-fit shrink-0 items-center gap-1.5 rounded-full bg-red-700 px-3 py-2 text-xs font-semibold text-white hover:bg-red-800 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-red-700 dark:focus-visible:outline-red-300",
         !preview && active && "underline underline-offset-4",
       )}
     >

@@ -1,7 +1,5 @@
 import { useMemo, useState, type ReactNode } from "react";
 import { Link } from "react-router-dom";
-import { SiteFooter } from "@/components/site/SiteFooter";
-import { SiteHeader } from "@/components/site/SiteHeader";
 import { SiteLayout } from "@/components/site/SiteLayout";
 import { Seo } from "@/components/site/Seo";
 import { ProductCard } from "@/components/site/ProductCard";
@@ -101,24 +99,6 @@ export default function ReleasesSales() {
     />
   );
 
-  // While the first response is pending the server preview stays in charge:
-  // keep the useful initial content (headings + status) without flipping any
-  // outcome into an empty state.
-  if (isPending) {
-    return (
-      <div data-brand="curemed" className="min-h-screen flex flex-col bg-background text-foreground">
-        {seo}
-        <SiteHeader />
-        <main className="flex-1 container py-10 md:py-14 space-y-6">
-          <PageHeadings />
-          <p role="status" className="text-sm text-muted-foreground">{t("releases.loading")}</p>
-          <LoadingSkeleton />
-        </main>
-        <SiteFooter brand="curemed" />
-      </div>
-    );
-  }
-
   let outcome: ReactNode;
   if (failed && !visible.length) {
     // A failed read is a temporary outage, never an empty collection.
@@ -163,14 +143,26 @@ export default function ReleasesSales() {
     );
   }
 
+  // ONE layout for pending and resolved states: the shared header, footer,
+  // hold notice and WhatsApp FAB stay mounted while loading, and
+  // contentReady={!isPending} actually gates the storefront reveal.
   return (
     <SiteLayout brand="curemed" contentReady={!isPending}>
       {seo}
-      <main className="container py-10 md:py-14 space-y-6">
+      <section className="container py-10 md:py-14 space-y-6">
         <PageHeadings />
-        <FilterBar represented={represented} active={activeBrand} onSelect={setSelectedBrand} />
-        {outcome}
-      </main>
+        {isPending ? (
+          <div role="status" aria-label={t("releases.loading")} aria-busy="true" className="space-y-4">
+            <p className="text-sm text-muted-foreground">{t("releases.loading")}</p>
+            <LoadingSkeleton />
+          </div>
+        ) : (
+          <>
+            <FilterBar represented={represented} active={activeBrand} onSelect={setSelectedBrand} />
+            {outcome}
+          </>
+        )}
+      </section>
     </SiteLayout>
   );
 }

@@ -80,8 +80,10 @@ export function publicStore(base: string, anonKey: string) {
         let detail: unknown = null;
         try { detail = await response.json(); } catch { /* non-JSON body stays unclassified */ }
         throw Object.assign(new Error("Catalog unavailable"), {
-          status: response.status,
           ...(detail && typeof detail === "object" ? detail as Record<string, unknown> : {}),
+          // The real HTTP status is applied last: a JSON body carrying its own
+          // `status` field can never overwrite it.
+          status: response.status,
         });
       }
       const page = await response.json();

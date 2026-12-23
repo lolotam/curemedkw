@@ -564,6 +564,9 @@ function ProductEditor({ id }: { id?: string }) {
     // cannot clobber a newer saved value. Only `offerReleaseEdit` is sent.
     const { autoplayEdit, galleryAutoplay: _stored, retryUpdatedAt, offerReleaseEdit, isOfferRelease: _storedOfferRelease, ...fields } = form;
     const submittedDraft = lastDraft.current;
+    // The flag value this save actually submits, so completion can tell a
+    // settled choice apart from a newer toggle made while the request flew.
+    const submittedOfferRelease = offerReleaseEdit ?? false;
     // The saved pair is always valid for the brand, even from a draft that
     // was restored with a style the brand cannot use.
     const payload = { ...fields, landingTheme: normalizeLandingThemeForBrand(form.landingTheme, form.brand),
@@ -589,8 +592,11 @@ function ProductEditor({ id }: { id?: string }) {
           const value = state.form.autoplayEdit ? state.form.autoplayEdit.value : null;
           return { ...state, canonical, form: { ...state.form,
             autoplayEdit: value === base ? undefined : { base, value },
-            // The created row already carries this choice.
-            offerReleaseEdit: undefined,
+            // The created row already carries the submitted flag; keep any
+            // newer toggle made while the create request was in flight.
+            offerReleaseEdit: state.form.offerReleaseEdit === submittedOfferRelease
+              ? undefined
+              : state.form.offerReleaseEdit,
           } };
         });
         translate(created.id, { silent: true });
@@ -613,8 +619,9 @@ function ProductEditor({ id }: { id?: string }) {
           ...(autoplayEdit && { expectedAutoplay: savedAutoplay }),
           ...(retryUpdatedAt && { expectedUpdatedAt: retryUpdatedAt }),
         });
-        // Keep studio references current while the background refetch is pending.
-        if (id && id === updated.slug) qc.setQueryData(qk.product(id), updated);
+        // Keep studio references current while the background refetch is
+        // pending. The editor may be open under the slug or the UUID.
+        if (id && (id === updated.slug || id === updated.id)) qc.setQueryData(qk.product(id), updated);
         toast.success(tr("Product updated"));
         // Reconcile in the same queue as edits and uploads. Only a clean
         // commit may clear the draft or redirect to a different slug.
@@ -623,13 +630,18 @@ function ProductEditor({ id }: { id?: string }) {
           const next = state.revision === revision
             ? { form: current, canonical: updated.slug || existing.slug || existing.id }
             : state;
+          // The saved row carries the submitted flag; clear the edit only when
+          // no newer toggle happened while the request was in flight.
+          const settledOfferRelease = current.offerReleaseEdit === submittedOfferRelease
+            ? undefined
+            : current.offerReleaseEdit;
           if (!autoplayEdit) return {
             ...next,
-            form: { ...current, offerReleaseEdit: undefined, ...(retryUpdatedAt ? { retryUpdatedAt: undefined } : {}) },
+            form: { ...current, offerReleaseEdit: settledOfferRelease, ...(retryUpdatedAt ? { retryUpdatedAt: undefined } : {}) },
           };
           const value = current.autoplayEdit ? current.autoplayEdit.value : savedAutoplay;
           const pending = value === autoplayEdit.value ? undefined : { base: autoplayEdit.value, value };
-          return { ...next, form: { ...current, autoplayEdit: pending, retryUpdatedAt: undefined, offerReleaseEdit: undefined } };
+          return { ...next, form: { ...current, autoplayEdit: pending, retryUpdatedAt: undefined, offerReleaseEdit: settledOfferRelease } };
         });
         // Storage cleanup must also run if the submitting editor is gone.
         if (revision && submittedDraft && clearDraft(draftKey, submittedDraft)) {

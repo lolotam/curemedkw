@@ -17,8 +17,10 @@ export type MissingColumnOptions = {
   requireTableProducts?: boolean;
 };
 
+// 42703 accepts only a bare column error or a `products`-qualified one; any
+// other table qualification (e.g. `orders.is_offer_release`) never matches.
 const MISSING_COLUMN_PATTERNS = [
-  /column (?:[a-z_]+\.)?["']?is_offer_release["']? does not exist/i,
+  /column (?:["']?products["']?\.)?["']?is_offer_release["']? does not exist/i,
   /could not find the ['"]is_offer_release['"] column of ['"]products['"]/i,
 ] as const;
 
@@ -41,8 +43,10 @@ export function isMissingOfferReleaseColumnError(
   }
   if (options?.requireTableProducts) {
     if (candidate.status !== 400) return false;
-    if (!/column [a-z_]+\.is_offer_release\b/i.test(candidate.message) &&
-        !/\bproducts\b/i.test(candidate.message)) {
+    // 42703 messages are already table-scoped by the patterns above (bare or
+    // `products`-qualified only). PGRST204 still names the table explicitly,
+    // so require it.
+    if (candidate.code === "PGRST204" && !/\bproducts\b/i.test(candidate.message)) {
       return false;
     }
   }
