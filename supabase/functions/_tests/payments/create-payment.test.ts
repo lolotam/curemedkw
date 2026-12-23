@@ -234,7 +234,7 @@ Deno.test("handleCreatePayment classifies rejected vs uncertain provider errors"
             state: "created",
             attempt_id: ATTEMPT_ID,
             idempotency_key: `mf:checkout:${ATTEMPT_ID}`,
-            request_payload: { Order: { Amount: 10, Currency: "KWD" } },
+            request_payload: { Order: { Amount: 10, Currency: "KWD", ExternalIdentifier: ORDER_ID } },
           };
         }
         if (name === "checkout_record_payment_error") {
@@ -291,7 +291,7 @@ Deno.test("HTTP 408 from myfatoorahRequest classifies as uncertain, returns 503 
             state: "created",
             attempt_id: ATTEMPT_ID,
             idempotency_key: `mf:checkout:${ATTEMPT_ID}`,
-            request_payload: { Order: { Amount: 10, Currency: "KWD" } },
+            request_payload: { Order: { Amount: 10, Currency: "KWD", ExternalIdentifier: ORDER_ID } },
           };
         }
         if (name === "checkout_record_payment_error") {
@@ -325,7 +325,7 @@ Deno.test("missing invoice/URL in provider answer records outcome_unknown exactl
           state: "created",
           attempt_id: ATTEMPT_ID,
           idempotency_key: `mf:checkout:${ATTEMPT_ID}`,
-          request_payload: { Order: { Amount: 10, Currency: "KWD" } },
+          request_payload: { Order: { Amount: 10, Currency: "KWD", ExternalIdentifier: ORDER_ID } },
         };
       }
       if (name === "checkout_record_payment_error") {

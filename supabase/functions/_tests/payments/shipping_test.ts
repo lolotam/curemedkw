@@ -148,6 +148,8 @@ Deno.test("handleCreatePayment succeeds on matching ready URL and matching repla
       state: "ready",
       invoice_id: "inv-ready-1",
       payment_url: "https://pay.test/ready-1",
+      amount: 21.25,
+      currency: "KWD",
     },
   });
   const readyRes = await handleCreatePayment(makePaymentReq(), {
@@ -204,6 +206,14 @@ Deno.test("handleCreatePayment rejects mismatched stored Order.Amount/Currency/E
       name: "external identifier mismatch",
       payload: { Order: { Amount: 21.25, Currency: "KWD", ExternalIdentifier: "99999999-9999-4999-8999-999999999999" } },
     },
+    {
+      name: "external identifier missing",
+      payload: { Order: { Amount: 21.25, Currency: "KWD" } },
+    },
+    {
+      name: "sub-fils amount drift",
+      payload: { Order: { Amount: 21.2504, Currency: "KWD", ExternalIdentifier: ORDER_ID } },
+    },
   ];
 
   for (const tc of cases) {
@@ -216,6 +226,69 @@ Deno.test("handleCreatePayment rejects mismatched stored Order.Amount/Currency/E
         idempotency_key: `mf:checkout:${ATTEMPT_ID}`,
         request_payload: tc.payload,
       },
+    });
+    const res = await handleCreatePayment(makePaymentReq(), {
+      admin,
+      providerRequest: async () => {
+        providerCalled = true;
+        throw new Error(`MyFatoorah must not be called on ${tc.name}`);
+      },
+    });
+    assertEquals(res.status, 400, tc.name);
+    const json = await res.json();
+    assertEquals(json.error?.code, "checkout_amount_mismatch", tc.name);
+    assertEquals(providerCalled, false, tc.name);
+  }
+}));
+
+Deno.test("handleCreatePayment rejects ready claims with missing or mismatched amount, currency, or payload (Sol P1-11)", withEnv(DEFAULT_ENV, async () => {
+  const readyCases = [
+    {
+      name: "ready missing amount and currency",
+      claim: {
+        state: "ready",
+        invoice_id: "inv-ready-bad-1",
+        payment_url: "https://pay.test/ready-bad-1",
+      },
+    },
+    {
+      name: "ready wrong amount",
+      claim: {
+        state: "ready",
+        invoice_id: "inv-ready-bad-2",
+        payment_url: "https://pay.test/ready-bad-2",
+        amount: 20.0,
+        currency: "KWD",
+      },
+    },
+    {
+      name: "ready wrong currency",
+      claim: {
+        state: "ready",
+        invoice_id: "inv-ready-bad-3",
+        payment_url: "https://pay.test/ready-bad-3",
+        amount: 21.25,
+        currency: "USD",
+      },
+    },
+    {
+      name: "ready mismatched request_payload",
+      claim: {
+        state: "ready",
+        invoice_id: "inv-ready-bad-4",
+        payment_url: "https://pay.test/ready-bad-4",
+        amount: 21.25,
+        currency: "KWD",
+        request_payload: { Order: { Amount: 21.2504, Currency: "KWD", ExternalIdentifier: ORDER_ID } },
+      },
+    },
+  ];
+
+  for (const tc of readyCases) {
+    let providerCalled = false;
+    const admin = makeAdminStub({
+      orderTotal: 21.25,
+      claim: tc.claim,
     });
     const res = await handleCreatePayment(makePaymentReq(), {
       admin,

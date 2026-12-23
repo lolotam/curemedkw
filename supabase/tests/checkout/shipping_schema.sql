@@ -47,6 +47,17 @@ BEGIN
     AND column_name = 'shipping_policy_snapshot' AND data_type = 'jsonb' AND is_nullable = 'YES';
   IF NOT FOUND THEN RAISE EXCEPTION 'missing_or_wrong_shipping_policy_snapshot_column'; END IF;
 
+  -- 1b. Verify optional shipping columns have no incompatible defaults (P2-4).
+  PERFORM 1 FROM pg_attribute a
+  JOIN pg_class c ON c.oid = a.attrelid
+  JOIN pg_namespace n ON n.oid = c.relnamespace
+  WHERE n.nspname = 'public' AND c.relname = 'orders'
+    AND a.attname IN ('delivery_speed', 'shipping_policy_snapshot')
+    AND a.atthasdef = true;
+  IF FOUND THEN
+    RAISE EXCEPTION 'optional_shipping_columns_must_not_have_default';
+  END IF;
+
   -- 2. Verify two separate row triggers on public.site_settings with NO WHEN clause.
   IF EXISTS (
     SELECT 1 FROM pg_trigger t
@@ -204,6 +215,51 @@ BEGIN
   IF NOT v_rejected THEN
     RAISE EXCEPTION 'invalid_accepted_at_snapshot_accepted';
   END IF;
+
+  -- 8d. Strict check_violation (SQLSTATE 23514, never 22P02) for malformed policy types,
+  --     duplicate weekdays, and invalid calendar dates in acceptedAt (Sol P1-10 + P2-4).
+  FOREACH v_err IN ARRAY ARRAY[
+    '{"version":1,"policy":{"mode":null,"freeThresholdKwd":0,"sameDayEnabled":false,"sameDayCutoffTime":"13:00","sameDayDays":[0,1,2,3,4,5,6]},"area":"Sharq","far":false,"acceptedAt":"2026-12-23T09:30:00.000000Z"}',
+    '{"version":1,"policy":{"mode":"paid","freeThresholdKwd":0,"sameDayEnabled":"yes","sameDayCutoffTime":"13:00","sameDayDays":[0,1,2,3,4,5,6]},"area":"Sharq","far":false,"acceptedAt":"2026-12-23T09:30:00.000000Z"}',
+    '{"version":1,"policy":{"mode":"paid","freeThresholdKwd":"abc","sameDayEnabled":false,"sameDayCutoffTime":"13:00","sameDayDays":[0,1,2,3,4,5,6]},"area":"Sharq","far":false,"acceptedAt":"2026-12-23T09:30:00.000000Z"}',
+    '{"version":1,"policy":{"mode":"paid","freeThresholdKwd":0,"sameDayEnabled":false,"sameDayCutoffTime":"13:00","sameDayDays":[0,1,2,3,4,5,6]},"area":"Sharq","far":false,"acceptedAt":"2026-02-31T10:00:00Z"}',
+    '{"version":1,"policy":{"mode":"paid","freeThresholdKwd":0,"sameDayEnabled":false,"sameDayCutoffTime":"13:00","sameDayDays":[0,1,2,3,4,5,6]},"area":"Sharq","far":false,"acceptedAt":"not-a-date"}',
+    '{"version":1,"policy":{"mode":"paid","freeThresholdKwd":0,"sameDayEnabled":false,"sameDayCutoffTime":"13:00","sameDayDays":[1,1]},"area":"Sharq","far":false,"acceptedAt":"2026-12-23T09:30:00.000000Z"}'
+  ] LOOP
+    v_rejected := false;
+    BEGIN
+      INSERT INTO public.orders (
+        order_number, customer_name, customer_email, customer_phone, payment_method,
+        country, governorate, city, area,
+        subtotal, discount_amount, total, delivery_fee, delivery_speed, shipping_policy_snapshot
+      ) VALUES (
+        'CM-BAD-SNAP-' || left(md5(v_err), 8), 'Test', 't@example.test', '+96550000001', 'pay_by_link',
+        'Kuwait', 'Capital', 'Sharq', 'Sharq',
+        10.000, 0.000, 11.250, 1.250, 'next_day',
+        v_err::jsonb
+      );
+    EXCEPTION WHEN check_violation THEN
+      IF SQLSTATE IS DISTINCT FROM '23514' THEN
+        RAISE EXCEPTION 'expected_23514_for_%_got_%', v_err, SQLSTATE;
+      END IF;
+      v_rejected := true;
+    END;
+    IF NOT v_rejected THEN
+      RAISE EXCEPTION 'malformed_snapshot_accepted_%', v_err;
+    END IF;
+  END LOOP;
+
+  -- 8e. Paid mode with freeThresholdKwd = 20 MUST be accepted (matches shipping_policy_canonical).
+  INSERT INTO public.orders (
+    order_number, customer_name, customer_email, customer_phone, payment_method,
+    country, governorate, city, area,
+    subtotal, discount_amount, total, delivery_fee, delivery_speed, shipping_policy_snapshot
+  ) VALUES (
+    'CM-OK-PAID-THRESH', 'Test', 't@example.test', '+96550000001', 'pay_by_link',
+    'Kuwait', 'Capital', 'Sharq', 'Sharq',
+    10.000, 0.000, 11.250, 1.250, 'next_day',
+    '{"version":1,"policy":{"mode":"paid","freeThresholdKwd":20,"sameDayEnabled":false,"sameDayCutoffTime":"13:00","sameDayDays":[0,1,2,3,4,5,6]},"area":"Sharq","far":false,"acceptedAt":"2026-12-23T09:30:00.000000Z"}'::jsonb
+  );
 
   RAISE NOTICE 'shipping_schema_checks_1_to_8_pass_%_ok', v_pass;
 END $$;

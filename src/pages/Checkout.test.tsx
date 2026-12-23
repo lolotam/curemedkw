@@ -132,10 +132,10 @@ function renderCheckout() {
   );
 }
 
-function fillRequiredCheckoutForm(container: HTMLElement, phone = "55683677") {
+function fillRequiredCheckoutForm(container: HTMLElement, phone = "50000001") {
   const inputs = container.querySelectorAll("input");
-  fireEvent.change(inputs[0], { target: { value: "Waleed Mohamed" } });
-  fireEvent.change(inputs[1], { target: { value: "dr.vet.waleedtam@gmail.com" } });
+  fireEvent.change(inputs[0], { target: { value: "Test Buyer" } });
+  fireEvent.change(inputs[1], { target: { value: "buyer@example.test" } });
   fireEvent.change(inputs[2], { target: { value: phone } });
 
   const selects = container.querySelectorAll("select");
@@ -178,6 +178,8 @@ beforeEach(() => {
     paymentStatus: "pending_payment",
     subtotalFils: 20000,
     discountFils: 0,
+    deliverySpeed: "next_day",
+    deliveryFeeFils: 0,
     totalFils: 20000,
   });
   mocks.createMyFatoorahPayment.mockReset();
@@ -235,7 +237,7 @@ describe("Checkout cart summary & atomic RPC contract", () => {
 
   it("sends only productId/quantity without client unitPrice or discountAmount authority", async () => {
     const { container } = renderCheckout();
-    fillRequiredCheckoutForm(container, "55683677");
+    fillRequiredCheckoutForm(container, "50000001");
 
     fireEvent.click(screen.getByRole("button", { name: "Pay Now" }));
 
@@ -243,7 +245,7 @@ describe("Checkout cart summary & atomic RPC contract", () => {
     const arg = mocks.createOrder.mock.calls[0][0];
     expect(arg.customer).toEqual(
       expect.objectContaining({
-        phone: "+96555683677",
+        phone: "+96550000001",
         governorate: "Capital",
         city: "Sharq",
         area: "Sharq",
@@ -274,7 +276,7 @@ describe("Checkout cart summary & atomic RPC contract", () => {
     const showError = vi.spyOn(toast, "error").mockImplementation(() => undefined);
     try {
       window.localStorage.setItem("curemed.checkout.form.v1", JSON.stringify({
-        customerName: "Test buyer", customerEmail: "buyer@example.test", customerPhone: "55683677",
+        customerName: "Test buyer", customerEmail: "buyer@example.test", customerPhone: "50000001",
         country: "Kuwait", governorate: "Capital", area, block: "1", street: "Test Street", building,
       }));
       renderCheckout();
@@ -367,6 +369,8 @@ describe("Checkout cart summary & atomic RPC contract", () => {
         paymentStatus: "pending_payment",
         subtotalFils: 20000,
         discountFils: 0,
+        deliverySpeed: "next_day",
+        deliveryFeeFils: 0,
         totalFils: 20000,
       });
     });
@@ -401,6 +405,8 @@ describe("Checkout cart summary & atomic RPC contract", () => {
       paymentStatus: "pending_payment",
       subtotalFils: 20000,
       discountFils: 0,
+      deliverySpeed: "next_day",
+      deliveryFeeFils: 0,
       totalFils: 20000,
     });
 
@@ -506,6 +512,8 @@ describe("Checkout cart summary & atomic RPC contract", () => {
         paymentStatus: "pending_payment",
         subtotalFils: 20000,
         discountFils: 0,
+        deliverySpeed: "next_day",
+        deliveryFeeFils: 0,
         totalFils: 20000,
       });
     });
@@ -631,7 +639,7 @@ describe("Selectable checkout designs", () => {
       fireEvent.change(container.querySelector("#checkout-" + field)!, { target: { value } });
     fill("fullName", "Test buyer");
     fill("email", "buyer@example.test");
-    fill("phone", "55683677");
+    fill("phone", "50000001");
     if (guided) next();
     fill("governorate", "Capital");
     fill("area", "Sharq");
@@ -664,6 +672,8 @@ describe("Selectable checkout designs", () => {
         paymentStatus: "pending_payment",
         subtotalFils: 20000,
         discountFils: 0,
+        deliverySpeed: "next_day",
+        deliveryFeeFils: 0,
         totalFils: 20000,
       });
     });
@@ -672,7 +682,7 @@ describe("Selectable checkout designs", () => {
     expect(mocks.createMyFatoorahPayment).toHaveBeenCalledWith(ORDER_ID, null, expect.any(String));
     expect(mocks.createOrder).toHaveBeenCalledWith(expect.objectContaining({
       customer: expect.objectContaining({
-        phone: "+96555683677", city: "Sharq", area: "Sharq", building: "12",
+        phone: "+96550000001", city: "Sharq", area: "Sharq", building: "12",
       }),
       items: [{ productId: CART_ITEM.productId, quantity: 2 }],
       expectedQuote: {

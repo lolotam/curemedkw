@@ -9,6 +9,11 @@ INSERT INTO public.products (id, brand, name, price, sku, slug, stock_status) VA
   ('97000000-0000-4000-8000-000000000010', 'flexitol', 'Replay Shipping Item', 20.000, 'ship-rep-1', 'ship-rep-1', 'in_stock')
 ON CONFLICT (id) DO NOTHING;
 
+INSERT INTO public.coupons (id, code, discount_type, discount_value, min_order_amount, max_uses, used_count, is_active) VALUES
+  ('97000000-0000-4000-8000-000000000021', 'REP50', 'percent', 50, 0, 5, 0, true),
+  ('97000000-0000-4000-8000-000000000022', 'REP100', 'percent', 100, 0, 5, 0, true)
+ON CONFLICT (code) DO NOTHING;
+
 INSERT INTO public.site_settings (key, value) VALUES
   ('ecommerce_mode', '{"shoppingEnabled":true,"checkoutEnabled":true}'::jsonb)
 ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value;
@@ -28,6 +33,8 @@ DECLARE
   v_rejected boolean;
   v_err text;
   v_key_free uuid := '97000000-0000-4000-8000-000000000103';
+  v_key_v1_coupon uuid := '97000000-0000-4000-8000-000000000105';
+  v_key_v2_coupon uuid := '97000000-0000-4000-8000-000000000106';
   v_res jsonb;
   v_reused jsonb;
   v_delta jsonb;
@@ -35,6 +42,8 @@ DECLARE
   v_speed text;
   v_snap jsonb;
   v_fee numeric(10,3);
+  v_discount numeric(10,3);
+  v_total numeric(10,3);
 BEGIN
   -- 1. Confirm replay path locks public.orders FOR UPDATE before checkout_price_items.
   SELECT pg_get_functiondef(p.oid) INTO v_proc_src
@@ -155,6 +164,80 @@ BEGIN
   );
   IF v_delta->>'status' IS DISTINCT FROM 'quote_changed' THEN
     RAISE EXCEPTION 'expected_v1_quote_changed_for_mismatched_total_got_%', v_delta;
+  END IF;
+
+  -- 7. Active 50% coupon in free_all via v1 MUST persist discount_amount = 10.000 and replay as reused (Codex P1-1).
+  v_res := public.create_checkout_order(
+    v_key_v1_coupon,
+    v_customer,
+    v_items,
+    'REP50',
+    '{"subtotal_millis":20000,"discount_millis":10000,"total_millis":10000}'::jsonb,
+    'tok-v1-coupon-test-0005',
+    'en'
+  );
+  IF v_res->>'status' IS DISTINCT FROM 'created' THEN
+    RAISE EXCEPTION 'expected_v1_coupon_created_got_%', v_res;
+  END IF;
+
+  v_order_id := (v_res->>'order_id')::uuid;
+  SELECT discount_amount, delivery_fee, total
+  INTO v_discount, v_fee, v_total
+  FROM public.orders WHERE id = v_order_id;
+  IF v_discount IS DISTINCT FROM 10.000 OR v_fee IS DISTINCT FROM 0.000 OR v_total IS DISTINCT FROM 10.000 THEN
+    RAISE EXCEPTION 'expected_v1_coupon_amounts_10_0_10_got_discount=%_fee=%_total=%', v_discount, v_fee, v_total;
+  END IF;
+
+  v_reused := public.create_checkout_order(
+    v_key_v1_coupon,
+    v_customer,
+    v_items,
+    'REP50',
+    '{"subtotal_millis":20000,"discount_millis":10000,"total_millis":10000}'::jsonb,
+    'tok-v1-coupon-test-0005',
+    'en'
+  );
+  IF v_reused->>'status' IS DISTINCT FROM 'reused'
+     OR (v_reused->>'order_id')::uuid IS DISTINCT FROM v_order_id THEN
+    RAISE EXCEPTION 'expected_v1_coupon_reused_got_%', v_reused;
+  END IF;
+
+  -- 8. Active 100% coupon in paid mode via v2 with next_day 1.250 fee MUST persist
+  --    discount_amount = 20.000, delivery_fee = 1.250, total = 1.250 (Sol New P1-1).
+  INSERT INTO public.site_settings (key, value) VALUES ('shipping_policy', v_paid_policy)
+  ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value;
+
+  v_res := public.create_checkout_order(
+    v_key_v2_coupon,
+    v_customer,
+    v_items,
+    'REP100',
+    jsonb_build_object(
+      'subtotal_millis', 20000,
+      'discount_millis', 20000,
+      'delivery_fee_millis', 1250,
+      'total_millis', 1250,
+      'delivery_speed', 'next_day',
+      'shipping_policy', v_paid_policy,
+      'shipping_area', 'Sharq'
+    ),
+    'tok-v2-coupon-test-0006',
+    'en'
+  );
+  IF v_res->>'status' IS DISTINCT FROM 'created' THEN
+    RAISE EXCEPTION 'expected_v2_coupon_100_created_got_%', v_res;
+  END IF;
+
+  v_order_id := (v_res->>'order_id')::uuid;
+  SELECT discount_amount, delivery_fee, total, delivery_speed
+  INTO v_discount, v_fee, v_total, v_speed
+  FROM public.orders WHERE id = v_order_id;
+  IF v_discount IS DISTINCT FROM 20.000
+     OR v_fee IS DISTINCT FROM 1.250
+     OR v_total IS DISTINCT FROM 1.250
+     OR v_speed IS DISTINCT FROM 'next_day' THEN
+    RAISE EXCEPTION 'expected_v2_coupon_100_amounts_20_1.250_1.250_next_day_got_discount=%_fee=%_total=%_speed=%',
+      v_discount, v_fee, v_total, v_speed;
   END IF;
 
   RAISE NOTICE 'shipping_replay_ok';

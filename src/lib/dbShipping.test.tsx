@@ -155,4 +155,101 @@ describe("db shipping adapters (T010)", () => {
     await waitFor(() => expect(refetchHook.result.current.isError).toBe(true));
     expect(refetchHook.result.current.policy).toBeNull();
   });
+
+  it("useShippingOffer reschedules cutoff timer when a new server anchor arrives with unchanged cutoff time and preserves elapsed time from cache (P2-2)", async () => {
+    const { useShippingOffer } = await import("./useShippingOffer");
+    const samePolicy = {
+      ...DEFAULT_SHIPPING_POLICY,
+      sameDayEnabled: true,
+      sameDayCutoffTime: "13:00",
+    };
+    const setTimeoutSpy = vi.spyOn(window, "setTimeout");
+    let fakePerfNow = 1000;
+    vi.spyOn(performance, "now").mockImplementation(() => fakePerfNow);
+
+    // 1) Initial anchor at 09:50:00Z (12:50:00 Kuwait, 10m before 13:00 cutoff).
+    rpc.mockResolvedValueOnce({
+      data: { shipping_policy: samePolicy, server_time: "2026-12-23T09:50:00.000Z" },
+      error: null,
+    });
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const first = renderHook(() => useShippingOffer(), { wrapper: wrapperWith(client) });
+    await waitFor(() => expect(first.result.current.policy).not.toBeNull());
+    const callsAfterFirst = setTimeoutSpy.mock.calls.length;
+
+    // 2) Fresh server anchor arrives with the exact same cutoff text ("13:00")
+    //    at 09:58:00Z -> must reschedule the cutoff timer immediately.
+    fakePerfNow = 2000;
+    rpc.mockResolvedValueOnce({
+      data: { shipping_policy: samePolicy, server_time: "2026-12-23T09:58:00.000Z" },
+      error: null,
+    });
+    act(() => {
+      first.result.current.refetch();
+    });
+    await waitFor(() => expect(first.result.current.serverTime).toBe("2026-12-23T09:58:00.000Z"));
+    expect(setTimeoutSpy.mock.calls.length).toBeGreaterThan(callsAfterFirst);
+
+    // 3) Advance monotonic clock 30s and mount a second consumer reading the cache:
+    //    elapsed time since receivedPerfMs must be preserved.
+    fakePerfNow = 32_000;
+    const second = renderHook(() => useShippingOffer(), { wrapper: wrapperWith(client) });
+    await waitFor(() => expect(second.result.current.policy).not.toBeNull());
+    const expectedMs = Date.parse("2026-12-23T09:58:00.000Z") + 30_000;
+    expect(Math.abs(second.result.current.now.getTime() - expectedMs)).toBeLessThan(2_000);
+  });
+
+  it("useCreateOrder rejects created/reused responses missing order_id or strict fils fields with invalid_order_response (Sol New P1-3)", async () => {
+    const db = await import("./db");
+    const baseInput = {
+      checkoutKey: "11111111-1111-4111-8111-111111111111",
+      customer: {
+        name: "Test Buyer",
+        email: "buyer@example.test",
+        phone: "+96550000001",
+        country: "Kuwait",
+        governorate: "Capital",
+        city: "Sharq",
+        area: "Sharq",
+        block: "1",
+        street: "Test Street",
+        building: "12",
+        addressLine: "",
+        notes: "",
+      },
+      items: [{ productId: "22222222-2222-4222-8222-222222222222", quantity: 1 }],
+      couponCode: null,
+      expectedQuote: {
+        subtotalFils: 20000,
+        discountFils: 0,
+        totalFils: 20000,
+      },
+      paymentSessionToken: "guest-token-1234567890",
+      language: "en" as const,
+    };
+
+    const badPayloads = [
+      { status: "created", order_id: "33333333-3333-4333-8333-333333333333", discount_millis: 0, total_millis: 20000 },
+      { status: "created", order_id: "33333333-3333-4333-8333-333333333333", subtotal_millis: 20000, total_millis: 20000 },
+      { status: "reused", order_id: "33333333-3333-4333-8333-333333333333", subtotal_millis: 20000, discount_millis: 0 },
+      { status: "created", subtotal_millis: 20000, discount_millis: 0, total_millis: 20000 },
+    ];
+
+    const client = new QueryClient({ defaultOptions: { mutations: { retry: false } } });
+    const { result } = renderHook(() => db.useCreateOrder(), { wrapper: wrapperWith(client) });
+
+    for (const payload of badPayloads) {
+      rpc.mockResolvedValueOnce({ data: payload, error: null });
+      let caught: unknown;
+      await act(async () => {
+        try {
+          await result.current.mutateAsync(baseInput);
+        } catch (err) {
+          caught = err;
+        }
+      });
+      expect(caught).toBeInstanceOf(db.CheckoutOrderError);
+      expect((caught as InstanceType<typeof db.CheckoutOrderError>).code).toBe("invalid_order_response");
+    }
+  });
 });

@@ -20,8 +20,25 @@ const mocks = vi.hoisted(() => ({
   offerError: false,
   offerPending: false,
   offerRefetch: vi.fn(),
+  gatesError: false,
+  gatesRefetch: vi.fn(),
+  priceVisibility: { global: false, brands: { flexitol: false } } as {
+    global: boolean;
+    brands: Record<string, boolean>;
+  },
   confirmation: null as Record<string, unknown> | null,
   updateCoupon: vi.fn(),
+  couponDiscountFils: 20000,
+  appliedCoupon: {
+    coupon: {
+      id: "c-100",
+      code: "FREE100",
+      discountType: "percent",
+      discountValue: 100,
+      minOrderAmount: 0,
+    },
+    discount: 20,
+  } as Record<string, unknown> | null,
   createOrder: vi.fn(),
   createMyFatoorahPayment: vi.fn(),
   saveGuestToken: vi.fn(),
@@ -41,20 +58,21 @@ vi.mock("@/lib/db", async (importOriginal) => {
     ...actual,
     useEcommerceGates: () => ({
       showCart: true,
-      canCheckout: true,
+      canCheckout: !mocks.gatesError,
       isOnHold: false,
       isLoading: false,
       isPending: false,
-      isError: false,
-      error: null,
+      isError: mocks.gatesError,
+      error: mocks.gatesError ? new Error("gates_unavailable") : null,
       mode: { noticeEn: "Ordering paused" },
-      refetch: vi.fn(),
+      refetch: mocks.gatesRefetch,
     }),
     usePriceVisibility: () => ({
-      data: { global: false, brands: { flexitol: false } },
+      data: mocks.priceVisibility,
       isPending: false,
       isError: false,
       isSuccess: true,
+      refetch: vi.fn(),
     }),
     useSiteSetting: () => ({ data: "default", isPending: false, isError: false }),
     useCreateOrder: () => ({ mutateAsync: mocks.createOrder, isPending: false }),
@@ -86,18 +104,9 @@ vi.mock("@/lib/useCartCoupon", async (importOriginal) => {
   return {
     ...actual,
     useCartCoupon: () => ({
-      applied: {
-        coupon: {
-          id: "c-100",
-          code: "FREE100",
-          discountType: "percent",
-          discountValue: 100,
-          minOrderAmount: 0,
-        },
-        discount: 20,
-      },
-      discountFils: 20000,
-      totalFils: 0,
+      applied: mocks.appliedCoupon,
+      discountFils: mocks.couponDiscountFils,
+      totalFils: Math.max(0, 20000 - mocks.couponDiscountFils),
       updateCoupon: mocks.updateCoupon,
     }),
   };
@@ -136,40 +145,43 @@ const CART_ITEM: CartItem = {
   quantity: 2,
 };
 
-function renderCheckoutWithFullDiscount() {
+function renderCheckoutWithFullDiscount(queryClient?: QueryClient) {
   window.localStorage.setItem(CART_STORAGE_KEY, JSON.stringify([CART_ITEM]));
   window.localStorage.setItem(
     "curemed.checkout.form.v1",
     JSON.stringify({
-      customerName: "Waleed Mohamed",
-      customerEmail: "dr.vet.waleedtam@gmail.com",
-      customerPhone: "55683677",
+      customerName: "Test Buyer",
+      customerEmail: "buyer@example.test",
+      customerPhone: "50000001",
       country: "Kuwait",
       governorate: "Capital",
       area: "Sharq",
       block: "1",
-      street: "Arabian Gulf Street",
+      street: "Test Street",
       building: "12",
       addressLine: "",
       notes: "",
     }),
   );
-  const queryClient = new QueryClient({
+  const client = queryClient ?? new QueryClient({
     defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
   });
-  return render(
-    <QueryClientProvider client={queryClient}>
-      <I18nProvider>
-        <CartProvider>
-          <MemoryRouter initialEntries={["/checkout"]}>
-            <Routes>
-              <Route path="/checkout" element={<Checkout />} />
-            </Routes>
-          </MemoryRouter>
-        </CartProvider>
-      </I18nProvider>
-    </QueryClientProvider>,
-  );
+  return {
+    queryClient: client,
+    ...render(
+      <QueryClientProvider client={client}>
+        <I18nProvider>
+          <CartProvider>
+            <MemoryRouter initialEntries={["/checkout"]}>
+              <Routes>
+                <Route path="/checkout" element={<Checkout />} />
+              </Routes>
+            </MemoryRouter>
+          </CartProvider>
+        </I18nProvider>
+      </QueryClientProvider>,
+    ),
+  };
 }
 
 beforeAll(() => {
@@ -204,8 +216,22 @@ beforeEach(() => {
   mocks.offerError = false;
   mocks.offerPending = false;
   mocks.offerRefetch.mockReset();
+  mocks.gatesError = false;
+  mocks.gatesRefetch.mockReset();
+  mocks.priceVisibility = { global: false, brands: { flexitol: false } };
   mocks.confirmation = null;
   mocks.updateCoupon.mockReset();
+  mocks.couponDiscountFils = 20000;
+  mocks.appliedCoupon = {
+    coupon: {
+      id: "c-100",
+      code: "FREE100",
+      discountType: "percent",
+      discountValue: 100,
+      minOrderAmount: 0,
+    },
+    discount: 20,
+  };
   mocks.createOrder.mockReset();
   mocks.createOrder.mockResolvedValue({
     status: "created",
@@ -328,14 +354,14 @@ describe("Checkout shipping choices & payable totals (T016, OBJ-02, OBJ-03, OBJ-
     window.localStorage.setItem(
       "curemed.checkout.form.v1",
       JSON.stringify({
-        customerName: "Waleed Mohamed",
-        customerEmail: "dr.vet.waleedtam@gmail.com",
-        customerPhone: "55683677",
+        customerName: "Test Buyer",
+        customerEmail: "buyer@example.test",
+        customerPhone: "50000001",
         country: "Kuwait",
         governorate: "Capital",
         area: "Unknown Area",
         block: "1",
-        street: "Arabian Gulf Street",
+        street: "Test Street",
         building: "12",
         addressLine: "",
         notes: "",
@@ -440,7 +466,7 @@ describe("Checkout shipping choices & payable totals (T016, OBJ-02, OBJ-03, OBJ-
       deliveryFeeFils: 0,
       shippingFar: false,
       totalFils: 20000,
-      items: [{ productId: CART_ITEM.productId, quantity: 2 }],
+      items: [{ productId: CART_ITEM.productId, quantity: 2, brand: "flexitol" }],
     };
 
     // Empty cart!
@@ -487,15 +513,15 @@ describe("Checkout shipping choices & payable totals (T016, OBJ-02, OBJ-03, OBJ-
       items: [{ productId: CART_ITEM.productId, quantity: 2 }],
       couponCode: "FREE100",
       customer: {
-        name: "Waleed Mohamed",
-        email: "dr.vet.waleedtam@gmail.com",
-        phone: "+96555683677",
+        name: "Test Buyer",
+        email: "buyer@example.test",
+        phone: "+96550000001",
         country: "Kuwait",
         governorate: "Capital",
         city: "Sharq",
         area: "Sharq",
         block: "1",
-        street: "Arabian Gulf Street",
+        street: "Test Street",
         building: "12",
         addressLine: "",
         notes: "",
@@ -581,5 +607,401 @@ describe("Checkout shipping choices & payable totals (T016, OBJ-02, OBJ-03, OBJ-
       </I18nPreview>,
     );
     expect(screen.getByText(/extra time/i)).toBeInTheDocument();
+  });
+
+  it("keeps Resume payment enabled and shows frozen total when live cart holds a hidden brand but frozen order lines are visible (P1-5)", async () => {
+    const frozenOrderId = "33333333-3333-4333-8333-333333333333";
+    mocks.priceVisibility = { global: false, brands: { flexitol: false, kapiva: true } };
+    window.sessionStorage.setItem(
+      "curemed.checkout.session.v1",
+      JSON.stringify({
+        checkoutKey: "44444444-4444-4444-8444-444444444444",
+        fingerprint: "f".repeat(64),
+        guestToken: "guest-token-1234567890",
+        customerId: null,
+        orderId: frozenOrderId,
+        createdAt: Date.now(),
+      }),
+    );
+    mocks.confirmation = {
+      orderId: frozenOrderId,
+      orderNumber: "CM-FROZEN-VIS",
+      orderStatus: "pending",
+      paymentMethod: "online",
+      paymentStatus: "pending_payment",
+      deliverySpeed: "next_day",
+      deliveryFeeFils: 1250,
+      shippingFar: false,
+      totalFils: 21250,
+      items: [{ productId: CART_ITEM.productId, quantity: 2, brand: "flexitol" }],
+    };
+    window.localStorage.setItem(
+      CART_STORAGE_KEY,
+      JSON.stringify([{ ...CART_ITEM, productId: "99999999-9999-4999-8999-999999999999", brand: "kapiva" }]),
+    );
+
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <QueryClientProvider client={queryClient}>
+        <I18nProvider>
+          <CartProvider>
+            <MemoryRouter initialEntries={["/checkout"]}>
+              <Routes>
+                <Route path="/checkout" element={<Checkout />} />
+              </Routes>
+            </MemoryRouter>
+          </CartProvider>
+        </I18nProvider>
+      </QueryClientProvider>,
+    );
+
+    expect(await screen.findByText(/CM-FROZEN-VIS/)).toBeInTheDocument();
+    expect(screen.getByText(/KD 21\.250/)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /resume/i })).toBeEnabled();
+  });
+
+  it.each([
+    { label: "hidden brand", items: [{ productId: CART_ITEM.productId, quantity: 1, brand: "kapiva" }] },
+    { label: "empty brand", items: [{ productId: CART_ITEM.productId, quantity: 1, brand: "" }] },
+    { label: "unknown brand", items: [{ productId: CART_ITEM.productId, quantity: 1, brand: "mystery_brand" }] },
+    { label: "zero quantity", items: [{ productId: CART_ITEM.productId, quantity: 0, brand: "flexitol" }] },
+    { label: "fractional quantity", items: [{ productId: CART_ITEM.productId, quantity: 1.5, brand: "flexitol" }] },
+  ])("hides frozen order amounts and disables Resume payment when frozen order has $label (P1-5)", async ({ items }) => {
+    const frozenOrderId = "33333333-3333-4333-8333-333333333333";
+    mocks.priceVisibility = { global: false, brands: { flexitol: false, kapiva: true } };
+    window.sessionStorage.setItem(
+      "curemed.checkout.session.v1",
+      JSON.stringify({
+        checkoutKey: "44444444-4444-4444-8444-444444444444",
+        fingerprint: "f".repeat(64),
+        guestToken: "guest-token-1234567890",
+        customerId: null,
+        orderId: frozenOrderId,
+        createdAt: Date.now(),
+      }),
+    );
+    mocks.confirmation = {
+      orderId: frozenOrderId,
+      orderNumber: "CM-FROZEN-BAD",
+      orderStatus: "pending",
+      paymentMethod: "online",
+      paymentStatus: "pending_payment",
+      deliverySpeed: "next_day",
+      deliveryFeeFils: 1250,
+      shippingFar: false,
+      totalFils: 21250,
+      items,
+    };
+    window.localStorage.setItem(CART_STORAGE_KEY, JSON.stringify([]));
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <QueryClientProvider client={queryClient}>
+        <I18nProvider>
+          <CartProvider>
+            <MemoryRouter initialEntries={["/checkout"]}>
+              <Routes>
+                <Route path="/checkout" element={<Checkout />} />
+              </Routes>
+            </MemoryRouter>
+          </CartProvider>
+        </I18nProvider>
+      </QueryClientProvider>,
+    );
+
+    expect(await screen.findByText(/CM-FROZEN-BAD/)).toBeInTheDocument();
+    expect(screen.queryByText(/KD 21\.250/)).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /resume/i })).toBeDisabled();
+  });
+
+  it("shows the frozen order resume panel immediately after createOrder succeeds and startPayment fails in the same visit (P1-5)", async () => {
+    mocks.confirmation = {
+      orderId: ORDER_ID,
+      orderNumber: "CM-SAME-VISIT",
+      orderStatus: "pending",
+      paymentMethod: "online",
+      paymentStatus: "pending_payment",
+      deliverySpeed: "next_day",
+      deliveryFeeFils: 1250,
+      shippingFar: false,
+      totalFils: 1250,
+      items: [{ productId: CART_ITEM.productId, quantity: 2, brand: "flexitol" }],
+    };
+    mocks.createMyFatoorahPayment.mockResolvedValueOnce({
+      success: false,
+      order_id: ORDER_ID,
+      error_code: "payment_gateway_unreachable",
+      error: "Unreachable",
+    });
+
+    renderCheckoutWithFullDiscount();
+    fireEvent.click(screen.getByRole("button", { name: "Pay Now" }));
+
+    await waitFor(() => expect(mocks.createMyFatoorahPayment).toHaveBeenCalledTimes(1));
+    expect(await screen.findByText(/CM-SAME-VISIT/)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /resume/i })).toBeEnabled();
+  });
+
+  it("writes AnchoredShippingOffer shape to ['shipping-offer'] cache on quote_changed and lets a newer read win (Codex P1-2 + Sol New P1-2)", async () => {
+    const deltaPolicy: ShippingPolicy = {
+      mode: "free_above_threshold",
+      freeThresholdKwd: 50,
+      sameDayEnabled: false,
+      sameDayCutoffTime: "13:00",
+      sameDayDays: [0, 1, 2, 3, 4, 5, 6],
+    };
+    mocks.createOrder.mockResolvedValueOnce({
+      status: "quote_changed",
+      reason: "shipping_changed",
+      subtotalFils: 20000,
+      discountFils: 20000,
+      deliveryFeeFils: 1250,
+      deliverySpeed: "next_day",
+      totalFils: 1250,
+      items: [{ productId: CART_ITEM.productId, unitPriceFils: 10000 }],
+      shippingPolicy: deltaPolicy,
+      serverTime: "2026-12-23T08:05:00.000Z",
+    });
+
+    const view = renderCheckoutWithFullDiscount();
+    fireEvent.click(screen.getByRole("button", { name: "Pay Now" }));
+
+    await waitFor(() => expect(mocks.createOrder).toHaveBeenCalledTimes(1));
+    const cached = view.queryClient.getQueryData(["shipping-offer"]) as Record<string, unknown> | undefined;
+    expect(cached).toBeDefined();
+    expect(cached?.shippingPolicy).toEqual(deltaPolicy);
+    expect(cached).not.toHaveProperty("policy");
+    expect(cached?.serverTime).toBe("2026-12-23T08:05:00.000Z");
+
+    // Newer server read arrives with free_all -> must override the quote_changed snapshot immediately.
+    mocks.policy = {
+      mode: "free_all",
+      freeThresholdKwd: 0,
+      sameDayEnabled: false,
+      sameDayCutoffTime: "13:00",
+      sameDayDays: [0, 1, 2, 3, 4, 5, 6],
+    };
+    mocks.nowIso = "2026-12-23T08:10:00.000Z";
+    view.rerender(
+      <QueryClientProvider client={view.queryClient}>
+        <I18nProvider>
+          <CartProvider>
+            <MemoryRouter initialEntries={["/checkout"]}>
+              <Routes>
+                <Route path="/checkout" element={<Checkout />} />
+              </Routes>
+            </MemoryRouter>
+          </CartProvider>
+        </I18nProvider>
+      </QueryClientProvider>,
+    );
+
+    // In free_all with 100% coupon, payableTotalFils === 0 -> submit button becomes disabled immediately.
+    await waitFor(() => expect(screen.getByRole("button", { name: /Confirm new total|Pay Now/i })).toBeDisabled());
+  });
+
+  it("blocks submission when prices are hidden even with a matching lost-response session (Sol P1-3)", async () => {
+    const { checkoutFingerprint } = await import("@/lib/checkoutSession");
+    const expectation = {
+      speed: "next_day" as const,
+      feeFils: 1250,
+      policy: mocks.policy,
+      area: "Sharq",
+    };
+    const fp = await checkoutFingerprint({
+      customerId: null,
+      items: [{ productId: CART_ITEM.productId, quantity: 2 }],
+      couponCode: "FREE100",
+      customer: {
+        name: "Test Buyer",
+        email: "buyer@example.test",
+        phone: "+96550000001",
+        country: "Kuwait",
+        governorate: "Capital",
+        city: "Sharq",
+        area: "Sharq",
+        block: "1",
+        street: "Test Street",
+        building: "12",
+        addressLine: "",
+        notes: "",
+      },
+      language: "en",
+      subtotalFils: 20000,
+      discountFils: 20000,
+      totalFils: 1250,
+      shippingExpectation: expectation,
+    });
+    window.sessionStorage.setItem(
+      "curemed.checkout.session.v1",
+      JSON.stringify({
+        checkoutKey: "55555555-5555-4555-8555-555555555555",
+        fingerprint: fp,
+        guestToken: "guest-token-hidden-price",
+        customerId: null,
+        shippingExpectation: expectation,
+        createdAt: Date.now(),
+      }),
+    );
+    mocks.priceVisibility = { global: true, brands: { flexitol: false } };
+
+    renderCheckoutWithFullDiscount();
+    const form = screen.getByRole("button", { name: "Pay Now" }).closest("form")!;
+    fireEvent.submit(form);
+
+    await waitFor(() => expect(mocks.createOrder).not.toHaveBeenCalled());
+  });
+
+  it("shows Try again button on empty cart when gates.isError is true (Sol P1-3)", () => {
+    mocks.gatesError = true;
+    window.localStorage.setItem(CART_STORAGE_KEY, JSON.stringify([]));
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <QueryClientProvider client={queryClient}>
+        <I18nProvider>
+          <CartProvider>
+            <MemoryRouter initialEntries={["/checkout"]}>
+              <Routes>
+                <Route path="/checkout" element={<Checkout />} />
+              </Routes>
+            </MemoryRouter>
+          </CartProvider>
+        </I18nProvider>
+      </QueryClientProvider>,
+    );
+
+    const retryBtn = screen.getByRole("button", { name: /try again/i });
+    expect(retryBtn).toBeInTheDocument();
+    fireEvent.click(retryBtn);
+    expect(mocks.gatesRefetch).toHaveBeenCalledTimes(1);
+  });
+
+  it("re-checks Same Day eligibility against live monotonic clock on submit and falls back to next_day without calling createOrder (Sol P1-4)", async () => {
+    let fakePerfNow = 1000;
+    const perfSpy = vi.spyOn(performance, "now").mockImplementation(() => fakePerfNow);
+    try {
+      mocks.policy = {
+        mode: "paid",
+        freeThresholdKwd: 0,
+        sameDayEnabled: true,
+        sameDayCutoffTime: "13:00",
+        sameDayDays: [0, 1, 2, 3, 4, 5, 6],
+      };
+      // 09:55 UTC = 12:55 Kuwait (5 minutes before 13:00 cutoff).
+      mocks.nowIso = "2026-12-23T09:55:00.000Z";
+      renderCheckoutWithFullDiscount();
+
+      const sameDayRadio = screen.getByRole("radio", { name: /Same Day/i });
+      fireEvent.click(sameDayRadio);
+      expect(sameDayRadio).toBeChecked();
+
+      // Advance monotonic clock by 10 minutes -> 13:05 Kuwait without rerendering offer.
+      fakePerfNow += 10 * 60 * 1000;
+      fireEvent.click(screen.getByRole("button", { name: "Pay Now" }));
+
+      await waitFor(() => expect(screen.getByRole("radio", { name: /Next Day/i })).toBeChecked());
+      expect(screen.getByText(/Delivery options changed\. Review the total and confirm again\./i)).toBeInTheDocument();
+      expect(mocks.createOrder).not.toHaveBeenCalled();
+    } finally {
+      perfSpy.mockRestore();
+    }
+  });
+
+  it("recovers a v1 session after switching from free_all to paid with product net total and does not retry on checkout_superseded (Sol P1-6)", async () => {
+    const { checkoutFingerprint } = await import("@/lib/checkoutSession");
+    const { CheckoutOrderError } = await import("@/lib/db");
+    mocks.appliedCoupon = null;
+    mocks.couponDiscountFils = 0;
+
+    const originalKey = "66666666-6666-4666-8666-666666666666";
+    const v1Fingerprint = await checkoutFingerprint({
+      customerId: null,
+      items: [{ productId: CART_ITEM.productId, quantity: 2 }],
+      couponCode: null,
+      customer: {
+        name: "Test Buyer",
+        email: "buyer@example.test",
+        phone: "+96550000001",
+        country: "Kuwait",
+        governorate: "Capital",
+        city: "Sharq",
+        area: "Sharq",
+        block: "1",
+        street: "Test Street",
+        building: "12",
+        addressLine: "",
+        notes: "",
+      },
+      language: "en",
+      subtotalFils: 20000,
+      discountFils: 0,
+      totalFils: 20000,
+    });
+    window.sessionStorage.setItem(
+      "curemed.checkout.session.v1",
+      JSON.stringify({
+        checkoutKey: originalKey,
+        fingerprint: v1Fingerprint,
+        guestToken: "guest-token-v1-recovery",
+        customerId: null,
+        createdAt: Date.now(),
+      }),
+    );
+
+    // Store switched to paid (1.250 KD next_day fee).
+    mocks.policy = {
+      mode: "paid",
+      freeThresholdKwd: 0,
+      sameDayEnabled: false,
+      sameDayCutoffTime: "13:00",
+      sameDayDays: [0, 1, 2, 3, 4, 5, 6],
+    };
+    mocks.createOrder.mockRejectedValueOnce(new CheckoutOrderError("checkout_superseded"));
+
+    renderCheckoutWithFullDiscount();
+    fireEvent.click(screen.getByRole("button", { name: "Pay Now" }));
+
+    await waitFor(() => expect(mocks.createOrder).toHaveBeenCalledTimes(1));
+    expect(mocks.createOrder.mock.calls[0][0].checkoutKey).toBe(originalKey);
+    expect(mocks.createOrder.mock.calls[0][0].expectedQuote.totalFils).toBe(20000);
+    // Must not auto-retry with a new key on checkout_superseded.
+    expect(mocks.createOrder).toHaveBeenCalledTimes(1);
+  });
+
+  it("never calls createMyFatoorahPayment when a v2 created reply misses delivery fields or mismatches totalFils (Sol New P1-3)", async () => {
+    const badReplies = [
+      {
+        status: "created",
+        orderId: ORDER_ID,
+        orderNumber: "CM-BAD-1",
+        paymentStatus: "pending_payment",
+        subtotalFils: 20000,
+        discountFils: 20000,
+        totalFils: 1250,
+      },
+      {
+        status: "created",
+        orderId: ORDER_ID,
+        orderNumber: "CM-BAD-2",
+        paymentStatus: "pending_payment",
+        subtotalFils: 20000,
+        discountFils: 20000,
+        deliverySpeed: "next_day",
+        deliveryFeeFils: 1250,
+        totalFils: 9999,
+      },
+    ];
+
+    for (const badReply of badReplies) {
+      mocks.createOrder.mockReset();
+      mocks.createMyFatoorahPayment.mockReset();
+      mocks.createOrder.mockResolvedValueOnce(badReply);
+
+      const view = renderCheckoutWithFullDiscount();
+      fireEvent.click(screen.getByRole("button", { name: "Pay Now" }));
+
+      await waitFor(() => expect(mocks.createOrder).toHaveBeenCalledTimes(1));
+      expect(mocks.createMyFatoorahPayment).not.toHaveBeenCalled();
+      view.unmount();
+    }
   });
 });
