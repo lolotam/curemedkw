@@ -103,7 +103,7 @@ function createHarness(
     };
     calls.push(call);
 
-    const execute = async (): Promise<{ data: Row[] | null; count?: number | null; error: unknown }> => {
+    const execute = async (): Promise<{ data: Row[] | null; count?: number | null; error?: unknown }> => {
       if (options.error) return { data: null, count: null, error: options.error };
       if (call.mode === "insert") {
         const created = baseRow(`created-${calls.length}`, call.payload);

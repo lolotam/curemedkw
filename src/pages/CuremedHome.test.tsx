@@ -244,7 +244,13 @@ it("renders FeaturedGlassCard Offer badge, guards hidden prices, -0%, sold-out s
   cardLogos.featured = [
     featuredFixture({ id: "feat-open", slug: "feat-open", name: "Open Balm", price: 8, originalPrice: 10, isOfferRelease: true }),
   ];
-  const { container } = renderHome();
+  const cache = new QueryClient();
+  const { container } = render(
+    <QueryClientProvider client={cache}>
+      <MemoryRouter future={{ v7_startTransition: true, v7_relativeSplatPath: true }}><CuremedHome /></MemoryRouter>
+    </QueryClientProvider>,
+  );
+  await waitFor(() => expect(cache.isFetching()).toBe(0));
   const allOpenCards = [...container.querySelectorAll('a[href="/flexitol/product/feat-open"]')];
   expect(allOpenCards.length).toBeGreaterThanOrEqual(2);
   const clone = allOpenCards.find((el) => el.getAttribute("aria-hidden") === "true")!;

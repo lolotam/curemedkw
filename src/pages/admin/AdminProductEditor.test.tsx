@@ -776,7 +776,7 @@ describe("Releases & Sales (offer release) switch", () => {
     mocks.update.mockRejectedValueOnce(error);
     renderEditor();
     fireEvent.click(offerSwitch());
-    click("Save");
+    click(lang === "ar" ? "حفظ" : "Save");
     await waitFor(() => expect(mocks.errorToast).toHaveBeenCalledWith(expectedMessage));
     const shown = mocks.errorToast.mock.calls.flat().join(" ");
     expect(shown).not.toContain("Save failed:");
