@@ -1,4 +1,5 @@
--- T004: Schema, policy validation, role matrix, immutable snapshot and double-apply proof.
+-- T004: Schema, policy validation, role matrix, authenticated trigger save,
+-- incomplete snapshot rejection, and double-apply proof.
 -- Invoked with: psql -X 'service=curemed_disposable' -v ON_ERROR_STOP=1 -v pass="$pass" -f supabase/tests/checkout/shipping_schema.sql
 --
 -- Two-session concurrency protocol (run separately against disposable DB):
@@ -13,11 +14,21 @@
 
 BEGIN;
 
+INSERT INTO auth.users (id, email) VALUES
+  ('98000000-0000-4000-8000-000000000001', 'ship-schema-admin@example.test'),
+  ('98000000-0000-4000-8000-000000000002', 'ship-schema-user@example.test')
+ON CONFLICT (id) DO NOTHING;
+
+INSERT INTO public.user_roles (user_id, role) VALUES
+  ('98000000-0000-4000-8000-000000000001', 'admin')
+ON CONFLICT DO NOTHING;
+
 DO $$
 DECLARE
   v_err text;
   v_val jsonb;
   v_pass text := coalesce(current_setting('app.shipping_pass', true), '1');
+  v_rejected boolean;
 BEGIN
   -- 1. Required additive columns and types on public.orders.
   PERFORM 1 FROM information_schema.columns
@@ -70,16 +81,20 @@ BEGIN
     '{"mode":"paid","freeThresholdKwd":0,"sameDayEnabled":true,"sameDayCutoffTime":"13:00","sameDayDays":[7]}',
     '{"mode":"paid","freeThresholdKwd":0,"sameDayEnabled":false,"sameDayCutoffTime":"13:00","sameDayDays":[],"extra":1}'
   ] LOOP
+    v_rejected := false;
     BEGIN
       INSERT INTO public.site_settings (key, value)
       VALUES ('shipping_policy', v_err::jsonb)
       ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value;
-      RAISE EXCEPTION 'malformed_policy_accepted_%', v_err;
-    EXCEPTION WHEN OTHERS THEN
+    EXCEPTION WHEN invalid_parameter_value THEN
       IF SQLERRM NOT LIKE '%invalid_shipping_policy%' THEN
         RAISE EXCEPTION 'unexpected_error_for_%: %', v_err, SQLERRM;
       END IF;
+      v_rejected := true;
     END;
+    IF NOT v_rejected THEN
+      RAISE EXCEPTION 'malformed_policy_accepted_%', v_err;
+    END IF;
   END LOOP;
 
   -- 5. Valid upsert canonicalizes and sorts sameDayDays ascending.
@@ -96,16 +111,20 @@ BEGIN
   -- 6. Direct key rename into shipping_policy with invalid JSON must also fail.
   INSERT INTO public.site_settings (key, value) VALUES ('_tmp_shipping_test', '{"bad":true}'::jsonb)
   ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value;
+  v_rejected := false;
   BEGIN
     UPDATE public.site_settings SET key = 'shipping_policy' WHERE key = '_tmp_shipping_test';
-    RAISE EXCEPTION 'invalid_key_rename_accepted';
-  EXCEPTION WHEN OTHERS THEN
+  EXCEPTION WHEN invalid_parameter_value THEN
     IF SQLERRM NOT LIKE '%invalid_shipping_policy%' THEN
       RAISE EXCEPTION 'unexpected_key_rename_error: %', SQLERRM;
     END IF;
+    v_rejected := true;
   END;
+  IF NOT v_rejected THEN
+    RAISE EXCEPTION 'invalid_key_rename_accepted';
+  END IF;
 
-  -- 7. Role matrix: anon/authenticated cannot write shipping_policy or call private.shipping_eligibility.
+  -- 7. Role matrix: anon/authenticated cannot execute private.shipping_eligibility.
   IF has_function_privilege('anon', 'private.shipping_eligibility(jsonb,text,boolean,timestamptz)', 'EXECUTE')
      OR has_function_privilege('authenticated', 'private.shipping_eligibility(jsonb,text,boolean,timestamptz)', 'EXECUTE') THEN
     RAISE EXCEPTION 'private_shipping_eligibility_exposed_to_client_role';
@@ -117,6 +136,7 @@ BEGIN
   END IF;
 
   -- 8. Verify orders CHECK refuses mixed legacy/v2 shapes.
+  v_rejected := false;
   BEGIN
     INSERT INTO public.orders (
       order_number, customer_name, customer_email, customer_phone, payment_method,
@@ -125,12 +145,150 @@ BEGIN
       'CM-BAD-SHAPE', 'Test', 't@example.test', '+96550000001', 'pay_by_link',
       10, 0, 10, 0, 'next_day', NULL
     );
-    RAISE EXCEPTION 'mixed_order_shape_accepted';
   EXCEPTION WHEN check_violation THEN
-    NULL;
+    v_rejected := true;
   END;
+  IF NOT v_rejected THEN
+    RAISE EXCEPTION 'mixed_order_shape_accepted';
+  END IF;
 
-  RAISE NOTICE 'shipping_schema_pass_%_ok', v_pass;
+  -- 8b. Verify orders_shipping_shape_check rejects incomplete shipping_policy_snapshot
+  --     (missing required policy field).
+  v_rejected := false;
+  BEGIN
+    INSERT INTO public.orders (
+      order_number, customer_name, customer_email, customer_phone, payment_method,
+      country, governorate, city, area,
+      subtotal, discount_amount, total, delivery_fee, delivery_speed, shipping_policy_snapshot
+    ) VALUES (
+      'CM-BAD-SNAP-POLICY', 'Test', 't@example.test', '+96550000001', 'pay_by_link',
+      'Kuwait', 'Capital', 'Sharq', 'Sharq',
+      10.000, 0.000, 11.250, 1.250, 'next_day',
+      jsonb_build_object(
+        'version', 1,
+        'policy', '{"mode":"paid","sameDayEnabled":false,"sameDayCutoffTime":"13:00","sameDayDays":[0,1,2,3,4,5,6]}'::jsonb,
+        'area', 'Sharq',
+        'far', false,
+        'acceptedAt', '2026-12-23T09:30:00.000000Z'
+      )
+    );
+  EXCEPTION WHEN check_violation THEN
+    v_rejected := true;
+  END;
+  IF NOT v_rejected THEN
+    RAISE EXCEPTION 'incomplete_policy_snapshot_accepted';
+  END IF;
+
+  -- 8c. Verify orders_shipping_shape_check rejects invalid acceptedAt timestamp string.
+  v_rejected := false;
+  BEGIN
+    INSERT INTO public.orders (
+      order_number, customer_name, customer_email, customer_phone, payment_method,
+      country, governorate, city, area,
+      subtotal, discount_amount, total, delivery_fee, delivery_speed, shipping_policy_snapshot
+    ) VALUES (
+      'CM-BAD-SNAP-TIME', 'Test', 't@example.test', '+96550000001', 'pay_by_link',
+      'Kuwait', 'Capital', 'Sharq', 'Sharq',
+      10.000, 0.000, 11.250, 1.250, 'next_day',
+      jsonb_build_object(
+        'version', 1,
+        'policy', '{"mode":"paid","freeThresholdKwd":0,"sameDayEnabled":false,"sameDayCutoffTime":"13:00","sameDayDays":[0,1,2,3,4,5,6]}'::jsonb,
+        'area', 'Sharq',
+        'far', false,
+        'acceptedAt', 'not-a-timestamp'
+      )
+    );
+  EXCEPTION WHEN check_violation THEN
+    v_rejected := true;
+  END;
+  IF NOT v_rejected THEN
+    RAISE EXCEPTION 'invalid_accepted_at_snapshot_accepted';
+  END IF;
+
+  RAISE NOTICE 'shipping_schema_checks_1_to_8_pass_%_ok', v_pass;
 END $$;
+
+-- 9. P1-2: Real authenticated role tests (admin save succeeds without exposing private helper;
+--    non-admin write rejected by RLS; anon/authenticated can SELECT only key = 'shipping_policy').
+DO $auth_rls$
+DECLARE
+  v_val jsonb;
+  v_rejected boolean;
+  v_non_policy_count integer;
+BEGIN
+  -- 9a. Authenticated admin can upsert a valid shipping_policy row cleanly.
+  PERFORM set_config('request.jwt.claims', jsonb_build_object(
+    'sub', '98000000-0000-4000-8000-000000000001',
+    'role', 'authenticated'
+  )::text, true);
+
+  SET LOCAL ROLE authenticated;
+
+  INSERT INTO public.site_settings (key, value) VALUES (
+    'shipping_policy',
+    '{"mode":"paid","freeThresholdKwd":0,"sameDayEnabled":true,"sameDayCutoffTime":"13:00","sameDayDays":[6,0,2]}'::jsonb
+  ) ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value;
+
+  SELECT value INTO v_val FROM public.site_settings WHERE key = 'shipping_policy';
+  IF (v_val ->> 'mode') IS DISTINCT FROM 'paid'
+     OR (v_val -> 'sameDayDays') IS DISTINCT FROM '[0,2,6]'::jsonb THEN
+    RAISE EXCEPTION 'admin_authenticated_save_unexpected_value_%', v_val;
+  END IF;
+
+  -- 9b. Authenticated non-admin is rejected by RLS when writing shipping_policy.
+  PERFORM set_config('request.jwt.claims', jsonb_build_object(
+    'sub', '98000000-0000-4000-8000-000000000002',
+    'role', 'authenticated'
+  )::text, true);
+
+  v_rejected := false;
+  BEGIN
+    INSERT INTO public.site_settings (key, value) VALUES (
+      'shipping_policy',
+      '{"mode":"free_all","freeThresholdKwd":0,"sameDayEnabled":false,"sameDayCutoffTime":"13:00","sameDayDays":[0,1,2,3,4,5,6]}'::jsonb
+    ) ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value;
+  EXCEPTION WHEN insufficient_privilege THEN
+    v_rejected := true;
+  END;
+  IF NOT v_rejected THEN
+    RAISE EXCEPTION 'non_admin_authenticated_wrote_shipping_policy';
+  END IF;
+
+  -- Non-admin authenticated can SELECT key = 'shipping_policy'.
+  SELECT value INTO v_val FROM public.site_settings WHERE key = 'shipping_policy';
+  IF (v_val ->> 'mode') IS DISTINCT FROM 'paid' THEN
+    RAISE EXCEPTION 'non_admin_authenticated_cannot_read_shipping_policy_%', v_val;
+  END IF;
+
+  -- Verify no broader exposure on unrelated site_settings keys from the shipping_policy policy.
+  SELECT count(*) INTO v_non_policy_count
+  FROM public.site_settings
+  WHERE key = '_tmp_shipping_test';
+  IF v_non_policy_count <> 0 THEN
+    RAISE EXCEPTION 'authenticated_non_admin_read_unrelated_site_setting';
+  END IF;
+
+  RESET ROLE;
+
+  -- 9c. Anon can SELECT key = 'shipping_policy' only.
+  PERFORM set_config('request.jwt.claims', '{"role":"anon"}'::text, true);
+  SET LOCAL ROLE anon;
+
+  SELECT value INTO v_val FROM public.site_settings WHERE key = 'shipping_policy';
+  IF (v_val ->> 'mode') IS DISTINCT FROM 'paid' THEN
+    RAISE EXCEPTION 'anon_cannot_read_shipping_policy_%', v_val;
+  END IF;
+
+  SELECT count(*) INTO v_non_policy_count
+  FROM public.site_settings
+  WHERE key = '_tmp_shipping_test';
+  IF v_non_policy_count <> 0 THEN
+    RAISE EXCEPTION 'anon_read_unrelated_site_setting';
+  END IF;
+
+  RESET ROLE;
+
+  RAISE NOTICE 'shipping_schema_auth_rls_ok';
+END $auth_rls$;
 
 ROLLBACK;

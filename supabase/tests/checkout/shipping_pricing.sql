@@ -5,6 +5,14 @@
 
 BEGIN;
 
+INSERT INTO public.products (id, brand, name, price, sku, slug, stock_status) VALUES
+  ('95000000-0000-4000-8000-000000000010', 'flexitol', 'Pricing Cutoff Item', 10.000, 'ship-price-1', 'ship-price-1', 'in_stock')
+ON CONFLICT (id) DO NOTHING;
+
+INSERT INTO public.site_settings (key, value) VALUES
+  ('ecommerce_mode', '{"shoppingEnabled":true,"checkoutEnabled":true}'::jsonb)
+ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value;
+
 DO $$
 DECLARE
   v_policy_paid jsonb := '{"mode":"paid","freeThresholdKwd":0,"sameDayEnabled":true,"sameDayCutoffTime":"13:00","sameDayDays":[0,1,2,3,4,5,6]}'::jsonb;
@@ -15,6 +23,8 @@ DECLARE
   v_policy_empty_days jsonb := '{"mode":"paid","freeThresholdKwd":0,"sameDayEnabled":true,"sameDayCutoffTime":"13:00","sameDayDays":[]}'::jsonb;
   v_policy_midnight jsonb := '{"mode":"paid","freeThresholdKwd":0,"sameDayEnabled":true,"sameDayCutoffTime":"00:00","sameDayDays":[0,1,2,3,4,5,6]}'::jsonb;
   v_res jsonb;
+  v_rejected boolean;
+  v_err text;
 BEGIN
   -- 1. Kuwait Wednesday 2026-12-23T09:59:59Z = 12:59:59 Asia/Kuwait -> eligible.
   v_res := private.shipping_eligibility(v_policy_paid, 'Kuwait', false, '2026-12-23T09:59:59Z'::timestamptz);
@@ -22,8 +32,15 @@ BEGIN
     RAISE EXCEPTION 'expected_eligible_at_12_59_59_kuwait_got_%', v_res;
   END IF;
 
-  -- 2. Kuwait Wednesday 2026-12-23T10:00:00Z = 13:00:00 Asia/Kuwait -> closed (cutoff).
-  v_res := private.shipping_eligibility(v_policy_paid, 'Kuwait', false, '2026-12-23T10:00:00Z'::timestamptz);
+  -- 1b. Sub-second cutoff boundary (P2-2): 09:59:59.600Z (12:59:59.600 Kuwait) MUST be eligible,
+  --     and 10:00:00.000Z (13:00:00.000 Kuwait) MUST be closed (cutoff).
+  v_res := private.shipping_eligibility(v_policy_paid, 'Kuwait', false, '2026-12-23T09:59:59.600Z'::timestamptz);
+  IF (v_res ->> 'eligible')::boolean IS NOT TRUE THEN
+    RAISE EXCEPTION 'expected_eligible_at_12_59_59_600_kuwait_got_%', v_res;
+  END IF;
+
+  -- 2. Kuwait Wednesday 2026-12-23T10:00:00.000Z = 13:00:00.000 Asia/Kuwait -> closed (cutoff).
+  v_res := private.shipping_eligibility(v_policy_paid, 'Kuwait', false, '2026-12-23T10:00:00.000Z'::timestamptz);
   IF (v_res ->> 'eligible')::boolean IS NOT FALSE OR (v_res ->> 'reason') IS DISTINCT FROM 'cutoff' THEN
     RAISE EXCEPTION 'expected_cutoff_at_13_00_00_kuwait_got_%', v_res;
   END IF;
@@ -81,10 +98,13 @@ BEGIN
     RAISE EXCEPTION 'missing_private_shipping_geography_lookup';
   END IF;
 
-  -- 9. Ensure 00:00 cutoff via actual public.create_checkout_order rejects forged same_day.
+  -- 9. Ensure 00:00 cutoff via actual public.create_checkout_order with a real product item
+  --    rejects forged same_day specifically with same_day_cutoff_passed (no invalid/product fallback).
   INSERT INTO public.site_settings (key, value) VALUES ('shipping_policy', v_policy_midnight)
   ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value;
 
+  v_rejected := false;
+  v_err := NULL;
   BEGIN
     PERFORM public.create_checkout_order(
       gen_random_uuid(),
@@ -93,7 +113,7 @@ BEGIN
         'country','Kuwait','governorate','Capital','city','Sharq','area','Sharq',
         'block','1','street','1','building','1'
       ),
-      '[]'::jsonb,
+      '[{"product_id":"95000000-0000-4000-8000-000000000010","quantity":1}]'::jsonb,
       NULL,
       jsonb_build_object(
         'subtotal_millis',10000,'discount_millis',0,'total_millis',11500,
@@ -103,12 +123,13 @@ BEGIN
       'tok-test-shipping-pricing-0001',
       'en'
     );
-    RAISE EXCEPTION 'expected_rejection_for_forged_same_day';
-  EXCEPTION WHEN OTHERS THEN
-    IF SQLERRM NOT LIKE '%same_day_cutoff_passed%' AND SQLERRM NOT LIKE '%invalid%' AND SQLERRM NOT LIKE '%product%' THEN
-      RAISE EXCEPTION 'unexpected_error_from_rpc: %', SQLERRM;
-    END IF;
+  EXCEPTION WHEN invalid_parameter_value THEN
+    v_rejected := true;
+    v_err := SQLERRM;
   END;
+  IF NOT v_rejected OR v_err NOT LIKE '%same_day_cutoff_passed%' THEN
+    RAISE EXCEPTION 'expected_same_day_cutoff_passed_got_rejected=%_err=%', v_rejected, v_err;
+  END IF;
 
   RAISE NOTICE 'shipping_pricing_ok';
 END $$;
