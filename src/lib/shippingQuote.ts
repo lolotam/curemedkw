@@ -196,8 +196,14 @@ function governorateIndex(country: Country): Map<string, Governorate> {
   return index;
 }
 
-function areaIndex(governorate: Governorate): Map<string, Area> {
-  const cached = areaIndexes.get(governorate.en);
+/**
+ * The area index of one governorate. The cache key carries the country code:
+ * two countries can spell a governorate the same way ("Capital" in Kuwait and
+ * in Bahrain), and one country's areas must never answer for the other's.
+ */
+function areaIndex(country: Country, governorate: Governorate): Map<string, Area> {
+  const cacheKey = `${country.code}:${governorate.en}`;
+  const cached = areaIndexes.get(cacheKey);
   if (cached) return cached;
   const index = new Map<string, Area>();
   for (const area of governorate.areas) {
@@ -207,7 +213,7 @@ function areaIndex(governorate: Governorate): Map<string, Area> {
       if (key && !index.has(key)) index.set(key, area);
     }
   }
-  areaIndexes.set(governorate.en, index);
+  areaIndexes.set(cacheKey, index);
   return index;
 }
 
@@ -273,7 +279,7 @@ export function resolveShippingDestination(
     govIndex.get(normalizeGeoName(governorateName.replace(/\s*\(.*\)\s*$/, "")));
   if (!resolvedGovernorate) return { ok: false, reason: "unknown_governorate" };
 
-  const areaMap = areaIndex(resolvedGovernorate);
+  const areaMap = areaIndex(resolvedCountry, resolvedGovernorate);
   const resolvedArea = areaMap.get(normalizeGeoName(area ?? ""));
   if (!resolvedArea) return { ok: false, reason: "unknown_area" };
 

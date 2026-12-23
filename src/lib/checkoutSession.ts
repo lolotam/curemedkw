@@ -268,6 +268,26 @@ export function reconstructLostResponseFingerprint(
   });
 }
 
+/**
+ * The digest of a lost answer from before the delivery offer existed: a v1
+ * request, rebuilt from what is on screen. No delivery offer travels with
+ * it, and the total is the product net alone — the totals a v1 request was
+ * fingerprinted under — so a session still open across the upgrade is
+ * recognized as the request it was sent as, not turned away as a changed
+ * one.
+ */
+export function reconstructV1LostResponseFingerprint(
+  input: CheckoutFingerprintInput,
+): Promise<string> {
+  const subtotal = Math.round(input.subtotalFils);
+  const discount = Math.round(input.discountFils);
+  return checkoutFingerprint({
+    ...input,
+    shippingExpectation: null,
+    totalFils: Math.max(0, subtotal - discount),
+  });
+}
+
 function freshSession(fingerprint: string, customerId: string | null): CheckoutSession {
   return {
     checkoutKey: crypto.randomUUID(),

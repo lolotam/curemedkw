@@ -1311,6 +1311,11 @@ export function useUpdateSiteSetting() {
     },
     onSuccess: (_, vars) => {
       qc.invalidateQueries({ queryKey: qk.siteSetting(vars.key) });
+      if (vars.key === SHIPPING_POLICY_KEY) {
+        // The policy row is cached under its own key: a change to the setting
+        // must refresh both shapes.
+        qc.invalidateQueries({ queryKey: SHIPPING_POLICY_ROW_QUERY_KEY });
+      }
       logOperation({ category: "admin", operation: "setting_updated", status: "success", metadata: { key: vars.key } });
     },
     onError: (err, vars) => {
@@ -1509,10 +1514,18 @@ export async function fetchShippingPolicyRow(): Promise<ShippingPolicyResolution
   return resolveShippingPolicyRow((data ?? null) as unknown as { value?: unknown } | null);
 }
 
+/**
+ * The cache key of the raw shipping_policy row, the way the admin screen
+ * reads it. Deliberately distinct from `qk.siteSetting(SHIPPING_POLICY_KEY)`:
+ * the two hold different shapes (a ShippingPolicyResolution vs a raw value),
+ * so one must never satisfy a read meant for the other.
+ */
+export const SHIPPING_POLICY_ROW_QUERY_KEY = ["site_settings_row", SHIPPING_POLICY_KEY] as const;
+
 /** The stored policy, read the way the admin screen reads it. */
 export function useShippingPolicyRow() {
   return useQuery({
-    queryKey: qk.siteSetting(SHIPPING_POLICY_KEY),
+    queryKey: SHIPPING_POLICY_ROW_QUERY_KEY,
     queryFn: fetchShippingPolicyRow,
     staleTime: 30_000,
   });
@@ -1537,7 +1550,11 @@ export async function fetchShippingOffer(): Promise<ShippingOffer> {
   if (error) throw error;
   if (!isRecord(data)) throw new Error("invalid_shipping_offer");
   const serverTime = data.server_time;
-  if (typeof serverTime !== "string" || !serverTime) {
+  if (
+    typeof serverTime !== "string"
+    || !serverTime
+    || !Number.isFinite(Date.parse(serverTime))
+  ) {
     throw new Error("invalid_shipping_offer");
   }
   return { shippingPolicy: parseShippingPolicy(data.shipping_policy), serverTime };
