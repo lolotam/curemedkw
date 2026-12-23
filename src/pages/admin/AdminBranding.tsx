@@ -13,7 +13,6 @@ import {
   BRANDING_FAVICON_KEY,
   BRANDING_LOGO_KEY,
   BRANDING_LOGO_REMOVE_BG_KEY,
-  BRANDING_BRAND_LOGO_KEY,
   BRANDING_BRAND_CARD_LOGO_KEY,
   FEATURED_GLASS_OPACITY_KEY,
   LOADER_BAR_KEY,
@@ -25,7 +24,6 @@ import {
   useBrandingFavicon,
   useBrandingLogo,
   useBrandingLogoRemoveBg,
-  useBrandingBrandLogo,
   useBrandingBrandCardLogo,
   useFeaturedGlassOpacity,
   useUpdateSiteSetting,
@@ -49,7 +47,7 @@ export default function AdminBranding() {
 
       <BrandingField
         title={tr("Site logo")}
-        description={tr("Used in the site header, footer (main page), and admin login. Recommended: PNG or SVG with transparent background, at least 200px tall.")}
+        description={tr("Used across the CureMed storefront — the site header, footer, sticky product bar and landing pages. Recommended: PNG or SVG with transparent background, at least 200px tall.")}
         settingKey={BRANDING_LOGO_KEY}
         useValue={useBrandingLogo}
         previewClassName="h-20 w-auto max-w-[260px] object-contain"
@@ -75,11 +73,10 @@ export default function AdminBranding() {
       <LoaderBarControl />
 
       <div className="pt-4">
-        <h2 className="text-xl font-bold">{tr("Per-brand page logos")}</h2>
+        <h2 className="text-xl font-bold">{tr("Partner card logos")}</h2>
         <p className="text-sm text-muted-foreground mt-1">
-          {tr("Each brand has two logos: a")} <strong>{tr("Header logo")}</strong> {tr("shown in the header on that brand's pages (e.g.")} <span className="font-mono">/flexitol</span>{tr("), and a")}{" "}
-          <strong>{tr("Card logo")}</strong> {tr("shown inside the brand tile in the \"Our brands\" carousel on")}{" "}
-          <span className="font-mono">/curemed</span>{tr(". Leave empty to use the built-in defaults.")}
+          {tr("Each brand has one card logo, shown inside the Partners menu and the \"Our brands\" carousel on")}{" "}
+          <span className="font-mono">/curemed</span>{tr(". Leave empty to use the built-in brand logo.")}
         </p>
       </div>
 
@@ -87,17 +84,8 @@ export default function AdminBranding() {
         <div key={b.key} className="space-y-3">
           <h3 className="text-base font-semibold pl-1">{b.name}</h3>
           <BrandingField
-            title={tr("Header logo")}
-            description={`Shown in the site header on /${b.slug} and its sub-pages.`}
-            settingKey={BRANDING_BRAND_LOGO_KEY(b.key)}
-            useValue={() => useBrandingBrandLogo(b.key)}
-            previewClassName="h-20 w-auto max-w-[260px] object-contain"
-            showTransparencyCheck
-            uploadPrefix={`brand-${b.key}-header`}
-          />
-          <BrandingField
             title={tr("Card logo")}
-            description={`Shown inside the ${b.name} tile in the "Our brands" carousel on /curemed.`}
+            description={`${tr("Shown in the Partners menu and the \"Our brands\" carousel on")} /curemed. ${tr("Leave empty to use the built-in brand logo.")}`}
             settingKey={BRANDING_BRAND_CARD_LOGO_KEY(b.key)}
             useValue={() => useBrandingBrandCardLogo(b.key)}
             previewClassName="h-20 w-auto max-w-[260px] object-contain"

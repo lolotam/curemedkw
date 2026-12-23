@@ -803,3 +803,34 @@ describe("sparse product data", () => {
     expect(container.querySelector("#usage ol")).toBeNull();
   });
 });
+
+describe("storefront identity boundary", () => {
+  it.each(["en", "ar"] as const)("keeps section-only navigation and Peaks imagery free of extra CureMed store marks (%s)", (lang) => {
+    for (const variant of ["aqua", "botanical", "peaks"] as const) {
+      const product: Product = variant === "peaks"
+        ? { ...base, brand: "kapiva", landingTheme: "kapiva_peaks" }
+        : variant === "botanical"
+          ? { ...base, brand: "abc", landingTheme: "abc_botanical" }
+          : base;
+
+      const { container, unmount } = renderLanding({
+        variant,
+        product,
+        assets,
+        lang,
+        priceHidden: true,
+        canAddToCart: false,
+      });
+
+      const nav = container.querySelector(".fx-nav");
+      if (nav) {
+        const navLinks = Array.from(nav.querySelectorAll("a"));
+        expect(navLinks.every((a) => (a.getAttribute("href") ?? "").startsWith("#"))).toBe(true);
+      }
+      expect(container.querySelector('a[href="/curemed"]')).toBeNull();
+      expect(container.querySelector('img[alt="CureMed"]')).toBeNull();
+      expect(container.textContent).not.toContain("3.20");
+      unmount();
+    }
+  });
+});

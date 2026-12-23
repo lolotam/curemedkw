@@ -7,11 +7,11 @@ import { useEffect, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { useI18n } from "@/lib/i18n";
 import { useTheme } from "@/lib/theme";
-import { BRAND_LIST, slugToBrand } from "@/lib/brands";
+import { BRAND_LIST } from "@/lib/brands";
 import { cn } from "@/lib/utils";
-import defaultLogo from "@/assets/curemed-logo.png";
 import { useAdminSession } from "@/lib/admin";
-import { useMessages, useUnreadMessageCount, useBrandingLogo, useBrandingLogoRemoveBg, useBrandingBrandLogo, useEcommerceGates } from "@/lib/db";
+import { useMessages, useUnreadMessageCount, useBrandingLogoRemoveBg, useBrandingBrandCardLogo, useEcommerceGates } from "@/lib/db";
+import { StoreLogo } from "./StoreLogo";
 import { CartIcon } from "@/components/site/CartIcon";
 import { useAuth } from "@/lib/auth";
 import { UserNotificationBell } from "@/components/site/UserNotificationBell";
@@ -29,12 +29,11 @@ import {
 
 interface SiteHeaderProps {
   landing?: LandingHeader;
-  landingLogo?: string;
   search?: ReactNode;
   preview?: boolean;
 }
 
-export function SiteHeader({ landing, landingLogo, search, preview = false }: SiteHeaderProps = {}) {
+export function SiteHeader({ landing, search, preview = false }: SiteHeaderProps = {}) {
   const { t, lang, setLang } = useI18n();
   const { theme, toggle } = useTheme();
   const location = useLocation();
@@ -43,17 +42,6 @@ export function SiteHeader({ landing, landingLogo, search, preview = false }: Si
   const lastScrollY = useRef(0);
   const { isAdmin } = useAdminSession();
   const { showCart } = useEcommerceGates();
-  const { data: brandingLogo } = useBrandingLogo();
-  const { data: removeBg } = useBrandingLogoRemoveBg();
-  // Detect a brand-specific page from the URL (e.g. /flexitol or /australian-bodycare/...)
-  const firstSegment = location.pathname.split("/").filter(Boolean)[0] ?? "";
-  const activeBrandKey = slugToBrand(firstSegment);
-  const { data: brandLogo } = useBrandingBrandLogo(activeBrandKey);
-  const logoSrc =
-    landingLogo ||
-    (activeBrandKey && brandLogo?.trim()) ||
-    brandingLogo?.trim() ||
-    defaultLogo;
 
   useEffect(() => {
     if (open) setHidden(false);
@@ -101,15 +89,14 @@ export function SiteHeader({ landing, landingLogo, search, preview = false }: Si
       )}
     >
       <div className={cn("container flex items-center justify-between", landing ? "lb-header-inner" : "h-16 md:h-20 xl:h-24 gap-2 md:gap-4")}>
-        <LandingAnchor href="/curemed" preview={preview} className={cn("flex items-center gap-2 min-w-0", landing && "lb-header-brand")}>
-          {landing?.showLogo === false ? <strong>CureMed</strong> : <img
-            src={logoSrc}
-            alt="Curemed"
-            width={240}
-            height={96}
-            className={cn("w-auto brand-logo-img", !landing && "h-10 md:h-14 xl:h-20", removeBg && "brand-logo-img--remove-white")}
-          />}
-        </LandingAnchor>
+        <StoreLogo
+          preview={preview}
+          showImage={landing?.showLogo !== false}
+          className={cn("flex items-center gap-2 min-w-0", landing && "lb-header-brand")}
+          imgClassName={cn("w-auto", !landing && "h-10 md:h-14 xl:h-20")}
+          width={240}
+          height={96}
+        />
 
         {landing ? landing.showMenu && <nav className="lb-header-nav" aria-label={t("header.menu")}>{menu()}</nav> : <nav className="hidden items-center gap-3 xl:gap-5 lg:flex">
           <NavItem to="/curemed" label={t("nav.home")} active={isActive("/curemed")} />
@@ -284,10 +271,11 @@ function PartnersMenu({ active, label, lang }: { active: boolean; label: string;
 
 
 function BrandLogoPreview({ brand }: { brand: typeof BRAND_LIST[number] }) {
-  const { data: brandLogo } = useBrandingBrandLogo(brand.key);
-  const { data: brandingLogo } = useBrandingLogo();
+  // Partner identity only: the trimmed card setting or the built-in artwork.
+  // Never the CureMed store logo or the retired per-brand header setting.
+  const { data: brandCardLogo } = useBrandingBrandCardLogo(brand.key);
   const { data: removeBg } = useBrandingLogoRemoveBg();
-  const src = (brandLogo?.trim()) || (brandingLogo?.trim()) || brand.logo;
+  const src = brandCardLogo?.trim() || brand.logo;
   return (
     <Link
       to={`/${brand.slug}`}

@@ -7,6 +7,7 @@ import { AddToCartButton } from "@/components/site/AddToCartButton";
 import { ProductReviews } from "@/components/site/ProductReviews";
 import { ProductCard } from "@/components/site/ProductCard";
 import { AutoCarousel } from "@/components/site/AutoCarousel";
+import { StoreLogo } from "./StoreLogo";
 import { useScrollReveal } from "@/hooks/useScrollReveal";
 import { useI18n } from "@/lib/i18n";
 import { cn } from "@/lib/utils";
@@ -107,14 +108,11 @@ export function ProductLanding({
       {/* ============ STICKY MINI-NAV ============ */}
       <div className="sticky top-0 z-40 border-b border-border/60 bg-background/85 backdrop-blur-md">
         <div className="container flex h-14 items-center gap-4">
-          <Link to={`/${meta.slug}`} className="flex items-center gap-2 shrink-0">
-            <img
-              src={meta.logo}
-              alt={meta.name}
-              className="h-7 w-auto object-contain"
-              loading="eager"
-            />
-          </Link>
+          <StoreLogo
+            className="flex items-center gap-2 shrink-0"
+            imgClassName="h-7 w-auto object-contain"
+            loading="eager"
+          />
           <nav className="hidden md:flex items-center gap-5 text-sm font-medium text-muted-foreground">
             <a href="#overview" className="hover:text-brand transition-colors">{t("landing.nav.overview")}</a>
             {showBenefits && (

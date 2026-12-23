@@ -97,7 +97,7 @@
       "count": 9
     },
     "react-hooks/rules-of-hooks": {
-      "count": 2
+      "count": 1
     }
   },
   "src/pages/admin/AdminCategories.tsx": {

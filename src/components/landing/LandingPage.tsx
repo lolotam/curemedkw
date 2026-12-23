@@ -39,10 +39,10 @@ function LandingFrame({ document, preview, children }: {
 }) {
   const { data: products = [] } = useProducts();
   const { lang, dir } = useI18n();
-  const headerLogo = useLandingMedia(document.header.logo);
-  const footerLogo = useLandingMedia(document.footer.logo);
-  const header = <SiteHeader landing={document.header} landingLogo={headerLogo} preview={preview} search={<LandingSearch products={products} />} />;
-  const footer = <SiteFooter landing={document.footer} landingLogo={footerLogo} preview={preview} />;
+  // Store identity is resolved by StoreLogo inside the shared header/footer.
+  // Legacy header/footer logo references stay inactive and are never fetched.
+  const header = <SiteHeader landing={document.header} preview={preview} search={<LandingSearch products={products} />} />;
+  const footer = <SiteFooter landing={document.footer} preview={preview} />;
   const body = <>
     {children}
     {!document.sections.some((section) => section.type === "hero" && section.enabled) && <h1 className="sr-only">CureMed Kuwait</h1>}
