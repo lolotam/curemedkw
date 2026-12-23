@@ -4,13 +4,67 @@ import { MemoryRouter, Routes, Route } from "react-router-dom";
 import { CartProvider } from "@/lib/cart";
 import { I18nPreview } from "@/lib/i18n";
 import { resolveEcommerceMode } from "@/lib/ecommerceMode";
+import type { ShippingPolicy } from "@/lib/shippingPolicy";
 import Cart from "./Cart";
 
-const state = vi.hoisted(() => ({ design: "coast", pending: false, mode: {} }));
-vi.mock("@/lib/db", () => ({
-  useSiteSetting: (key: string) => ({ data: key === "branding_cart_page_style" ? state.design : "default", isPending: state.pending }),
-  useEcommerceGates: () => resolveEcommerceMode(state.mode),
+const state = vi.hoisted(() => ({
+  design: "coast",
+  pending: false,
+  mode: {} as Record<string, unknown>,
+  gatesPending: false,
+  gatesError: false,
+  visibility: { global: true, brands: { flexitol: true } } as { global: boolean; brands: Record<string, boolean> },
+  visibilityPending: false,
+  visibilityError: false,
+  policy: {
+    mode: "free_above_threshold",
+    freeThresholdKwd: 20,
+    sameDayEnabled: true,
+    sameDayCutoffTime: "13:00",
+    sameDayDays: [0, 1, 2, 3, 4, 5, 6],
+  } as ShippingPolicy,
+  offerError: false,
+  offerPending: false,
 }));
+
+vi.mock("@/lib/db", () => ({
+  useSiteSetting: (key: string) => {
+    if (key === "branding_cart_page_style") return { data: state.design, isPending: state.pending, isError: false };
+    if (key === "price_visibility") return { data: state.visibility, isPending: state.visibilityPending, isError: state.visibilityError };
+    if (key === "shipping_policy") return { data: state.policy, isPending: state.offerPending, isError: state.offerError };
+    return { data: "default", isPending: state.pending, isError: false };
+  },
+  useEcommerceGates: () => ({
+    ...resolveEcommerceMode(state.mode),
+    isLoading: state.gatesPending,
+    isPending: state.gatesPending,
+    isError: state.gatesError,
+    error: state.gatesError ? new Error("gates failed") : null,
+    refetch: vi.fn(),
+  }),
+  usePriceVisibility: () => ({
+    data: state.visibility,
+    isPending: state.visibilityPending,
+    isError: state.visibilityError,
+    isSuccess: !state.visibilityPending && !state.visibilityError,
+    error: state.visibilityError ? new Error("visibility failed") : null,
+    refetch: vi.fn(),
+  }),
+}));
+
+vi.mock("@/lib/useShippingOffer", () => ({
+  useShippingOffer: () => ({
+    policy: state.offerError ? null : state.policy,
+    serverTime: state.offerError ? null : "2026-12-23T08:00:00.000Z",
+    skewMs: 0,
+    now: new Date("2026-12-23T08:00:00.000Z"),
+    isPending: state.offerPending,
+    isError: state.offerError,
+    error: state.offerError ? new Error("offer failed") : null,
+    refetch: vi.fn(),
+  }),
+}));
+
 vi.mock("@/components/site/SiteLayout", () => ({
   SiteLayout: ({ children }: { children: ReactNode }) => <>{children}</>,
 }));
@@ -36,6 +90,20 @@ beforeEach(() => {
   state.design = "coast";
   state.mode = {};
   state.pending = false;
+  state.gatesPending = false;
+  state.gatesError = false;
+  state.visibility = { global: true, brands: { flexitol: true } };
+  state.visibilityPending = false;
+  state.visibilityError = false;
+  state.offerError = false;
+  state.offerPending = false;
+  state.policy = {
+    mode: "free_above_threshold",
+    freeThresholdKwd: 20,
+    sameDayEnabled: true,
+    sameDayCutoffTime: "13:00",
+    sameDayDays: [0, 1, 2, 3, 4, 5, 6],
+  };
   sessionStorage.clear();
   localStorage.setItem("curemed.cart.v1", JSON.stringify([{
     productId: "1", name: "Balm", nameAr: "بلسم", image: "/sample.webp", brand: "flexitol", price: 6, quantity: 1,
@@ -139,5 +207,52 @@ describe("Cart page styles", () => {
     state.design = "coast";
     view("en");
     expect(screen.getByText(/Choose delivery at checkout/i)).toBeVisible();
+  });
+
+  it("shows shipping upsell when price_visibility has global=true and known brand=true (P1-3)", () => {
+    state.design = "coast";
+    state.visibility = { global: true, brands: { flexitol: true } };
+    view("en");
+    expect(screen.getByRole("status")).toHaveTextContent("14.000");
+  });
+
+  it("does not redirect default cart to /checkout while gates are pending or errored (P1-3)", () => {
+    state.design = "default";
+    state.gatesPending = true;
+    const pendingView = view("en");
+    expect(screen.queryByText("Direct checkout")).not.toBeInTheDocument();
+    pendingView.unmount();
+
+    state.gatesPending = false;
+    state.gatesError = true;
+    view("en");
+    expect(screen.queryByText("Direct checkout")).not.toBeInTheDocument();
+  });
+
+  it("fails closed for hidden brand, unknown brand, or stale-cache ecommerce_mode error (P1-3, P2-1)", () => {
+    state.design = "coast";
+    state.visibility = { global: true, brands: { flexitol: false } };
+    const hiddenView = view("en");
+    expect(screen.queryByText(/unlock free shipping/i)).not.toBeInTheDocument();
+    expect(screen.queryByRole("link", { name: "Proceed to checkout" })).not.toBeInTheDocument();
+    hiddenView.unmount();
+
+    state.visibility = { global: true, brands: { flexitol: true } };
+    localStorage.setItem("curemed.cart.v1", JSON.stringify([{
+      productId: "1", name: "Balm", nameAr: "بلسم", image: "/sample.webp", brand: "unknown_brand", price: 6, quantity: 1,
+    }]));
+    const unknownView = view("en");
+    expect(screen.queryByText(/unlock free shipping/i)).not.toBeInTheDocument();
+    expect(screen.queryByRole("link", { name: "Proceed to checkout" })).not.toBeInTheDocument();
+    unknownView.unmount();
+
+    localStorage.setItem("curemed.cart.v1", JSON.stringify([{
+      productId: "1", name: "Balm", nameAr: "بلسم", image: "/sample.webp", brand: "flexitol", price: 6, quantity: 1,
+    }]));
+    state.mode = { shoppingEnabled: true, checkoutEnabled: true };
+    state.gatesError = true;
+    view("en");
+    expect(screen.queryByText(/unlock free shipping/i)).not.toBeInTheDocument();
+    expect(screen.queryByRole("link", { name: "Proceed to checkout" })).not.toBeInTheDocument();
   });
 });

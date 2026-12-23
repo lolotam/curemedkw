@@ -307,6 +307,19 @@ describe("Ready for Pickup", () => {
     } as Order;
     render(<ShipaPackingPanel order={v2Order} initiallyOpen />);
     expect(screen.getByText(/1\.250/)).toBeVisible();
+    expect(screen.getByText(/Standard delivery/i)).toBeVisible();
     expect(screen.getByText(/extra time/i)).toBeVisible();
+  });
+
+  it("displays KD 0.000 (not plain Free) for v2 free orders (P2-5)", () => {
+    const v2FreeOrder = {
+      ...order,
+      deliveryFee: 0,
+      deliverySpeed: "next_day",
+      total: 20,
+      shippingPolicySnapshot: { version: 1, far: false },
+    } as Order;
+    render(<ShipaPackingPanel order={v2FreeOrder} initiallyOpen />);
+    expect(screen.getByText(/KD 0\.000/)).toBeVisible();
   });
 });
