@@ -1200,6 +1200,24 @@ describe("Checkout shipping choices & payable totals (T016, OBJ-02, OBJ-03, OBJ-
         items: [{ productId: CART_ITEM.productId, quantity: 2, brand: "flexitol" }],
       },
     },
+    {
+      label: "fresh confirmation is arithmetically valid but differs from displayed total",
+      fresh: {
+        orderId: "33333333-3333-4333-8333-333333333333",
+        orderNumber: "CM-FROZEN-RESUME-CHECK",
+        orderStatus: "pending",
+        paymentMethod: "online",
+        paymentStatus: "pending_payment",
+        currency: "KWD",
+        subtotalFils: 18000,
+        discountFils: 0,
+        deliverySpeed: "next_day",
+        deliveryFeeFils: 1250,
+        shippingFar: false,
+        totalFils: 19250,
+        items: [{ productId: CART_ITEM.productId, quantity: 2, brand: "flexitol" }],
+      },
+    },
   ])("refuses Resume payment without calling MyFatoorah when $label (R3-04)", async ({ fresh }) => {
     const db = await import("@/lib/db");
     const frozenOrderId = "33333333-3333-4333-8333-333333333333";
@@ -1253,5 +1271,123 @@ describe("Checkout shipping choices & payable totals (T016, OBJ-02, OBJ-03, OBJ-
 
     await waitFor(() => expect(db.fetchCheckoutConfirmation).toHaveBeenCalled());
     expect(mocks.createMyFatoorahPayment).not.toHaveBeenCalled();
+  });
+
+  it("enforces sub-millisecond serverTime ordering between live offer and quote_changed (R3-05)", async () => {
+    const freeAllPolicy: ShippingPolicy = {
+      mode: "free_all",
+      freeThresholdKwd: 0,
+      sameDayEnabled: false,
+      sameDayCutoffTime: "13:00",
+      sameDayDays: [0, 1, 2, 3, 4, 5, 6],
+    };
+    const thresholdPolicy: ShippingPolicy = {
+      mode: "free_above_threshold",
+      freeThresholdKwd: 50,
+      sameDayEnabled: false,
+      sameDayCutoffTime: "13:00",
+      sameDayDays: [0, 1, 2, 3, 4, 5, 6],
+    };
+    const paidPolicy: ShippingPolicy = {
+      mode: "paid",
+      freeThresholdKwd: 0,
+      sameDayEnabled: false,
+      sameDayCutoffTime: "13:00",
+      sameDayDays: [0, 1, 2, 3, 4, 5, 6],
+    };
+
+    // 1) Reverse order inside the same millisecond:
+    //    Newer live offer (.123900Z, free_all) is already cached when an older
+    //    quote_changed (.123100Z, free_above_threshold 50) arrives.
+    const reverseClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    reverseClient.setQueryData(["shipping-offer"], {
+      shippingPolicy: freeAllPolicy,
+      serverTime: "2026-12-23T08:05:00.123900Z",
+      receivedPerfMs: 0,
+    });
+    mocks.policy = freeAllPolicy;
+    mocks.nowIso = "2026-12-23T08:05:00.123900Z";
+    mocks.appliedCoupon = null;
+    mocks.couponDiscountFils = 0;
+
+    mocks.createOrder.mockResolvedValueOnce({
+      status: "quote_changed",
+      reason: "shipping_changed",
+      subtotalFils: 20000,
+      discountFils: 0,
+      deliveryFeeFils: 1250,
+      deliverySpeed: "next_day",
+      totalFils: 21250,
+      items: [{ productId: CART_ITEM.productId, unitPriceFils: 10000 }],
+      shippingPolicy: thresholdPolicy,
+      serverTime: "2026-12-23T08:05:00.123100Z",
+    });
+
+    const reverseView = renderCheckoutWithFullDiscount(reverseClient);
+    fireEvent.click(screen.getByRole("button", { name: "Pay Now" }));
+
+    await waitFor(() => expect(mocks.createOrder).toHaveBeenCalledTimes(1));
+    const cachedAfterReverse = reverseClient.getQueryData(["shipping-offer"]) as Record<string, unknown> | undefined;
+    expect(cachedAfterReverse?.serverTime).toBe("2026-12-23T08:05:00.123900Z");
+    expect(cachedAfterReverse?.shippingPolicy).toEqual(freeAllPolicy);
+    expect(screen.queryByText(/Add KD 50\.000 more to unlock free shipping/i)).not.toBeInTheDocument();
+    expect(screen.queryByText(/more to unlock free shipping/i)).not.toBeInTheDocument();
+    reverseView.unmount();
+
+    // 2) Forward order inside the same millisecond:
+    //    quote_changed sets .123100Z (free_above_threshold 50), then a newer live
+    //    read at .123900Z (free_all) arrives -> must override immediately.
+    mocks.createOrder.mockReset();
+    mocks.appliedCoupon = {
+      coupon: {
+        id: "c-100",
+        code: "FREE100",
+        discountType: "percent",
+        discountValue: 100,
+        minOrderAmount: 0,
+      },
+      discount: 20,
+    };
+    mocks.couponDiscountFils = 20000;
+    mocks.policy = paidPolicy;
+    mocks.nowIso = "2026-12-23T08:05:00.123000Z";
+
+    mocks.createOrder.mockResolvedValueOnce({
+      status: "quote_changed",
+      reason: "shipping_changed",
+      subtotalFils: 20000,
+      discountFils: 20000,
+      deliveryFeeFils: 1250,
+      deliverySpeed: "next_day",
+      totalFils: 1250,
+      items: [{ productId: CART_ITEM.productId, unitPriceFils: 10000 }],
+      shippingPolicy: thresholdPolicy,
+      serverTime: "2026-12-23T08:05:00.123100Z",
+    });
+
+    const forwardView = renderCheckoutWithFullDiscount();
+    fireEvent.click(screen.getByRole("button", { name: "Pay Now" }));
+
+    await waitFor(() => expect(mocks.createOrder).toHaveBeenCalledTimes(1));
+    expect(await screen.findByText(/more to unlock free shipping/i)).toBeInTheDocument();
+
+    mocks.policy = freeAllPolicy;
+    mocks.nowIso = "2026-12-23T08:05:00.123900Z";
+    forwardView.rerender(
+      <QueryClientProvider client={forwardView.queryClient}>
+        <I18nProvider>
+          <CartProvider>
+            <MemoryRouter initialEntries={["/checkout"]}>
+              <Routes>
+                <Route path="/checkout" element={<Checkout />} />
+              </Routes>
+            </MemoryRouter>
+          </CartProvider>
+        </I18nProvider>
+      </QueryClientProvider>,
+    );
+
+    await waitFor(() => expect(screen.getByRole("button", { name: /Confirm new total|Pay Now/i })).toBeDisabled());
+    expect(screen.queryByText(/more to unlock free shipping/i)).not.toBeInTheDocument();
   });
 });

@@ -385,4 +385,80 @@ describe("db shipping adapters (T010)", () => {
     await waitFor(() => expect(result.current.serverTime).toBe("2026-12-23T08:10:00.000Z"));
     expect(result.current.policy).toEqual(DEFAULT_SHIPPING_POLICY);
   });
+
+  it("useShippingOffer and applyShippingOfferSnapshot enforce sub-millisecond serverTime ordering within the same millisecond (R3-05)", async () => {
+    const { useShippingOffer, applyShippingOfferSnapshot, SHIPPING_OFFER_QUERY_KEY } = await import("./useShippingOffer");
+    const deltaPolicy = {
+      ...DEFAULT_SHIPPING_POLICY,
+      mode: "free_above_threshold" as const,
+      freeThresholdKwd: 50,
+    };
+    const paidPolicy = {
+      ...DEFAULT_SHIPPING_POLICY,
+      mode: "paid" as const,
+    };
+
+    // 1) Reverse order: settled live offer at .123900Z (free_all) MUST NOT be
+    //    overwritten by applyShippingOfferSnapshot at .123100Z (paid).
+    rpc.mockResolvedValueOnce({
+      data: { shipping_policy: DEFAULT_SHIPPING_POLICY, server_time: "2026-12-23T08:05:00.123900Z" },
+      error: null,
+    });
+    const client1 = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const reverseHook = renderHook(() => useShippingOffer(), { wrapper: wrapperWith(client1) });
+    await waitFor(() => expect(reverseHook.result.current.serverTime).toBe("2026-12-23T08:05:00.123900Z"));
+    expect(reverseHook.result.current.policy).toEqual(DEFAULT_SHIPPING_POLICY);
+
+    act(() => {
+      expect(applyShippingOfferSnapshot(client1, paidPolicy, "2026-12-23T08:05:00.123100Z")).toBe(false);
+    });
+    expect(reverseHook.result.current.serverTime).toBe("2026-12-23T08:05:00.123900Z");
+    expect(reverseHook.result.current.policy).toEqual(DEFAULT_SHIPPING_POLICY);
+    expect((client1.getQueryData(SHIPPING_OFFER_QUERY_KEY) as { serverTime?: string })?.serverTime).toBe(
+      "2026-12-23T08:05:00.123900Z",
+    );
+
+    // 2) In-flight older RPC inside the same millisecond:
+    //    Snapshot at .123900Z (deltaPolicy) lands while RPC returning .123100Z (paid)
+    //    is in flight and resolves afterwards -> MUST NOT regress.
+    let resolveOlder!: (val: unknown) => void;
+    const olderPromise = new Promise((resolve) => {
+      resolveOlder = resolve;
+    });
+    rpc.mockReturnValueOnce(olderPromise);
+
+    const client2 = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const inflightHook = renderHook(() => useShippingOffer(), { wrapper: wrapperWith(client2) });
+
+    act(() => {
+      expect(applyShippingOfferSnapshot(client2, deltaPolicy, "2026-12-23T08:05:00.123900Z")).toBe(true);
+    });
+    await waitFor(() => expect(inflightHook.result.current.serverTime).toBe("2026-12-23T08:05:00.123900Z"));
+    expect(inflightHook.result.current.policy).toEqual(deltaPolicy);
+
+    await act(async () => {
+      resolveOlder({
+        data: { shipping_policy: paidPolicy, server_time: "2026-12-23T08:05:00.123100Z" },
+        error: null,
+      });
+      await olderPromise;
+    });
+    expect(inflightHook.result.current.serverTime).toBe("2026-12-23T08:05:00.123900Z");
+    expect(inflightHook.result.current.policy).toEqual(deltaPolicy);
+    expect((client2.getQueryData(SHIPPING_OFFER_QUERY_KEY) as { serverTime?: string })?.serverTime).toBe(
+      "2026-12-23T08:05:00.123900Z",
+    );
+
+    // 3) Forward order inside the same millisecond:
+    //    Refetch returning .123950Z (free_all) MUST replace .123900Z.
+    rpc.mockResolvedValueOnce({
+      data: { shipping_policy: DEFAULT_SHIPPING_POLICY, server_time: "2026-12-23T08:05:00.123950Z" },
+      error: null,
+    });
+    act(() => {
+      inflightHook.result.current.refetch();
+    });
+    await waitFor(() => expect(inflightHook.result.current.serverTime).toBe("2026-12-23T08:05:00.123950Z"));
+    expect(inflightHook.result.current.policy).toEqual(DEFAULT_SHIPPING_POLICY);
+  });
 });
