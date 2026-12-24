@@ -36,6 +36,23 @@ export default function OrderConfirmation() {
     );
   }
 
+  // The frozen delivery of a v2 order. A legacy order carries no speed,
+  // no fee and no far flag, so it shows no delivery block at all — no
+  // invented speed, no invented fee and no invented zero.
+  const hasDelivery = !!order.deliverySpeed;
+  const deliverySpeedLabel = !hasDelivery
+    ? ""
+    : order.shippingFar
+      ? t("shipping.choices.standard")
+      : order.deliverySpeed === "same_day"
+        ? t("shipping.choices.sameDay")
+        : t("shipping.choices.nextDay");
+  const deliveryFeeText = !hasDelivery
+    ? ""
+    // A frozen v2 fee shows its exact amount, including KD 0.000: the fee was
+    // confirmed, and "free" would hide what the order actually recorded.
+    : formatKwd(order.deliveryFeeFils, lang);
+
   const paid = order.paymentStatus === "paid";
   const refunded = order.paymentStatus === "refunded" || order.paymentStatus === "partially_refunded";
   const pending = order.paymentStatus === "pending_payment" || order.paymentStatus === "pending_status_update";
@@ -93,11 +110,23 @@ export default function OrderConfirmation() {
                   <span>{formatKwd(-order.discountFils, lang)}</span>
                 </div>
               )}
+              {hasDelivery && (
+                <div className="flex justify-between">
+                  <span>{t("shipping.checkout.speed")}</span>
+                  <span>{deliverySpeedLabel}</span>
+                </div>
+              )}
               <div className="flex justify-between font-bold text-base">
                 <span>{t("cart.total")}</span>
-                <span>{formatKwd(order.totalFils, lang)}</span>
+                <span>
+                  {formatKwd(order.totalFils, lang)}
+                  {hasDelivery ? ` (${t("shipping.checkout.fee")}: ${deliveryFeeText})` : ""}
+                </span>
               </div>
             </div>
+            {order.shippingFar && (
+              <p className="text-xs text-muted-foreground mt-3">{t("shipping.choices.far")}</p>
+            )}
             <p className="text-xs text-muted-foreground mt-4">
               {order.paymentMethod === "cod" ? t("checkout.cod") : t("checkout.payByLink")}
             </p>

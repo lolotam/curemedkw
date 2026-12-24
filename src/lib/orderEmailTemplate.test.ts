@@ -135,4 +135,63 @@ describe("order email templates", () => {
     expect(en).toContain("sara@example.com");
     expect(cust).not.toContain("sara@example.com");
   });
+
+  it("keeps SAMPLE_ORDER.total === 22 (KD 22.000) and empty legacy shipping fragment (OBJ-06)", () => {
+    expect(SAMPLE_ORDER.total).toBe(22);
+    const en = buildOrderTokens(SAMPLE_ORDER, SAMPLE_ITEMS, { lang: "en" });
+    expect(en.total).toBe("22.000");
+    expect((en as unknown as Record<string, string>).shipping_row ?? "").toBe("");
+  });
+
+  it("renders v2 shipping fee, speed label and Far-Area notice in English and Arabic receipts (OBJ-06, P2-5)", () => {
+    const v2Order = {
+      ...SAMPLE_ORDER,
+      subtotal: 20,
+      discount_amount: 0,
+      delivery_fee: 1.25,
+      delivery_speed: "next_day",
+      total: 21.25,
+      shipping_policy_snapshot: { version: 1, far: true },
+    };
+    const en = buildOrderTokens(v2Order as typeof SAMPLE_ORDER, SAMPLE_ITEMS, { lang: "en" });
+    const enText = buildPlainText(en, "en");
+    expect(en.total).toBe("21.250");
+    expect(en.delivery_speed).toMatch(/Standard delivery/i);
+    expect(en.delivery_speed).not.toMatch(/Next Day/i);
+    expect(enText).toContain("1.250");
+    expect(enText).toMatch(/Standard delivery/i);
+    expect(enText).not.toMatch(/Next Day/i);
+    expect(enText).toMatch(/extra time/i);
+
+    const ar = buildOrderTokens(v2Order as typeof SAMPLE_ORDER, SAMPLE_ITEMS, { lang: "ar" });
+    const arText = buildPlainText(ar, "ar");
+    expect(ar.total).toBe("21.250");
+    expect(ar.delivery_speed).toMatch(/توصيل.*عادي|التوصيل العادي/);
+    expect(ar.delivery_speed).not.toMatch(/اليوم التالي/);
+    expect(arText).toContain("1.250");
+    expect(arText).toMatch(/توصيل.*عادي|التوصيل العادي/);
+    expect(arText).not.toMatch(/اليوم التالي/);
+    expect(arText).toMatch(/وقتًا إضافيًا|إضافي/);
+  });
+
+  it("displays KD 0.000 (three decimals) for v2 free orders in English and Arabic receipts (P2-5)", () => {
+    const freeOrder = {
+      ...SAMPLE_ORDER,
+      subtotal: 25,
+      discount_amount: 0,
+      delivery_fee: 0,
+      delivery_speed: "next_day",
+      total: 25,
+      shipping_policy_snapshot: { version: 1, far: false },
+    };
+    const en = buildOrderTokens(freeOrder as typeof SAMPLE_ORDER, SAMPLE_ITEMS, { lang: "en" });
+    expect(en.delivery_fee).toBe("0.000");
+    expect(en.shipping_row).toContain("0.000");
+    expect(buildPlainText(en, "en")).toContain("0.000");
+
+    const ar = buildOrderTokens(freeOrder as typeof SAMPLE_ORDER, SAMPLE_ITEMS, { lang: "ar" });
+    expect(ar.delivery_fee).toBe("0.000");
+    expect(ar.shipping_row).toContain("0.000");
+    expect(buildPlainText(ar, "ar")).toContain("0.000");
+  });
 });

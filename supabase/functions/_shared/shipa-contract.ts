@@ -60,6 +60,15 @@ export const SHIPA_DOCUMENTED_CATEGORIES = [
 /**
  * The categories this integration may send. Kuwait domestic delivery only:
  * `Cross Border` is excluded by scope, not by entitlement.
+ *
+ * Provenance of the two shipping rates. A v2 order carries a frozen
+ * snapshot, and the category is derived from it — `next_day` maps to
+ * `Next Day` and `same_day` maps to `Same Day` — so the rate the
+ * shopper paid for is the rate the courier is asked for. The category is
+ * never taken from a browser request, from a preview override or from a
+ * packing correction. `On Demand` stays the legacy source: it comes from
+ * the saved serviceCode, which remains the entitlement prerequisite for
+ * every live call.
  */
 export const SHIPA_ALLOWED_CATEGORIES = [
   "On Demand",
@@ -236,6 +245,11 @@ export type ShipaPackageDraft = {
 export type ShipaOrderDraft = {
   readonly customerRef: string;
   readonly orderType: string;
+  /**
+   * The requested service rate. For a v2 order it comes from the validated
+   * frozen snapshot, never from a client request or an override; for a
+   * legacy order it comes from the saved serviceCode.
+   */
   readonly category: string | null;
   readonly autoConfirm: boolean;
   /** Merchant collection window and call-before-collection instructions. */
@@ -705,6 +719,13 @@ function toPackagePayload(pkg: ShipaPackageDraft): ShipaPackagePayload {
  * `Delivery`, both countries must be `KWT`, `Cross Border` is refused, and
  * the collection amount is fixed at zero because this adapter only creates
  * prepaid shipments.
+ *
+ * The category is the one rate this adapter sends, and it is server-owned:
+ * for a v2 order it is the rate of the validated frozen snapshot, and for a
+ * legacy order it is the saved serviceCode. A documented category is not an
+ * entitlement — the account configuration and the settings revision are
+ * checked again before preparation and before dispatch, and no amount or
+ * timing override is ever accepted here.
  */
 export function buildShipaOrderPayload(
   draft: ShipaOrderDraft,

@@ -26,7 +26,8 @@ const order: Order = {
   customerEmail: "buyer@example.test", customerPhone: "+96550000001", country: "Kuwait",
   governorate: "Hawally", city: "Hawally", area: "Hawally", block: "1", street: "1",
   building: "2", addressLine: "Test address", notes: "", adminNotes: "",
-  subtotal: 20, discountAmount: 0, total: 20, couponCode: null, paymentMethod: "pay_by_link",
+  subtotal: 20, discountAmount: 0, deliveryFee: 0, deliverySpeed: null, shippingPolicySnapshot: null,
+  total: 20, couponCode: null, paymentMethod: "pay_by_link",
   paymentStatus: "paid", orderStatus: "processing", createdAt: "2026-11-01T00:00:00Z",
   updatedAt: "2026-11-01T00:00:00Z", items: [],
 };
@@ -294,5 +295,31 @@ describe("Ready for Pickup", () => {
     await waitFor(() => expect(screen.getByText(order.orderNumber)).toBeInTheDocument());
     expect(screen.queryByRole("button", { name: "Ready for Pickup" })).toBeNull();
     expect(mocks.invoke).not.toHaveBeenCalled();
+  });
+
+  it("shows frozen v2 delivery speed and fee separately from preview correction (OBJ-06)", async () => {
+    const v2Order = {
+      ...order,
+      deliveryFee: 1.25,
+      deliverySpeed: "next_day",
+      total: 21.25,
+      shippingPolicySnapshot: { version: 1, far: true },
+    } as Order;
+    render(<ShipaPackingPanel order={v2Order} initiallyOpen />);
+    expect(screen.getByText(/1\.250/)).toBeVisible();
+    expect(screen.getByText(/Standard delivery/i)).toBeVisible();
+    expect(screen.getByText(/extra time/i)).toBeVisible();
+  });
+
+  it("displays KD 0.000 (not plain Free) for v2 free orders (P2-5)", () => {
+    const v2FreeOrder = {
+      ...order,
+      deliveryFee: 0,
+      deliverySpeed: "next_day",
+      total: 20,
+      shippingPolicySnapshot: { version: 1, far: false },
+    } as Order;
+    render(<ShipaPackingPanel order={v2FreeOrder} initiallyOpen />);
+    expect(screen.getByText(/KD 0\.000/)).toBeVisible();
   });
 });

@@ -95,4 +95,12 @@ describe("administrator order deletion", () => {
     expect(h.deletions).toEqual(["orders"]);
     expect([...h.items]).toEqual(["retained-line-item"]);
   });
+
+  it("keeps deletion toast messages free of raw SQL details for v2 orders", async () => {
+    const h = setup({ code: "23503", message: "shipping_policy_snapshot_fk_internal" });
+    await confirmDelete();
+    await waitFor(() => expect(boundary.error).toHaveBeenCalledWith(LINKED));
+    expect(boundary.error.mock.calls.flat().join(" ")).not.toContain("shipping_policy_snapshot");
+    expect(h.deletions).toEqual(["orders"]);
+  });
 });

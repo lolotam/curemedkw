@@ -1289,7 +1289,37 @@ const arabic: Readonly<Record<string, string>> = {
   "Switch to light mode": "تفعيل المظهر الفاتح",
   "Switch to dark mode": "تفعيل المظهر الداكن",
   "Switch to Arabic": "التبديل إلى العربية",
-  "Switch to English": "التبديل إلى الإنجليزية"
+  "Switch to English": "التبديل إلى الإنجليزية",
+
+  // Shipping policy card (003 shipping fee modes)
+  "Shipping fees": "رسوم الشحن",
+  "How delivery is priced for this store.": "كيف يُسعَّر التوصيل في هذا المتجر.",
+  "Shipping mode": "نمط الشحن",
+  "Free for all": "مجاني للجميع",
+  "Paid": "مدفوع",
+  "Free from a minimum": "مجاني ابتداءً من حد أدنى",
+  "Minimum basket for free delivery (KD, after discount)": "أقل مبلغ للسلة مقابل شحن مجاني (د.ك، بعد الخصم)",
+  "The amount is counted after the coupon discount.": "يُحتسب المبلغ بعد خصم الكوبون.",
+  "Enter a minimum with up to three decimals, for example 20.000.": "أدخل حدًا أدنى حتى ثلاثة عشرية، مثل 20.000.",
+  "Same Day delivery": "التوصيل في نفس اليوم",
+  "Enable Same Day": "تفعيل التوصيل في نفس اليوم",
+  "Cutoff (Kuwait time)": "آخر موعد (بتوقيت الكويت)",
+  "Local time": "التوقيت المحلي",
+  "Days Same Day runs": "أيام عمل التوصيل في نفس اليوم",
+  "Leave every day unchecked to never offer Same Day.": "اترك كل الأيام دون تحديد حتى لا يُعرض التوصيل في نفس اليوم أبدًا.",
+  "A closing time of 00:00 means Same Day is never available.": "آخر موعد 00:00 يعني أن التوصيل في نفس اليوم غير متاح أبدًا.",
+  "Next Day delivery: KD 1.250": "التوصيل في اليوم التالي: د.ك 1.250",
+  "Same Day delivery: KD 1.500": "التوصيل في نفس اليوم: د.ك 1.500",
+  "The shipping policy could not be read. Reload before saving it.": "تعذّرت قراءة سياسة الشحن. أعد التحميل قبل الحفظ.",
+  "Shipping policy saved": "تم حفظ سياسة الشحن",
+  "Could not save the shipping policy": "تعذّر حفظ سياسة الشحن",
+  "Sunday": "الأحد",
+  "Monday": "الاثنين",
+  "Tuesday": "الثلاثاء",
+  "Wednesday": "الأربعاء",
+  "Thursday": "الخميس",
+  "Friday": "الجمعة",
+  "Saturday": "السبت"
 };
 
 const englishText = (text: string) => text;

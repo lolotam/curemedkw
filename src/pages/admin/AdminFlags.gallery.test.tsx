@@ -35,3 +35,9 @@ it("disables the switch when the setting cannot be read", () => {
   render(<GalleryAutoplayCard />);
   expect(screen.getByRole("switch")).toBeDisabled();
 });
+
+it("keeps gallery autoplay reads isolated from shipping_policy writes (OBJ-10)", () => {
+  mocks.read.mockReturnValue({ data: true });
+  render(<GalleryAutoplayCard />);
+  expect(mocks.read).not.toHaveBeenCalledWith("shipping_policy", expect.anything());
+});

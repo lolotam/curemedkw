@@ -1,4 +1,5 @@
 import { useAdminText } from "@/lib/adminText";
+import { useI18n } from "@/lib/i18n";
 import { useId, useRef, useState, useSyncExternalStore } from "react";
 import { PackageCheck } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -45,8 +46,25 @@ const stateLabels = {
   unknown: "Unknown",
 };
 
+/**
+ * The confirmed delivery speed of a frozen order.
+ *
+ * A distant area is labelled as standard delivery: the rate is the ordinary
+ * one there, only the time differs. A legacy order has no confirmed speed
+ * and shows no delivery at all.
+ */
+function deliverySpeedLabel(
+  speed: string,
+  snapshot: Record<string, unknown> | null,
+  t: (key: string) => string,
+): string {
+  if (snapshot?.far === true) return t("shipping.choices.standard");
+  return speed === "same_day" ? t("shipping.choices.sameDay") : t("shipping.choices.nextDay");
+}
+
 export function ShipaPackingPanel({ order, initiallyOpen }: { order: Order; initiallyOpen: boolean }) {
   const tr = useAdminText();
+  const { t } = useI18n();
   const id = useId();
   const [open, setOpen] = useState(initiallyOpen);
   const [fields, setFields] = useState({ weightKg: "", lengthCm: "", widthCm: "", heightCm: "" });
@@ -189,6 +207,18 @@ export function ShipaPackingPanel({ order, initiallyOpen }: { order: Order; init
               order.block && `Block ${order.block}`, order.street && `Street ${order.street}`,
               order.building && `Building ${order.building}`, order.addressLine].filter(Boolean).join(", ")}
           </p>
+          {order.deliverySpeed && (
+            <div className="space-y-1 rounded-lg border border-border bg-muted/40 p-3 text-sm">
+              <p className="font-medium">{t("shipping.checkout.speed")}</p>
+              <p>{deliverySpeedLabel(order.deliverySpeed, order.shippingPolicySnapshot, t)}</p>
+              <p>
+                {t("shipping.checkout.fee")}: KD {order.deliveryFee.toFixed(3)}
+              </p>
+              {order.shippingPolicySnapshot?.far === true && (
+                <p className="text-muted-foreground">{t("shipping.choices.far")}</p>
+              )}
+            </div>
+          )}
           <fieldset disabled={!!busy} className="grid grid-cols-1 gap-3 min-[360px]:grid-cols-2 sm:grid-cols-4">
             <legend className="mb-2 text-sm font-medium">{tr("Packed parcel measurements")}</legend>
             {(Object.keys(parcelFields) as ParcelField[]).map((field) => (

@@ -1,5 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { supabase } from "@/integrations/supabase/clientRuntime";
+import type { Json } from "@/integrations/supabase/types";
 import { convertToWebP } from "@/lib/imageConvert";
 import { logOperation } from "@/lib/logs";
 import {
@@ -11,6 +12,14 @@ import { NO_LANDING_THEME, isLandingThemeAllowedForBrand, type LandingAssets } f
 import { isMissingOfferReleaseColumnError, isValidPublicCatalogProduct } from "./offerRelease";
 import { resolvePriceVisibility, type PriceVisibility } from "./priceVisibility";
 export type { PriceVisibility } from "./priceVisibility";
+import {
+  SHIPPING_POLICY_KEY,
+  parseShippingPolicy,
+  resolveShippingPolicyRow,
+  type ShippingPolicy,
+  type ShippingPolicyResolution,
+} from "./shippingPolicy";
+export type { ShippingPolicy, ShippingPolicyResolution } from "./shippingPolicy";
 
 export type BrandKey =
   | "flexitol"
@@ -1302,6 +1311,11 @@ export function useUpdateSiteSetting() {
     },
     onSuccess: (_, vars) => {
       qc.invalidateQueries({ queryKey: qk.siteSetting(vars.key) });
+      if (vars.key === SHIPPING_POLICY_KEY) {
+        // The policy row is cached under its own key: a change to the setting
+        // must refresh both shapes.
+        qc.invalidateQueries({ queryKey: SHIPPING_POLICY_ROW_QUERY_KEY });
+      }
       logOperation({ category: "admin", operation: "setting_updated", status: "success", metadata: { key: vars.key } });
     },
     onError: (err, vars) => {
@@ -1439,9 +1453,111 @@ export function useLoaderPageEnabled() {
  * than flashing a closed shop on every page load. The authoritative hold is the
  * RLS policy on `orders`, so an early click cannot actually place an order.
  */
-export function useEcommerceGates(): EcommerceGates {
-  const { data } = useSiteSetting<unknown>(ECOMMERCE_MODE_KEY, null);
-  return resolveEcommerceMode(data);
+export function useEcommerceGates(): EcommerceGatesState {
+  const query = useSiteSetting<unknown>(ECOMMERCE_MODE_KEY, null);
+  return {
+    ...resolveEcommerceMode(query.data),
+    isLoading: query.isLoading,
+    // How the setting read is doing, on top of the resolved gates: a read
+    // that has not settled yet, and a read that failed. Both are additive,
+    // so every existing consumer of the gates keeps working unchanged.
+    isPending: query.isPending,
+    isError: query.isError,
+    error: (query.error as Error | null) ?? null,
+    refetch: () => {
+      void query.refetch();
+    },
+  };
+}
+
+/**
+ * The gates, plus how the setting itself is doing.
+ *
+ * The buying path closes on a failed read: a hold that cannot be read is
+ * treated as a hold, not as "nothing to worry about". The authoritative
+ * hold is still the database policy on the orders table.
+ */
+export interface EcommerceGatesState extends EcommerceGates {
+  /** True while the setting is still being read. */
+  isLoading: boolean;
+  /** True until the read has settled, successfully or not. */
+  isPending: boolean;
+  /** True when the read failed. */
+  isError: boolean;
+  /** The read error, when the setting could not be read. */
+  error: Error | null;
+  /** Reads the setting again. */
+  refetch: () => void;
+}
+
+/* ============================================================
+ * Shipping policy and offer
+ * ============================================================ */
+
+/**
+ * The raw shipping_policy row.
+ *
+ * An absent row and a corrupt row are different answers: an absent row means
+ * the store has never set one, so the default applies; a row whose value is
+ * null or is not a valid policy means the setting is broken, and the offer
+ * must be suppressed rather than quietly replaced by the default.
+ */
+export async function fetchShippingPolicyRow(): Promise<ShippingPolicyResolution> {
+  const { data, error } = await supabase
+    .from("site_settings")
+    .select("value")
+    .eq("key", SHIPPING_POLICY_KEY)
+    .maybeSingle();
+  if (error) {
+    return { ok: false, absent: false, policy: null, reason: error.message };
+  }
+  return resolveShippingPolicyRow((data ?? null) as unknown as { value?: unknown } | null);
+}
+
+/**
+ * The cache key of the raw shipping_policy row, the way the admin screen
+ * reads it. Deliberately distinct from `qk.siteSetting(SHIPPING_POLICY_KEY)`:
+ * the two hold different shapes (a ShippingPolicyResolution vs a raw value),
+ * so one must never satisfy a read meant for the other.
+ */
+export const SHIPPING_POLICY_ROW_QUERY_KEY = ["site_settings_row", SHIPPING_POLICY_KEY] as const;
+
+/** The stored policy, read the way the admin screen reads it. */
+export function useShippingPolicyRow() {
+  return useQuery({
+    queryKey: SHIPPING_POLICY_ROW_QUERY_KEY,
+    queryFn: fetchShippingPolicyRow,
+    staleTime: 30_000,
+  });
+}
+
+export interface ShippingOffer {
+  /** The canonical policy the server is offering right now. */
+  shippingPolicy: ShippingPolicy;
+  /** The server instant the offer was read at, in UTC. */
+  serverTime: string;
+}
+
+/**
+ * The current offer: the policy and the server clock.
+ *
+ * The answer is decoded strictly. A payload that is not exactly the policy
+ * and a server instant is refused, so a half-read offer never reaches the
+ * checkout as a price.
+ */
+export async function fetchShippingOffer(): Promise<ShippingOffer> {
+  const { data, error } = await supabase.rpc("get_shipping_offer", {});
+  if (error) throw error;
+  if (!isRecord(data)) throw new Error("invalid_shipping_offer");
+  const serverTime = data.server_time;
+  if (
+    typeof serverTime !== "string"
+    || !serverTime
+    || !Number.isFinite(Date.parse(serverTime))
+  ) {
+    throw new Error("invalid_shipping_offer");
+  }
+  return { shippingPolicy: parseShippingPolicy(data.shipping_policy), serverTime };
 }
 
 /** Uploads a video to the public `hero-media` bucket under `branding/` and returns the public URL. */
@@ -1671,6 +1787,12 @@ export interface Order {
   subtotal: number;
   discountAmount: number;
   total: number;
+  /** The delivery fee in KWD. Zero on a legacy order. */
+  deliveryFee: number;
+  /** The confirmed delivery speed, or null on a legacy order. */
+  deliverySpeed: string | null;
+  /** The frozen shipping policy snapshot, or null on a legacy order. */
+  shippingPolicySnapshot: Record<string, unknown> | null;
   couponCode: string | null;
   paymentMethod: PaymentMethod;
   paymentStatus: PaymentStatus;
@@ -1715,6 +1837,9 @@ const rowToOrder = (r: any, items?: OrderItem[]): Order => ({
   subtotal: Number(r.subtotal ?? 0),
   discountAmount: Number(r.discount_amount ?? 0),
   total: Number(r.total ?? 0),
+  deliveryFee: Number(r.delivery_fee ?? 0),
+  deliverySpeed: r.delivery_speed ?? null,
+  shippingPolicySnapshot: (r.shipping_policy_snapshot ?? null) as Record<string, unknown> | null,
   couponCode: r.coupon_code ?? null,
   paymentMethod: r.payment_method,
   paymentStatus: r.payment_status,
@@ -1774,11 +1899,47 @@ export interface CreateOrderInput {
   items: Array<{ productId: string; quantity: number }>;
   couponCode?: string | null;
   /** The totals the shopper confirmed, in integer fils. */
-  expectedQuote: { subtotalFils: number; discountFils: number; totalFils: number };
+  expectedQuote: ExpectedQuote;
   /** The guest payment session token. The server digests it with SHA-256 and stores only the digest. */
   paymentSessionToken?: string | null;
   /** The storefront language at checkout; order WhatsApp messages can follow it. */
   language: "ar" | "en";
+}
+
+/**
+ * The quote the shopper confirmed. A v1 request carries the three amounts
+ * only; a v2 request also carries the delivery offer, and then the server
+ * expects all four shipping fields together.
+ */
+export interface ExpectedQuote {
+  subtotalFils: number;
+  discountFils: number;
+  totalFils: number;
+  /** The confirmed delivery speed. */
+  deliverySpeed?: "next_day" | "same_day";
+  /** The confirmed delivery fee, in fils. */
+  deliveryFeeFils?: number;
+  /** The confirmed policy the offer came from. */
+  shippingPolicy?: ShippingPolicy;
+  /** The confirmed area the offer was for. */
+  shippingArea?: string;
+}
+
+/**
+ * The confirmed policy as plain JSON.
+ *
+ * The wire type is `Json`, and an interface has no index signature, so the
+ * canonical fields are copied into a literal. The copy is exact: the server
+ * re-reads the policy and refuses anything it would not have accepted.
+ */
+function shippingPolicyToJson(policy: ShippingPolicy): Json {
+  return {
+    mode: policy.mode,
+    freeThresholdKwd: policy.freeThresholdKwd,
+    sameDayEnabled: policy.sameDayEnabled,
+    sameDayCutoffTime: policy.sameDayCutoffTime,
+    sameDayDays: [...policy.sameDayDays],
+  };
 }
 
 export type CreateOrderStatus = "created" | "reused" | "quote_changed" | "previous_order_open";
@@ -1798,9 +1959,21 @@ export interface CreateOrderResult {
   subtotalFils: number;
   discountFils: number;
   totalFils: number;
-  reason?: "price_changed" | "coupon_changed";
+  reason?: "price_changed" | "coupon_changed" | "shipping_changed";
   /** Current catalog unit prices in fils (`quote_changed` only). */
   items?: Array<{ productId: string; unitPriceFils: number }>;
+  /** The delivery speed the server is offering (v2 answers only). */
+  deliverySpeed?: "next_day" | "same_day";
+  /** The delivery fee the server is offering, in fils (v2 answers only). */
+  deliveryFeeFils?: number;
+  /** The canonical area the offer is for (v2 answers only). */
+  shippingArea?: string;
+  /** The current policy (v2 answers only). */
+  shippingPolicy?: ShippingPolicy;
+  /** True when the coupon was rejected and the discount is now zero. */
+  couponInvalid?: boolean;
+  /** The server instant the answer was produced at, in UTC. */
+  serverTime?: string;
 }
 
 /** The server refused the order. `code` is its stable reason, e.g. `checkout_key_conflict`. */
@@ -1821,20 +1994,64 @@ function recordFils(value: unknown): number {
   return typeof value === "number" && Number.isFinite(value) ? value : 0;
 }
 
+/**
+ * A fils amount the server actually sent: a finite, non-negative integer.
+ * Anything else — a decimal, a negative value, or an absent field — has no
+ * value here at all, so a caller never mistakes a gap for a zero.
+ */
+function recordStrictFils(value: unknown): number | undefined {
+  return typeof value === "number" && Number.isFinite(value) && Number.isInteger(value) && value >= 0
+    ? value
+    : undefined;
+}
+
 function recordText(value: unknown): string | undefined {
   return typeof value === "string" && value ? value : undefined;
 }
 
 function toCreateOrderResult(row: unknown): CreateOrderResult {
   const r = isRecord(row) ? row : {};
-  const reason = r.reason === "price_changed" || r.reason === "coupon_changed" ? r.reason : undefined;
+  const reason =
+    r.reason === "price_changed" || r.reason === "coupon_changed" || r.reason === "shipping_changed"
+      ? r.reason
+      : undefined;
   const items = Array.isArray(r.items) ? r.items : [];
   const status = r.status;
+  let shippingPolicy: ShippingPolicy | undefined;
+  try {
+    shippingPolicy = parseShippingPolicy(r.shipping_policy);
+  } catch {
+    shippingPolicy = undefined;
+  }
+  const orderId = recordText(r.order_id);
+  // A stored order is its amounts: a `created` or `reused` reply that misses
+  // the order id or any of the three fils amounts, or that carries a
+  // non-integer, negative or non-finite one, is refused outright instead of
+  // being paid for with a silent zero in the gap. An unknown speed is
+  // refused the same way.
+  if (status === "created" || status === "reused") {
+    if (
+      !orderId
+      || recordStrictFils(r.subtotal_millis) === undefined
+      || recordStrictFils(r.discount_millis) === undefined
+      || recordStrictFils(r.total_millis) === undefined
+    ) {
+      throw new CheckoutOrderError("invalid_order_response");
+    }
+    if (
+      r.delivery_speed !== undefined
+      && r.delivery_speed !== null
+      && r.delivery_speed !== "next_day"
+      && r.delivery_speed !== "same_day"
+    ) {
+      throw new CheckoutOrderError("invalid_order_response");
+    }
+  }
   return {
     status: status === "created" || status === "reused" || status === "quote_changed" || status === "previous_order_open"
       ? status
       : "quote_changed",
-    orderId: recordText(r.order_id),
+    orderId,
     orderNumber: recordText(r.order_number),
     paymentStatus: recordText(r.payment_status) as PaymentStatus | undefined,
     subtotalFils: recordFils(r.subtotal_millis),
@@ -1847,6 +2064,12 @@ function toCreateOrderResult(row: unknown): CreateOrderResult {
         unitPriceFils: recordFils(i.unit_price_millis),
       }))
       : undefined,
+    deliverySpeed: r.delivery_speed === "same_day" ? "same_day" : r.delivery_speed === "next_day" ? "next_day" : undefined,
+    deliveryFeeFils: recordStrictFils(r.delivery_fee_millis),
+    shippingArea: recordText(r.shipping_area),
+    shippingPolicy,
+    couponInvalid: typeof r.coupon_invalid === "boolean" ? r.coupon_invalid : undefined,
+    serverTime: recordText(r.server_time),
   };
 }
 
@@ -1861,6 +2084,24 @@ export function useCreateOrder() {
   return useMutation({
     mutationFn: async (input: CreateOrderInput): Promise<CreateOrderResult> => {
       const c = input.customer;
+      // The confirmed quote. The shipping fields travel together: the server
+      // expects either the three amounts of a v1 request or the complete v2
+      // shape, and a request that mixes the two is refused.
+      const expectedQuote: Json = {
+        subtotal_millis: input.expectedQuote.subtotalFils,
+        discount_millis: input.expectedQuote.discountFils,
+        total_millis: input.expectedQuote.totalFils,
+        ...(input.expectedQuote.deliverySpeed &&
+        input.expectedQuote.shippingPolicy &&
+        input.expectedQuote.shippingArea !== undefined
+          ? {
+            delivery_speed: input.expectedQuote.deliverySpeed,
+            delivery_fee_millis: input.expectedQuote.deliveryFeeFils ?? 0,
+            shipping_policy: shippingPolicyToJson(input.expectedQuote.shippingPolicy),
+            shipping_area: input.expectedQuote.shippingArea,
+          }
+          : {}),
+      };
       const { data, error } = await supabase.rpc("create_checkout_order", {
         p_checkout_key: input.checkoutKey,
         p_customer: {
@@ -1879,11 +2120,7 @@ export function useCreateOrder() {
         },
         p_items: input.items.map((i) => ({ product_id: i.productId, quantity: i.quantity })),
         p_coupon_code: input.couponCode ?? null,
-        p_expected_quote: {
-          subtotal_millis: input.expectedQuote.subtotalFils,
-          discount_millis: input.expectedQuote.discountFils,
-          total_millis: input.expectedQuote.totalFils,
-        },
+        p_expected_quote: expectedQuote,
         p_payment_session_token: input.paymentSessionToken ?? null,
         p_language: input.language,
       });
@@ -1948,36 +2185,95 @@ export interface CheckoutConfirmation {
   language: "ar" | "en";
   createdAt: string;
   paidAt: string | null;
+  /** The confirmed delivery speed, or null on a legacy order. */
+  deliverySpeed: "next_day" | "same_day" | null;
+  /** The confirmed delivery fee, in fils. */
+  deliveryFeeFils: number;
+  /** True when the destination is one of the distant Kuwait areas. */
+  shippingFar: boolean;
   items: CheckoutConfirmationItem[];
 }
 
+/**
+ * The confirmation read, fail closed. A payload that misses any required
+ * field, carries a wrong type, or does not add up — the discount over the
+ * subtotal, the speed against a non-zero fee, one bad item line — is no
+ * confirmation at all and answers null: a caller never renders a half-read
+ * order or pays for a silent zero. Only a complete, internally consistent
+ * payload becomes a `CheckoutConfirmation`.
+ */
 function toCheckoutConfirmation(row: unknown): CheckoutConfirmation | null {
-  if (!isRecord(row) || typeof row.order_id !== "string") return null;
-  const items = Array.isArray(row.items) ? row.items : [];
+  if (!isRecord(row)) return null;
+  const orderId = recordText(row.order_id);
+  const orderNumber = recordText(row.order_number);
+  const paymentStatus = recordText(row.payment_status);
+  const orderStatus = recordText(row.order_status);
+  const currency = recordText(row.currency);
+  if (!orderId || !orderNumber || !paymentStatus || !orderStatus || !currency) return null;
+  if (row.payment_method !== "cod" && row.payment_method !== "online") return null;
+  const subtotalFils = recordStrictFils(row.subtotal_millis);
+  const discountFils = recordStrictFils(row.discount_millis);
+  const totalFils = recordStrictFils(row.total_millis);
+  const deliveryFeeFils = recordStrictFils(row.delivery_fee_millis);
+  if (
+    subtotalFils === undefined || discountFils === undefined
+    || totalFils === undefined || deliveryFeeFils === undefined
+  ) {
+    return null;
+  }
+  if (discountFils > subtotalFils) return null;
+  if (subtotalFils - discountFils + deliveryFeeFils !== totalFils) return null;
+  if (
+    row.delivery_speed !== null && row.delivery_speed !== undefined
+    && row.delivery_speed !== "next_day" && row.delivery_speed !== "same_day"
+  ) {
+    return null;
+  }
+  const deliverySpeed =
+    row.delivery_speed === "same_day" ? "same_day" : row.delivery_speed === "next_day" ? "next_day" : null;
+  // A legacy order (no speed) was never priced for delivery: a fee beside a
+  // null speed is corrupt state, not a chargeable order.
+  if (deliverySpeed === null && deliveryFeeFils !== 0) return null;
+  if (row.shipping_far !== undefined && typeof row.shipping_far !== "boolean") return null;
+  if (!Array.isArray(row.items)) return null;
+  const items: CheckoutConfirmationItem[] = [];
+  for (const entry of row.items) {
+    if (!isRecord(entry)) return null;
+    const quantity = recordStrictFils(entry.quantity);
+    const unitPriceFils = recordStrictFils(entry.unit_price_millis);
+    const lineTotalFils = recordStrictFils(entry.line_total_millis);
+    if (quantity === undefined || quantity <= 0) return null;
+    if (unitPriceFils === undefined || lineTotalFils === undefined) return null;
+    if (typeof entry.name !== "string" || typeof entry.brand !== "string") return null;
+    items.push({
+      productId: recordText(entry.product_id) ?? null,
+      name: entry.name,
+      image: String(entry.image ?? ""),
+      brand: entry.brand,
+      quantity,
+      unitPriceFils,
+      lineTotalFils,
+    });
+  }
   return {
-    orderId: row.order_id,
-    orderNumber: String(row.order_number ?? ""),
-    paymentStatus: String(row.payment_status ?? "") as PaymentStatus,
-    orderStatus: String(row.order_status ?? "") as OrderStatus,
-    paymentMethod: row.payment_method === "cod" ? "cod" : "online",
+    orderId,
+    orderNumber,
+    paymentStatus: paymentStatus as PaymentStatus,
+    orderStatus: orderStatus as OrderStatus,
+    paymentMethod: row.payment_method,
     paymentOnlineMethod: recordText(row.payment_online_method) ?? null,
-    currency: String(row.currency ?? "KWD"),
-    subtotalFils: recordFils(row.subtotal_millis),
-    discountFils: recordFils(row.discount_millis),
-    totalFils: recordFils(row.total_millis),
+    currency,
+    subtotalFils,
+    discountFils,
+    totalFils,
     couponCode: recordText(row.coupon_code) ?? null,
     language: row.language === "ar" ? "ar" : "en",
     createdAt: String(row.created_at ?? ""),
     paidAt: recordText(row.paid_at) ?? null,
-    items: items.filter(isRecord).map((i) => ({
-      productId: recordText(i.product_id) ?? null,
-      name: String(i.name ?? ""),
-      image: String(i.image ?? ""),
-      brand: String(i.brand ?? ""),
-      quantity: recordFils(i.quantity),
-      unitPriceFils: recordFils(i.unit_price_millis),
-      lineTotalFils: recordFils(i.line_total_millis),
-    })),
+    deliverySpeed,
+    deliveryFeeFils,
+    shippingFar: row.shipping_far === true,
+    items,
   };
 }
 

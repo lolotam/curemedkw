@@ -126,6 +126,7 @@
 .order-view[data-design="express"] .order-summary {
   --action: #d4fa62; --action-text: #132453; --line: #485476;
   color: white; background: var(--ink); border: none;
+  color-scheme: light;
 }
 .order-view[data-design="express"] .order-coupon > div { color: var(--ink); background: white; border-radius: 9px; padding: 6px; }
 .order-view[data-design="express"] .order-grid > .order-items ul { gap: 0; border-radius: var(--round); overflow: hidden; background: white; }
@@ -172,4 +173,53 @@
   .order-sections [aria-pressed] { padding-inline: 10px; gap: 8px; }
   .order-sections [aria-pressed] .truncate { font-size: 14px; }
   .order-sections .grid > div { min-width: 0; }
+}
+
+/* ============ Delivery offer and speed choice (003 shipping fee modes) ============
+   Every shipping surface states its own foreground and background, so the
+   callout never depends on an inherited colour. The express summary sits on
+   navy: dark text inherited from the page, or a light-scheme assumption,
+   would not be readable there. */
+.shipping-choices {
+  display: grid;
+  gap: 8px;
+  margin-top: 10px;
+}
+.shipping-choice {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 8px 10px;
+  color: var(--ink, #103d49);
+  background: #ffffff;
+  border: 1px solid var(--line, #d6e6e9);
+  border-radius: 10px;
+  cursor: pointer;
+}
+.shipping-choice-selected { border-color: var(--accent, #006f71); }
+.shipping-choice input { margin-top: 3px; }
+.shipping-choice-body { display: grid; gap: 2px; }
+.shipping-choice-body small { font-size: 12px; }
+.shipping-choices-note {
+  margin: 6px 0 0;
+  font-size: 12px;
+  line-height: 1.5;
+}
+.order-view[data-design="express"] .order-summary .shipping-choice {
+  color: #f8fafc;
+  background: #10204d;
+  border-color: #485476;
+}
+.order-view[data-design="express"] .order-summary .shipping-choices-note {
+  color: #f8fafc;
+}
+.order-view[data-design="express"] .order-summary .shipping-offer {
+  color: #f8fafc;
+  background: #10204d;
+  border-color: #485476;
+}
+.order-view[data-design="express"] .order-summary .shipping-offer-below {
+  color: #fecaca;
+  background: #10204d;
+  border-color: #6b5c6b;
 }

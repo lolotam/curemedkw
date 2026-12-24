@@ -5,6 +5,7 @@ import { MemoryRouter, Route, Routes, useParams } from "react-router-dom";
 import { toast } from "sonner";
 import { CartProvider, type CartItem } from "@/lib/cart";
 import { I18nProvider } from "@/lib/i18n";
+import { DEFAULT_SHIPPING_POLICY } from "@/lib/shippingPolicy";
 import Checkout from "@/pages/Checkout";
 
 const mocks = vi.hoisted(() => ({
@@ -28,13 +29,36 @@ vi.mock("@/lib/db", async (importOriginal) => {
   return {
     ...actual,
     useEcommerceGates: () => ({
-      showCart: true, canCheckout: mocks.canCheckout, mode: { noticeEn: "Ordering paused" },
+      showCart: true, canCheckout: mocks.canCheckout, isPending: false, isError: false,
+      mode: { noticeEn: "Ordering paused" },
+    }),
+    usePriceVisibility: () => ({
+      data: { global: false, brands: { flexitol: false } },
+      isPending: false,
+      isError: false,
+      isSuccess: true,
+      error: null,
+      refetch: vi.fn(),
     }),
     useSiteSetting: (key: string) => ({ data: key === "branding_checkout_page_style" ? mocks.design : "default", isPending: false }),
     useCreateOrder: () => ({ mutateAsync: mocks.createOrder, isPending: false }),
     useProfile: () => ({ data: null }),
   };
 });
+
+vi.mock("@/lib/useShippingOffer", () => ({
+  useShippingOffer: () => ({
+    policy: DEFAULT_SHIPPING_POLICY,
+    serverTime: "2026-12-23T08:00:00.000Z",
+    skewMs: 0,
+    now: new Date("2026-12-23T08:00:00.000Z"),
+    isPending: false,
+    isError: false,
+    isFetching: false,
+    error: null,
+    refetch: vi.fn(),
+  }),
+}));
 
 vi.mock("@/lib/payment", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@/lib/payment")>();
@@ -52,6 +76,18 @@ vi.mock("@/integrations/supabase/clientRuntime", () => ({
       select: () => ({
         eq: () => ({ maybeSingle: vi.fn(async () => ({ data: null })) }),
       }),
+    }),
+    rpc: vi.fn(async (name: string) => {
+      if (name === "get_shipping_offer") {
+        return {
+          data: {
+            shipping_policy: DEFAULT_SHIPPING_POLICY,
+            server_time: "2026-12-23T08:00:00.000Z",
+          },
+          error: null,
+        };
+      }
+      return { data: null, error: null };
     }),
     functions: { invoke: vi.fn() },
   },
@@ -96,10 +132,10 @@ function renderCheckout() {
   );
 }
 
-function fillRequiredCheckoutForm(container: HTMLElement, phone = "55683677") {
+function fillRequiredCheckoutForm(container: HTMLElement, phone = "50000001") {
   const inputs = container.querySelectorAll("input");
-  fireEvent.change(inputs[0], { target: { value: "Waleed Mohamed" } });
-  fireEvent.change(inputs[1], { target: { value: "dr.vet.waleedtam@gmail.com" } });
+  fireEvent.change(inputs[0], { target: { value: "Test Buyer" } });
+  fireEvent.change(inputs[1], { target: { value: "buyer@example.test" } });
   fireEvent.change(inputs[2], { target: { value: phone } });
 
   const selects = container.querySelectorAll("select");
@@ -142,6 +178,8 @@ beforeEach(() => {
     paymentStatus: "pending_payment",
     subtotalFils: 20000,
     discountFils: 0,
+    deliverySpeed: "next_day",
+    deliveryFeeFils: 0,
     totalFils: 20000,
   });
   mocks.createMyFatoorahPayment.mockReset();
@@ -199,7 +237,7 @@ describe("Checkout cart summary & atomic RPC contract", () => {
 
   it("sends only productId/quantity without client unitPrice or discountAmount authority", async () => {
     const { container } = renderCheckout();
-    fillRequiredCheckoutForm(container, "55683677");
+    fillRequiredCheckoutForm(container, "50000001");
 
     fireEvent.click(screen.getByRole("button", { name: "Pay Now" }));
 
@@ -207,7 +245,7 @@ describe("Checkout cart summary & atomic RPC contract", () => {
     const arg = mocks.createOrder.mock.calls[0][0];
     expect(arg.customer).toEqual(
       expect.objectContaining({
-        phone: "+96555683677",
+        phone: "+96550000001",
         governorate: "Capital",
         city: "Sharq",
         area: "Sharq",
@@ -217,7 +255,15 @@ describe("Checkout cart summary & atomic RPC contract", () => {
     expect(arg.items).toEqual([{ productId: CART_ITEM.productId, quantity: 2 }]);
     expect(arg.items[0]).not.toHaveProperty("unitPrice");
     expect(arg).not.toHaveProperty("discountAmount");
-    expect(arg.expectedQuote).toEqual({ subtotalFils: 20000, discountFils: 0, totalFils: 20000 });
+    expect(arg.expectedQuote).toEqual({
+      subtotalFils: 20000,
+      discountFils: 0,
+      totalFils: 20000,
+      deliverySpeed: "next_day",
+      deliveryFeeFils: 0,
+      shippingPolicy: DEFAULT_SHIPPING_POLICY,
+      shippingArea: "Sharq",
+    });
     expect(typeof arg.paymentSessionToken).toBe("string");
     expect(arg.paymentSessionToken.length).toBeGreaterThanOrEqual(16);
     expect(arg).not.toHaveProperty("paymentSessionTokenHash");
@@ -230,7 +276,7 @@ describe("Checkout cart summary & atomic RPC contract", () => {
     const showError = vi.spyOn(toast, "error").mockImplementation(() => undefined);
     try {
       window.localStorage.setItem("curemed.checkout.form.v1", JSON.stringify({
-        customerName: "Test buyer", customerEmail: "buyer@example.test", customerPhone: "55683677",
+        customerName: "Test buyer", customerEmail: "buyer@example.test", customerPhone: "50000001",
         country: "Kuwait", governorate: "Capital", area, block: "1", street: "Test Street", building,
       }));
       renderCheckout();
@@ -262,10 +308,19 @@ describe("Checkout cart summary & atomic RPC contract", () => {
       customer: expect.objectContaining({
         country: "Bahrain", governorate: "Capital", city: "Capital", area: "Manama", building: "",
       }),
+      expectedQuote: {
+        subtotalFils: 20000,
+        discountFils: 0,
+        totalFils: 20000,
+        deliverySpeed: "next_day",
+        deliveryFeeFils: 0,
+        shippingPolicy: DEFAULT_SHIPPING_POLICY,
+        shippingArea: "Manama",
+      },
     })));
   });
 
-  it("blocks zero-total online checkout when coupon covers 100%", () => {
+  it("blocks zero-total online checkout when coupon covers 100%", async () => {
     const showError = vi.spyOn(toast, "error").mockImplementation(() => undefined);
     try {
       sessionStorage.setItem("curemed.appliedCoupon", JSON.stringify({
@@ -283,7 +338,7 @@ describe("Checkout cart summary & atomic RPC contract", () => {
       fireEvent.submit(payButton.closest("form")!);
       expect(mocks.createOrder).not.toHaveBeenCalled();
       expect(mocks.createMyFatoorahPayment).not.toHaveBeenCalled();
-      expect(showError).toHaveBeenCalled();
+      await waitFor(() => expect(showError).toHaveBeenCalled());
     } finally {
       showError.mockRestore();
     }
@@ -314,6 +369,8 @@ describe("Checkout cart summary & atomic RPC contract", () => {
         paymentStatus: "pending_payment",
         subtotalFils: 20000,
         discountFils: 0,
+        deliverySpeed: "next_day",
+        deliveryFeeFils: 0,
         totalFils: 20000,
       });
     });
@@ -348,6 +405,8 @@ describe("Checkout cart summary & atomic RPC contract", () => {
       paymentStatus: "pending_payment",
       subtotalFils: 20000,
       discountFils: 0,
+      deliverySpeed: "next_day",
+      deliveryFeeFils: 0,
       totalFils: 20000,
     });
 
@@ -453,6 +512,8 @@ describe("Checkout cart summary & atomic RPC contract", () => {
         paymentStatus: "pending_payment",
         subtotalFils: 20000,
         discountFils: 0,
+        deliverySpeed: "next_day",
+        deliveryFeeFils: 0,
         totalFils: 20000,
       });
     });
@@ -578,7 +639,7 @@ describe("Selectable checkout designs", () => {
       fireEvent.change(container.querySelector("#checkout-" + field)!, { target: { value } });
     fill("fullName", "Test buyer");
     fill("email", "buyer@example.test");
-    fill("phone", "55683677");
+    fill("phone", "50000001");
     if (guided) next();
     fill("governorate", "Capital");
     fill("area", "Sharq");
@@ -611,6 +672,8 @@ describe("Selectable checkout designs", () => {
         paymentStatus: "pending_payment",
         subtotalFils: 20000,
         discountFils: 0,
+        deliverySpeed: "next_day",
+        deliveryFeeFils: 0,
         totalFils: 20000,
       });
     });
@@ -619,10 +682,18 @@ describe("Selectable checkout designs", () => {
     expect(mocks.createMyFatoorahPayment).toHaveBeenCalledWith(ORDER_ID, null, expect.any(String));
     expect(mocks.createOrder).toHaveBeenCalledWith(expect.objectContaining({
       customer: expect.objectContaining({
-        phone: "+96555683677", city: "Sharq", area: "Sharq", building: "12",
+        phone: "+96550000001", city: "Sharq", area: "Sharq", building: "12",
       }),
       items: [{ productId: CART_ITEM.productId, quantity: 2 }],
-      expectedQuote: { subtotalFils: 20000, discountFils: 0, totalFils: 20000 },
+      expectedQuote: {
+        subtotalFils: 20000,
+        discountFils: 0,
+        totalFils: 20000,
+        deliverySpeed: "next_day",
+        deliveryFeeFils: 0,
+        shippingPolicy: DEFAULT_SHIPPING_POLICY,
+        shippingArea: "Sharq",
+      },
     }));
   });
 });
