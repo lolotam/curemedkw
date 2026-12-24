@@ -254,19 +254,20 @@ BEGIN
     END IF;
   END LOOP;
 
-  -- 8d2. Strict check_violation (SQLSTATE 23514) for non-finite money values (NaN/Infinity)
-  --      on both v2 and legacy v1 orders rows (R3-02).
+  -- 8d2. Strict SQLSTATE assertions for non-finite money values (NaN -> 23514 check_violation,
+  --      Infinity -> 22003 numeric_value_out_of_range from numeric(10,3)) on both v2 and legacy
+  --      v1 orders rows (R3-02).
   DECLARE
     v_case record;
     v_valid_v2_snap jsonb := '{"version":1,"policy":{"mode":"paid","freeThresholdKwd":0,"sameDayEnabled":false,"sameDayCutoffTime":"13:00","sameDayDays":[0,1,2,3,4,5,6]},"area":"Sharq","far":false,"acceptedAt":"2026-12-23T09:30:00.000000Z"}'::jsonb;
   BEGIN
     FOR v_case IN
       SELECT * FROM (VALUES
-        ('v2-nan-sub-total', 'NaN'::numeric, 0.000::numeric, 'NaN'::numeric, 1.250::numeric, 'next_day'::text, v_valid_v2_snap),
-        ('v2-inf-sub-total', 'Infinity'::numeric, 0.000::numeric, 'Infinity'::numeric, 1.250::numeric, 'next_day'::text, v_valid_v2_snap),
-        ('v2-nan-discount', 10.000::numeric, 'NaN'::numeric, 'NaN'::numeric, 1.250::numeric, 'next_day'::text, v_valid_v2_snap),
-        ('v1-nan-sub-total', 'NaN'::numeric, 0.000::numeric, 'NaN'::numeric, 0.000::numeric, NULL::text, NULL::jsonb)
-      ) AS t(label, sub, disc, tot, fee, speed, snap)
+        ('v2-nan-sub-total', '23514'::text, 'NaN'::numeric, 0.000::numeric, 'NaN'::numeric, 1.250::numeric, 'next_day'::text, v_valid_v2_snap),
+        ('v2-inf-sub-total', '22003'::text, 'Infinity'::numeric, 0.000::numeric, 'Infinity'::numeric, 1.250::numeric, 'next_day'::text, v_valid_v2_snap),
+        ('v2-nan-discount', '23514'::text, 10.000::numeric, 'NaN'::numeric, 'NaN'::numeric, 1.250::numeric, 'next_day'::text, v_valid_v2_snap),
+        ('v1-nan-sub-total', '23514'::text, 'NaN'::numeric, 0.000::numeric, 'NaN'::numeric, 0.000::numeric, NULL::text, NULL::jsonb)
+      ) AS t(label, expected_state, sub, disc, tot, fee, speed, snap)
     LOOP
       v_rejected := false;
       BEGIN
@@ -279,9 +280,9 @@ BEGIN
           'Kuwait', 'Capital', 'Sharq', 'Sharq',
           v_case.sub, v_case.disc, v_case.tot, v_case.fee, v_case.speed, v_case.snap
         );
-      EXCEPTION WHEN check_violation THEN
-        IF SQLSTATE IS DISTINCT FROM '23514' THEN
-          RAISE EXCEPTION 'expected_23514_for_%_got_%', v_case.label, SQLSTATE;
+      EXCEPTION WHEN check_violation OR numeric_value_out_of_range THEN
+        IF SQLSTATE IS DISTINCT FROM v_case.expected_state THEN
+          RAISE EXCEPTION 'expected_%_for_%_got_%', v_case.expected_state, v_case.label, SQLSTATE;
         END IF;
         v_rejected := true;
       END;
