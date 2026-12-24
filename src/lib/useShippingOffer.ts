@@ -16,7 +16,7 @@
 // as a price.
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { useQuery, type QueryClient } from "@tanstack/react-query";
+import { useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
 import { fetchShippingOffer } from "./db";
 import { DEFAULT_SHIPPING_POLICY, type ShippingPolicy } from "./shippingPolicy";
 import { kuwaitClock, shippingEligibility, type ShippingEligibility } from "./shippingQuote";
@@ -135,9 +135,21 @@ function msToCutoff(now: Date, cutoff: string): number {
 
 export function useShippingOffer(options: UseShippingOfferOptions = {}): ShippingOfferState {
   const enabled = options.enabled ?? true;
+  const queryClient = useQueryClient();
   const query = useQuery({
     queryKey: SHIPPING_OFFER_QUERY_KEY,
-    queryFn: fetchAnchoredShippingOffer,
+    // An answer that was already overtaken by a newer snapshot never wins:
+    // an in-flight read that lands after `applyShippingOfferSnapshot` with an
+    // older server instant is dropped here, so the cache can only move
+    // forward in server time.
+    queryFn: async () => {
+      const fetched = await fetchAnchoredShippingOffer();
+      const existing = anchorFromData(queryClient.getQueryData(SHIPPING_OFFER_QUERY_KEY), 0);
+      if (existing && fetched.serverMs < existing.serverMs) {
+        return existing;
+      }
+      return fetched;
+    },
     enabled,
     staleTime: 30_000,
     refetchOnWindowFocus: true,
@@ -259,8 +271,10 @@ export function useShippingOffer(options: UseShippingOfferOptions = {}): Shippin
  * monotonic clock at the moment it is applied. Used when the server says the
  * offer the shopper was looking at has changed (`quote_changed`): the
  * replacement is exactly what the server sent, and its deadlines run from
- * the moment it arrived. Returns false — and touches nothing — when the
- * instant the server sent cannot be parsed.
+ * the moment it arrived. The reads in flight are cancelled first, and the
+ * write itself is monotonic in server time: an older cached instant survives
+ * the write untouched, so the offer can never regress. Returns false — and
+ * touches nothing — when the instant the server sent cannot be parsed.
  */
 export function applyShippingOfferSnapshot(
   queryClient: QueryClient,
@@ -269,11 +283,11 @@ export function applyShippingOfferSnapshot(
 ): boolean {
   const serverMs = Date.parse(serverTime);
   if (!Number.isFinite(serverMs)) return false;
-  queryClient.setQueryData(SHIPPING_OFFER_QUERY_KEY, {
-    shippingPolicy,
-    serverTime,
-    serverMs,
-    receivedPerfMs: performance.now(),
+  void queryClient.cancelQueries?.({ queryKey: SHIPPING_OFFER_QUERY_KEY });
+  queryClient.setQueryData(SHIPPING_OFFER_QUERY_KEY, (prev: unknown) => {
+    const existing = anchorFromData(prev, 0);
+    if (existing && serverMs < existing.serverMs) return existing;
+    return { shippingPolicy, serverTime, serverMs, receivedPerfMs: performance.now() };
   });
   return true;
 }

@@ -2194,37 +2194,86 @@ export interface CheckoutConfirmation {
   items: CheckoutConfirmationItem[];
 }
 
+/**
+ * The confirmation read, fail closed. A payload that misses any required
+ * field, carries a wrong type, or does not add up — the discount over the
+ * subtotal, the speed against a non-zero fee, one bad item line — is no
+ * confirmation at all and answers null: a caller never renders a half-read
+ * order or pays for a silent zero. Only a complete, internally consistent
+ * payload becomes a `CheckoutConfirmation`.
+ */
 function toCheckoutConfirmation(row: unknown): CheckoutConfirmation | null {
-  if (!isRecord(row) || typeof row.order_id !== "string") return null;
-  const items = Array.isArray(row.items) ? row.items : [];
+  if (!isRecord(row)) return null;
+  const orderId = recordText(row.order_id);
+  const orderNumber = recordText(row.order_number);
+  const paymentStatus = recordText(row.payment_status);
+  const orderStatus = recordText(row.order_status);
+  const currency = recordText(row.currency);
+  if (!orderId || !orderNumber || !paymentStatus || !orderStatus || !currency) return null;
+  if (row.payment_method !== "cod" && row.payment_method !== "online") return null;
+  const subtotalFils = recordStrictFils(row.subtotal_millis);
+  const discountFils = recordStrictFils(row.discount_millis);
+  const totalFils = recordStrictFils(row.total_millis);
+  const deliveryFeeFils = recordStrictFils(row.delivery_fee_millis);
+  if (
+    subtotalFils === undefined || discountFils === undefined
+    || totalFils === undefined || deliveryFeeFils === undefined
+  ) {
+    return null;
+  }
+  if (discountFils > subtotalFils) return null;
+  if (subtotalFils - discountFils + deliveryFeeFils !== totalFils) return null;
+  if (
+    row.delivery_speed !== null && row.delivery_speed !== undefined
+    && row.delivery_speed !== "next_day" && row.delivery_speed !== "same_day"
+  ) {
+    return null;
+  }
+  const deliverySpeed =
+    row.delivery_speed === "same_day" ? "same_day" : row.delivery_speed === "next_day" ? "next_day" : null;
+  // A legacy order (no speed) was never priced for delivery: a fee beside a
+  // null speed is corrupt state, not a chargeable order.
+  if (deliverySpeed === null && deliveryFeeFils !== 0) return null;
+  if (row.shipping_far !== undefined && typeof row.shipping_far !== "boolean") return null;
+  if (!Array.isArray(row.items)) return null;
+  const items: CheckoutConfirmationItem[] = [];
+  for (const entry of row.items) {
+    if (!isRecord(entry)) return null;
+    const quantity = recordStrictFils(entry.quantity);
+    const unitPriceFils = recordStrictFils(entry.unit_price_millis);
+    const lineTotalFils = recordStrictFils(entry.line_total_millis);
+    if (quantity === undefined || quantity <= 0) return null;
+    if (unitPriceFils === undefined || lineTotalFils === undefined) return null;
+    if (typeof entry.name !== "string" || typeof entry.brand !== "string") return null;
+    items.push({
+      productId: recordText(entry.product_id) ?? null,
+      name: entry.name,
+      image: String(entry.image ?? ""),
+      brand: entry.brand,
+      quantity,
+      unitPriceFils,
+      lineTotalFils,
+    });
+  }
   return {
-    orderId: row.order_id,
-    orderNumber: String(row.order_number ?? ""),
-    paymentStatus: String(row.payment_status ?? "") as PaymentStatus,
-    orderStatus: String(row.order_status ?? "") as OrderStatus,
-    paymentMethod: row.payment_method === "cod" ? "cod" : "online",
+    orderId,
+    orderNumber,
+    paymentStatus: paymentStatus as PaymentStatus,
+    orderStatus: orderStatus as OrderStatus,
+    paymentMethod: row.payment_method,
     paymentOnlineMethod: recordText(row.payment_online_method) ?? null,
-    currency: String(row.currency ?? "KWD"),
-    subtotalFils: recordFils(row.subtotal_millis),
-    discountFils: recordFils(row.discount_millis),
-    totalFils: recordFils(row.total_millis),
+    currency,
+    subtotalFils,
+    discountFils,
+    totalFils,
     couponCode: recordText(row.coupon_code) ?? null,
     language: row.language === "ar" ? "ar" : "en",
     createdAt: String(row.created_at ?? ""),
     paidAt: recordText(row.paid_at) ?? null,
-    deliverySpeed:
-      row.delivery_speed === "same_day" ? "same_day" : row.delivery_speed === "next_day" ? "next_day" : null,
-    deliveryFeeFils: recordFils(row.delivery_fee_millis),
+    deliverySpeed,
+    deliveryFeeFils,
     shippingFar: row.shipping_far === true,
-    items: items.filter(isRecord).map((i) => ({
-      productId: recordText(i.product_id) ?? null,
-      name: String(i.name ?? ""),
-      image: String(i.image ?? ""),
-      brand: String(i.brand ?? ""),
-      quantity: recordFils(i.quantity),
-      unitPriceFils: recordFils(i.unit_price_millis),
-      lineTotalFils: recordFils(i.line_total_millis),
-    })),
+    items,
   };
 }
 

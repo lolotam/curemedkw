@@ -185,6 +185,26 @@ const RETRYABLE_PAYMENT_STATUSES = new Set([
   "payment_cancelled",
   "payment_expired",
 ]);
+
+/**
+ * The money a resumable order must carry: a currency, complete integer fils
+ * amounts that add up, and a fee that agrees with the speed — a legacy order
+ * with no speed never carries a fee. A confirmation that misses any of this
+ * is not a payable order, and a zero total can never be paid, so the panel
+ * and the resume action stay closed.
+ */
+function isValidResumableMoney(order: CheckoutConfirmation): boolean {
+  if (typeof order.currency !== "string" || order.currency.length === 0) return false;
+  if (!Number.isInteger(order.subtotalFils) || order.subtotalFils < 0) return false;
+  if (!Number.isInteger(order.discountFils) || order.discountFils < 0 || order.discountFils > order.subtotalFils) {
+    return false;
+  }
+  if (!Number.isInteger(order.deliveryFeeFils) || order.deliveryFeeFils < 0) return false;
+  if (!Number.isInteger(order.totalFils) || order.totalFils <= 0) return false;
+  if (order.subtotalFils - order.discountFils + order.deliveryFeeFils !== order.totalFils) return false;
+  if (order.deliverySpeed === null) return order.deliveryFeeFils === 0;
+  return order.deliverySpeed === "next_day" || order.deliverySpeed === "same_day";
+}
 /**
  * The server refused the delivery offer: the closing time passed, Same Day is
  * not on offer, or the policy changed. The refused offer is dropped and the
@@ -541,6 +561,9 @@ export default function Checkout() {
     if (read.orderStatus === "cancelled") return null;
     if (read.paymentMethod !== "online") return null;
     if (!RETRYABLE_PAYMENT_STATUSES.has(read.paymentStatus)) return null;
+    // A malformed or zero-total confirmation is no resumable order: it never
+    // renders, so no "KD 0.000" and no enabled resume button can appear.
+    if (!isValidResumableMoney(read)) return null;
     return read;
   }, [confirmation.data, resumableOrderId]);
   // Whether the frozen order's own lines may be shown and its amount paid:
@@ -680,9 +703,11 @@ export default function Checkout() {
   }, [awaitingOfferRefresh, offer]);
 
   // The quote-change snapshot is a stand-in, never a survivor: the first read
-  // that lands with a different server time or a different policy replaces it
-  // outright, without waiting for any flag — so an older snapshot can never
-  // talk over a newer read. A failed read closes the offer entirely.
+  // that is strictly newer than it — or that lands at the same instant with a
+  // different policy — replaces it outright, without waiting for any flag. A
+  // read that is older than the snapshot can never clear it: a slow in-flight
+  // answer must not talk a newer snapshot down. A failed read closes the
+  // offer entirely.
   useEffect(() => {
     if (!serverOfferOverride || !overrideBase) return;
     if (offer?.isError === true) {
@@ -692,7 +717,13 @@ export default function Checkout() {
     }
     const currentServerTime = offer?.serverTime ?? null;
     const currentPolicyKey = offer?.policy ? JSON.stringify(offer.policy) : null;
-    if (currentServerTime !== overrideBase.serverTime || currentPolicyKey !== overrideBase.policyKey) {
+    const currentServerMs = currentServerTime ? Date.parse(currentServerTime) : Number.NaN;
+    const isNewerThanOverride = Number.isFinite(currentServerMs) && currentServerMs > serverOfferOverride.serverMs;
+    const isSameInstantDifferentPolicy = Number.isFinite(currentServerMs)
+      && currentServerMs === serverOfferOverride.serverMs
+      && currentServerTime !== overrideBase.serverTime
+      && currentPolicyKey !== overrideBase.policyKey;
+    if (isNewerThanOverride || isSameInstantDifferentPolicy) {
       setServerOfferOverride(null);
       setOverrideBase(null);
     }
@@ -772,16 +803,33 @@ export default function Checkout() {
         serverMs: Date.parse(result.serverTime),
         receivedPerfMs: performance.now(),
       };
-      setServerOfferOverride(snapshot);
-      setOverrideBase({
-        serverTime: offer?.serverTime ?? null,
-        policyKey: offer?.policy ? JSON.stringify(offer.policy) : null,
-      });
-      queryClient?.setQueryData(SHIPPING_OFFER_CACHE_KEY, {
-        shippingPolicy: result.shippingPolicy,
-        serverTime: result.serverTime,
-        serverMs: snapshot.serverMs,
-        receivedPerfMs: snapshot.receivedPerfMs,
+      // The snapshot takes over only when it is not older than the offer on
+      // the screen: a cached read that already carries a newer instant is
+      // never regressed by the quote change.
+      const currentOfferMs = offer?.serverTime ? Date.parse(offer.serverTime) : Number.NaN;
+      if (!Number.isFinite(currentOfferMs) || currentOfferMs <= snapshot.serverMs) {
+        setServerOfferOverride(snapshot);
+        setOverrideBase({
+          serverTime: offer?.serverTime ?? null,
+          policyKey: offer?.policy ? JSON.stringify(offer.policy) : null,
+        });
+      }
+      // The cache write cancels the reads still in flight and is monotonic in
+      // server time: an older answer that lands after this write is dropped
+      // by the updater, so the cached offer only moves forward.
+      void queryClient?.cancelQueries?.({ queryKey: SHIPPING_OFFER_CACHE_KEY });
+      queryClient?.setQueryData(SHIPPING_OFFER_CACHE_KEY, (prev: unknown) => {
+        const prevMs =
+          typeof prev === "object" && prev !== null && typeof (prev as { serverTime?: unknown }).serverTime === "string"
+            ? Date.parse((prev as { serverTime: string }).serverTime)
+            : Number.NaN;
+        if (Number.isFinite(prevMs) && snapshot.serverMs < prevMs) return prev;
+        return {
+          shippingPolicy: result.shippingPolicy,
+          serverTime: result.serverTime,
+          serverMs: snapshot.serverMs,
+          receivedPerfMs: snapshot.receivedPerfMs,
+        };
       });
       setAwaitingOfferRefresh(false);
       if (result.deliverySpeed === "next_day") setSpeed("next_day");
@@ -867,8 +915,12 @@ export default function Checkout() {
 
   // Continues a frozen order: the same order, the same amount, the same
   // items. The status is checked again on the server before anything is paid,
-  // and the basket that goes with it is the confirmed one, never the live cart.
-  const resumePayment = async (orderId: string) => {
+  // and the basket that goes with it is the confirmed one, never the live
+  // cart. The amounts shown on the panel are the authority: a fresh read that
+  // disagrees with any of them refuses the resume instead of paying a total
+  // the shopper never saw.
+  const resumePayment = async (displayed: CheckoutConfirmation) => {
+    const orderId = displayed.orderId;
     // A gate that cannot be read, or prices that may not be shown, is not an
     // open shop: the frozen order keeps waiting.
     if (gatesPending || gatesFailed || !canCheckout
@@ -887,7 +939,23 @@ export default function Checkout() {
       read = null;
     }
     if (!read || read.orderId !== orderId || read.orderStatus === "cancelled"
-      || read.paymentMethod !== "online" || !RETRYABLE_PAYMENT_STATUSES.has(read.paymentStatus)) {
+      || read.paymentMethod !== "online" || !RETRYABLE_PAYMENT_STATUSES.has(read.paymentStatus)
+      || !isValidResumableMoney(read)) {
+      setResumableOrderId(null);
+      toast.error(t("shipping.checkout.resumeFailed"));
+      return;
+    }
+    // The frozen facts stand: the fresh read must carry exactly the amounts,
+    // speed, destination class and currency the panel showed, or nothing is
+    // paid and the frozen order is stood down.
+    const unchanged = read.totalFils === displayed.totalFils
+      && read.subtotalFils === displayed.subtotalFils
+      && read.discountFils === displayed.discountFils
+      && read.deliveryFeeFils === displayed.deliveryFeeFils
+      && read.deliverySpeed === displayed.deliverySpeed
+      && read.shippingFar === displayed.shippingFar
+      && read.currency === displayed.currency;
+    if (!unchanged) {
       setResumableOrderId(null);
       toast.error(t("shipping.checkout.resumeFailed"));
       return;
@@ -974,7 +1042,7 @@ export default function Checkout() {
           if (resumeDisabled || !resumableOrder) return;
           submitLock.current = true;
           setSubmitting(true);
-          void resumePayment(resumableOrder.orderId).finally(() => {
+          void resumePayment(resumableOrder).finally(() => {
             submitLock.current = false;
             setSubmitting(false);
           });
@@ -1157,9 +1225,12 @@ export default function Checkout() {
           return;
         }
         // The key was closed, expired, or issued to another request. That call
-        // ordered nothing, so one retry with a fresh key is safe.
+        // ordered nothing, so one retry with a fresh key is safe. The
+        // confirmed offer travels with the renewed key too: the retry stays a
+        // v2 request quoting the offer the shopper confirmed, never a v1 one.
         if (STALE_KEY_CODES.has(code) && attempt === 0) {
-          session = renewCheckoutSession(fingerprint, customerId);
+          const renewed = renewCheckoutSession(fingerprint, customerId);
+          session = expectation ? rememberShippingExpectation(renewed, expectation) : renewed;
           continue;
         }
         // The delivery offer was refused: the closing time passed, Same Day is

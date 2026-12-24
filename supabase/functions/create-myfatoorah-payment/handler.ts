@@ -108,15 +108,18 @@ export function readCreatedPayment(data: unknown): CreatePaymentData {
 }
 
 /**
- * Exact money comparison in KWD without silent rounding: the candidate must
- * be a finite number that lands on the expected amount's whole fils — so
- * `21.2504` against `21.250` is refused, not rounded into agreement.
+ * Exact money comparison in KWD with zero tolerance: the expected amount
+ * must land exactly on its own whole-fils rounding in IEEE-754 terms, and
+ * the candidate must then equal it outright — so `21.2504` and even
+ * `21.2500000005` against `21.250` are refused, never drifted into
+ * agreement.
  */
 function exactKwdMatches(candidate: unknown, expectedKwd: number): boolean {
   if (typeof candidate !== "number" || !Number.isFinite(candidate)) return false;
+  if (!Number.isFinite(expectedKwd)) return false;
   const expectedFils = Math.round(expectedKwd * 1000);
-  if (Math.abs(expectedKwd * 1000 - expectedFils) > 1e-6) return false;
-  return Math.abs(candidate * 1000 - expectedFils) < 1e-6;
+  if (expectedFils / 1000 !== expectedKwd) return false;
+  return candidate === expectedKwd;
 }
 
 /**
@@ -386,22 +389,13 @@ export async function handleCreatePayment(
         if (typeof claim.payment_url !== "string" || !claim.payment_url) throw new Error("payment_claim_invalid");
         // The stored attempt must charge exactly the order this request read:
         // the amount and the currency the claim returned are verified on their
-        // own, and its stored body — returned on this path too — must match as
-        // well. Any absence or mismatch refuses the link: no payment URL
-        // leaves and no new invoice is opened instead.
-        if (!exactKwdMatches(claim.amount, amount) || claim.currency !== currency) {
-          console.error(`create-myfatoorah-payment: checkout_amount_mismatch order=${order_id}`);
-          return jsonError(
-            req,
-            "checkout_amount_mismatch",
-            RPC_REFUSALS.checkout_amount_mismatch.message,
-            RPC_REFUSALS.checkout_amount_mismatch.status,
-          );
-        }
+        // own, and its stored body — always present on this path — must match
+        // too. A missing, null or mismatched body refuses the link outright:
+        // no payment URL leaves and no new invoice is opened instead.
         if (
-          claim.request_payload !== undefined
-          && claim.request_payload !== null
-          && !claimPayloadMatchesOrder(claim.request_payload, order_id, amount, currency)
+          !exactKwdMatches(claim.amount, amount)
+          || claim.currency !== currency
+          || !claimPayloadMatchesOrder(claim.request_payload, order_id, amount, currency)
         ) {
           console.error(`create-myfatoorah-payment: checkout_amount_mismatch order=${order_id}`);
           return jsonError(

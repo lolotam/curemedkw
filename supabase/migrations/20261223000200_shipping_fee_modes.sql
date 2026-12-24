@@ -95,12 +95,13 @@ $do$;
 -- function. A jsonb object cannot carry a duplicate key, so key-set presence
 -- (?&) plus the empty difference (-) pins each object to exactly its five
 -- keys.
+--
+-- The one canonical expression is held in `v_check_expr`, so the constraint
+-- this migration adds and the reference it is verified against can never
+-- drift apart.
 DO $do$
-BEGIN
-  IF NOT EXISTS (SELECT 1 FROM pg_catalog.pg_constraint
-    WHERE conname='orders_shipping_shape_check' AND conrelid='public.orders'::regclass) THEN
-    ALTER TABLE public.orders ADD CONSTRAINT orders_shipping_shape_check CHECK (
-      (
+DECLARE
+  v_check_expr text := $chk$(
         delivery_fee IS NOT NULL
         AND delivery_fee = 0
         AND delivery_speed IS NULL
@@ -145,14 +146,15 @@ BEGIN
         AND jsonb_typeof(shipping_policy_snapshot->'policy'->'sameDayCutoffTime') = 'string'
         AND shipping_policy_snapshot->'policy'->>'sameDayCutoffTime' ~ '^(?:[01][0-9]|2[0-3]):[0-5][0-9]$'
         AND jsonb_typeof(shipping_policy_snapshot->'policy'->'sameDayDays') = 'array'
-        -- The days: the exact text form jsonb prints arrays in, single-digit
-        -- integers 0..6, and no digit repeated — the lookahead scans from the
-        -- start and refuses any digit that appears a second time (spelled per
-        -- digit: PostgreSQL regex has no back references inside a lookahead),
-        -- so the days are distinct.
-        AND ((shipping_policy_snapshot->'policy'->'sameDayDays')::text = '[]'
-          OR (shipping_policy_snapshot->'policy'->'sameDayDays')::text
-            ~ '^(?!(?:.*0.*0|.*1.*1|.*2.*2|.*3.*3|.*4.*4|.*5.*5|.*6.*6))\[(?:[0-6])(?:, [0-6])*\]$')
+        -- The days: the exact text form jsonb prints arrays in, and one regex
+        -- that is a bijection with the sorted subsets of 0..6 — each digit
+        -- appears at most once, in strictly ascending order, and each is
+        -- followed only by the end of the array or by a strictly larger
+        -- digit. Unsorted [6,0] and [0,2,1], a repeated [1,1] and a
+        -- multi-digit [12] are all refused, while every one of the 128
+        -- sorted subsets — [] included — passes.
+        AND (shipping_policy_snapshot->'policy'->'sameDayDays')::text
+          ~ '^\[(0(?:(?=\])|, (?=[1-6])))?(1(?:(?=\])|, (?=[2-6])))?(2(?:(?=\])|, (?=[3-6])))?(3(?:(?=\])|, (?=[4-6])))?(4(?:(?=\])|, (?=[5-6])))?(5(?:(?=\])|, (?=6)))?(6(?=\]))?\]$'
         AND jsonb_typeof(shipping_policy_snapshot->'area') = 'string'
         AND length(btrim(shipping_policy_snapshot->>'area'))>0
         AND jsonb_typeof(shipping_policy_snapshot->'far') = 'boolean'
@@ -187,29 +189,37 @@ BEGIN
         AND discount_amount <= subtotal
         AND total = round(subtotal - discount_amount + delivery_fee,3)
         AND total > 0
-      )
-    ) NOT VALID;
+      )$chk$;
+  v_ref_table text; v_expected_def text; v_existing_def text;
+BEGIN
+  IF NOT EXISTS (SELECT 1 FROM pg_catalog.pg_constraint
+    WHERE conname='orders_shipping_shape_check' AND conrelid='public.orders'::regclass) THEN
+    EXECUTE format('ALTER TABLE public.orders ADD CONSTRAINT orders_shipping_shape_check CHECK (%s) NOT VALID', v_check_expr);
   END IF;
-  -- A constraint left over from an earlier shape of this file is refused: the
-  -- tightened one is the only compatible definition. The text of the existing
-  -- definition must carry the complete money conditions and the two markers
-  -- only the tightened shape has — the February leap branch (THEN 29, ELSE 28)
-  -- and the strict single-digit day range (\[0-6\]) — so a lookalike that
-  -- merely mentions acceptedAt is never accepted. The probes are single
-  -- tokens on purpose: the deparsed text wraps long expressions across lines.
-  IF EXISTS (SELECT 1 FROM pg_catalog.pg_constraint
-    WHERE conname='orders_shipping_shape_check' AND conrelid='public.orders'::regclass
-      AND NOT (
-           pg_get_constraintdef(oid) LIKE '%delivery_fee%'
-       AND pg_get_constraintdef(oid) LIKE '%delivery_speed%'
-       AND pg_get_constraintdef(oid) LIKE '%subtotal%'
-       AND pg_get_constraintdef(oid) LIKE '%discount_amount%'
-       AND pg_get_constraintdef(oid) LIKE '%total%'
-       AND pg_get_constraintdef(oid) LIKE '%acceptedAt%'
-       AND pg_get_constraintdef(oid) LIKE '%THEN 29%'
-       AND pg_get_constraintdef(oid) LIKE '%ELSE 28%'
-       AND pg_get_constraintdef(oid) LIKE '%\[0-6\]%'
-      )) THEN
+  -- A constraint left over from an earlier shape of this file is refused:
+  -- the tightened one is the only compatible definition. PostgreSQL's own
+  -- deparse of the same expression is the reference: the expression is added
+  -- to a uniquely named temp table that the commit clears on its own, and
+  -- the two deparsed definitions must be byte-identical. A lookalike that
+  -- merely mentions acceptedAt, or that kept an older day rule, never
+  -- matches the full text.
+  v_ref_table := '_shipping_shape_ref_' || substr(md5(clock_timestamp()::text || pg_backend_pid()::text || random()::text), 1, 16);
+  EXECUTE format(
+    'CREATE TEMP TABLE %I ON COMMIT DROP AS SELECT delivery_fee, delivery_speed, shipping_policy_snapshot, subtotal, discount_amount, total FROM public.orders WITH NO DATA',
+    v_ref_table
+  );
+  EXECUTE format(
+    'ALTER TABLE pg_temp.%I ADD CONSTRAINT orders_shipping_shape_check CHECK (%s) NOT VALID',
+    v_ref_table,
+    v_check_expr
+  );
+  SELECT regexp_replace(pg_get_constraintdef(oid), ' NOT VALID$', '') INTO v_expected_def
+    FROM pg_catalog.pg_constraint
+    WHERE conname = 'orders_shipping_shape_check' AND conrelid = format('pg_temp.%I', v_ref_table)::regclass;
+  SELECT regexp_replace(pg_get_constraintdef(oid), ' NOT VALID$', '') INTO v_existing_def
+    FROM pg_catalog.pg_constraint
+    WHERE conname = 'orders_shipping_shape_check' AND conrelid = 'public.orders'::regclass;
+  IF v_existing_def IS DISTINCT FROM v_expected_def THEN
     RAISE EXCEPTION 'shipping_fee_modes: incompatible existing orders_shipping_shape_check';
   END IF;
 END
