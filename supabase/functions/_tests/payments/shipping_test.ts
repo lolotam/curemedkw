@@ -150,6 +150,9 @@ Deno.test("handleCreatePayment succeeds on matching ready URL and matching repla
       payment_url: "https://pay.test/ready-1",
       amount: 21.25,
       currency: "KWD",
+      request_payload: {
+        Order: { Amount: 21.25, Currency: "KWD", ExternalIdentifier: ORDER_ID },
+      },
     },
   });
   const readyRes = await handleCreatePayment(makePaymentReq(), {
@@ -213,6 +216,10 @@ Deno.test("handleCreatePayment rejects mismatched stored Order.Amount/Currency/E
     {
       name: "sub-fils amount drift",
       payload: { Order: { Amount: 21.2504, Currency: "KWD", ExternalIdentifier: ORDER_ID } },
+    },
+    {
+      name: "sub-ppb amount drift (21.2500000005)",
+      payload: { Order: { Amount: 21.2500000005, Currency: "KWD", ExternalIdentifier: ORDER_ID } },
     },
   ];
 
@@ -282,6 +289,49 @@ Deno.test("handleCreatePayment rejects ready claims with missing or mismatched a
         request_payload: { Order: { Amount: 21.2504, Currency: "KWD", ExternalIdentifier: ORDER_ID } },
       },
     },
+    {
+      name: "ready omitted request_payload",
+      claim: {
+        state: "ready",
+        invoice_id: "inv-ready-bad-5",
+        payment_url: "https://pay.test/ready-bad-5",
+        amount: 21.25,
+        currency: "KWD",
+      },
+    },
+    {
+      name: "ready null request_payload",
+      claim: {
+        state: "ready",
+        invoice_id: "inv-ready-bad-6",
+        payment_url: "https://pay.test/ready-bad-6",
+        amount: 21.25,
+        currency: "KWD",
+        request_payload: null,
+      },
+    },
+    {
+      name: "ready drifted amount 21.2500000005",
+      claim: {
+        state: "ready",
+        invoice_id: "inv-ready-bad-7",
+        payment_url: "https://pay.test/ready-bad-7",
+        amount: 21.2500000005,
+        currency: "KWD",
+        request_payload: { Order: { Amount: 21.2500000005, Currency: "KWD", ExternalIdentifier: ORDER_ID } },
+      },
+    },
+    {
+      name: "ready drifted request_payload Order.Amount 21.2500000005",
+      claim: {
+        state: "ready",
+        invoice_id: "inv-ready-bad-8",
+        payment_url: "https://pay.test/ready-bad-8",
+        amount: 21.25,
+        currency: "KWD",
+        request_payload: { Order: { Amount: 21.2500000005, Currency: "KWD", ExternalIdentifier: ORDER_ID } },
+      },
+    },
   ];
 
   for (const tc of readyCases) {
@@ -300,6 +350,7 @@ Deno.test("handleCreatePayment rejects ready claims with missing or mismatched a
     assertEquals(res.status, 400, tc.name);
     const json = await res.json();
     assertEquals(json.error?.code, "checkout_amount_mismatch", tc.name);
+    assertEquals(json.payment_url, undefined, tc.name);
     assertEquals(providerCalled, false, tc.name);
   }
 }));

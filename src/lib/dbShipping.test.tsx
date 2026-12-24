@@ -189,6 +189,12 @@ describe("db shipping adapters (T010)", () => {
     });
     await waitFor(() => expect(first.result.current.serverTime).toBe("2026-12-23T09:58:00.000Z"));
     expect(setTimeoutSpy.mock.calls.length).toBeGreaterThan(callsAfterFirst);
+    const newDelays = setTimeoutSpy.mock.calls
+      .slice(callsAfterFirst)
+      .map((call) => Number(call[1]))
+      .filter((ms) => Number.isFinite(ms));
+    // 09:58:00Z = 12:58:00 Kuwait (2m before 13:00 cutoff) => ~121s delay, NOT stale ~601s.
+    expect(newDelays.some((ms) => ms >= 115_000 && ms <= 130_000)).toBe(true);
 
     // 3) Advance monotonic clock 30s and mount a second consumer reading the cache:
     //    elapsed time since receivedPerfMs must be preserved.
@@ -251,5 +257,132 @@ describe("db shipping adapters (T010)", () => {
       expect(caught).toBeInstanceOf(db.CheckoutOrderError);
       expect((caught as InstanceType<typeof db.CheckoutOrderError>).code).toBe("invalid_order_response");
     }
+  });
+
+  it("fetchCheckoutConfirmation fails closed on malformed or inconsistent RPC payloads (R3-04)", async () => {
+    const db = await import("./db");
+    const validItem = {
+      product_id: "22222222-2222-4222-8222-222222222222",
+      name: "Test product",
+      image: "/test.webp",
+      brand: "flexitol",
+      quantity: 2,
+      unit_price_millis: 10000,
+      line_total_millis: 20000,
+    };
+    const validRow = {
+      order_id: "33333333-3333-4333-8333-333333333333",
+      order_number: "CM-VALID-1",
+      payment_status: "pending_payment",
+      order_status: "pending",
+      payment_method: "online",
+      payment_online_method: null,
+      currency: "KWD",
+      subtotal_millis: 20000,
+      discount_millis: 0,
+      delivery_fee_millis: 1250,
+      total_millis: 21250,
+      coupon_code: null,
+      language: "en",
+      created_at: "2026-12-23T08:00:00Z",
+      paid_at: null,
+      delivery_speed: "next_day",
+      shipping_far: false,
+      items: [validItem],
+    };
+
+    // Valid complete payload parses cleanly.
+    rpc.mockResolvedValueOnce({ data: validRow, error: null });
+    const ok = await db.fetchCheckoutConfirmation(validRow.order_id, "guest-token");
+    expect(ok).not.toBeNull();
+    expect(ok?.totalFils).toBe(21250);
+    expect(ok?.subtotalFils).toBe(20000);
+    expect(ok?.discountFils).toBe(0);
+    expect(ok?.deliveryFeeFils).toBe(1250);
+
+    const invalidRows: Record<string, unknown>[] = [
+      // Missing total_millis
+      (() => {
+        const copy: Record<string, unknown> = { ...validRow };
+        delete copy.total_millis;
+        return copy;
+      })(),
+      // Missing payment_method
+      (() => {
+        const copy: Record<string, unknown> = { ...validRow };
+        delete copy.payment_method;
+        return copy;
+      })(),
+      // Invalid payment_method
+      { ...validRow, payment_method: "cash" },
+      // Corrupt non-object element in items
+      { ...validRow, items: [validItem, "corrupt"] },
+      // Arithmetic mismatch
+      { ...validRow, subtotal_millis: 20000, discount_millis: 0, delivery_fee_millis: 1250, total_millis: 20000 },
+      // Unknown delivery_speed
+      { ...validRow, delivery_speed: "rocket" },
+      // Legacy delivery_speed: null with non-zero delivery_fee_millis
+      { ...validRow, delivery_speed: null, delivery_fee_millis: 1250 },
+    ];
+
+    for (const row of invalidRows) {
+      rpc.mockResolvedValueOnce({ data: row, error: null });
+      const res = await db.fetchCheckoutConfirmation(validRow.order_id, "guest-token");
+      expect(res).toBeNull();
+    }
+  });
+
+  it("useShippingOffer and applyShippingOfferSnapshot enforce monotonic serverTime ordering (R3-05)", async () => {
+    const { useShippingOffer, applyShippingOfferSnapshot, SHIPPING_OFFER_QUERY_KEY } = await import("./useShippingOffer");
+    const deltaPolicy = {
+      ...DEFAULT_SHIPPING_POLICY,
+      mode: "free_above_threshold" as const,
+      freeThresholdKwd: 50,
+    };
+    const paidPolicy = {
+      ...DEFAULT_SHIPPING_POLICY,
+      mode: "paid" as const,
+    };
+
+    let resolveOlder!: (val: unknown) => void;
+    const olderPromise = new Promise((resolve) => {
+      resolveOlder = resolve;
+    });
+    rpc.mockReturnValueOnce(olderPromise);
+
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const { result } = renderHook(() => useShippingOffer(), { wrapper: wrapperWith(client) });
+
+    // Apply newer snapshot (08:05Z) while older RPC (08:02Z) is still in flight.
+    act(() => {
+      expect(applyShippingOfferSnapshot(client, deltaPolicy, "2026-12-23T08:05:00.000Z")).toBe(true);
+    });
+    await waitFor(() => expect(result.current.serverTime).toBe("2026-12-23T08:05:00.000Z"));
+    expect(result.current.policy).toEqual(deltaPolicy);
+
+    // Resolve the in-flight older RPC (08:02Z, paid) -> MUST NOT regress cache or hook.
+    await act(async () => {
+      resolveOlder({
+        data: { shipping_policy: paidPolicy, server_time: "2026-12-23T08:02:00.000Z" },
+        error: null,
+      });
+      await olderPromise;
+    });
+    expect(result.current.serverTime).toBe("2026-12-23T08:05:00.000Z");
+    expect(result.current.policy).toEqual(deltaPolicy);
+    expect((client.getQueryData(SHIPPING_OFFER_QUERY_KEY) as { serverTime?: string })?.serverTime).toBe(
+      "2026-12-23T08:05:00.000Z",
+    );
+
+    // Newer RPC (08:10Z, free_all) MUST replace the offer.
+    rpc.mockResolvedValueOnce({
+      data: { shipping_policy: DEFAULT_SHIPPING_POLICY, server_time: "2026-12-23T08:10:00.000Z" },
+      error: null,
+    });
+    act(() => {
+      result.current.refetch();
+    });
+    await waitFor(() => expect(result.current.serverTime).toBe("2026-12-23T08:10:00.000Z"));
+    expect(result.current.policy).toEqual(DEFAULT_SHIPPING_POLICY);
   });
 });

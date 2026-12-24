@@ -224,7 +224,11 @@ BEGIN
     '{"version":1,"policy":{"mode":"paid","freeThresholdKwd":"abc","sameDayEnabled":false,"sameDayCutoffTime":"13:00","sameDayDays":[0,1,2,3,4,5,6]},"area":"Sharq","far":false,"acceptedAt":"2026-12-23T09:30:00.000000Z"}',
     '{"version":1,"policy":{"mode":"paid","freeThresholdKwd":0,"sameDayEnabled":false,"sameDayCutoffTime":"13:00","sameDayDays":[0,1,2,3,4,5,6]},"area":"Sharq","far":false,"acceptedAt":"2026-02-31T10:00:00Z"}',
     '{"version":1,"policy":{"mode":"paid","freeThresholdKwd":0,"sameDayEnabled":false,"sameDayCutoffTime":"13:00","sameDayDays":[0,1,2,3,4,5,6]},"area":"Sharq","far":false,"acceptedAt":"not-a-date"}',
-    '{"version":1,"policy":{"mode":"paid","freeThresholdKwd":0,"sameDayEnabled":false,"sameDayCutoffTime":"13:00","sameDayDays":[1,1]},"area":"Sharq","far":false,"acceptedAt":"2026-12-23T09:30:00.000000Z"}'
+    '{"version":1,"policy":{"mode":"paid","freeThresholdKwd":0,"sameDayEnabled":false,"sameDayCutoffTime":"13:00","sameDayDays":[1,1]},"area":"Sharq","far":false,"acceptedAt":"2026-12-23T09:30:00.000000Z"}',
+    '{"version":1,"policy":{"mode":"paid","freeThresholdKwd":0,"sameDayEnabled":false,"sameDayCutoffTime":"13:00","sameDayDays":[6,0]},"area":"Sharq","far":false,"acceptedAt":"2026-12-23T09:30:00.000000Z"}',
+    '{"version":1,"policy":{"mode":"paid","freeThresholdKwd":0,"sameDayEnabled":false,"sameDayCutoffTime":"13:00","sameDayDays":[0,2,1]},"area":"Sharq","far":false,"acceptedAt":"2026-12-23T09:30:00.000000Z"}',
+    '{"version":1,"policy":{"mode":"paid","freeThresholdKwd":0,"sameDayEnabled":false,"sameDayCutoffTime":"13:00","sameDayDays":[12]},"area":"Sharq","far":false,"acceptedAt":"2026-12-23T09:30:00.000000Z"}',
+    '{"version":1,"policy":{"mode":"paid","freeThresholdKwd":0,"sameDayEnabled":false,"sameDayCutoffTime":"13:00","sameDayDays":[0,1,2,3,4,5,6]},"area":"Sharq","far":false,"acceptedAt":"2026-02-29T10:00:00Z"}'
   ] LOOP
     v_rejected := false;
     BEGIN
@@ -260,6 +264,31 @@ BEGIN
     10.000, 0.000, 11.250, 1.250, 'next_day',
     '{"version":1,"policy":{"mode":"paid","freeThresholdKwd":20,"sameDayEnabled":false,"sameDayCutoffTime":"13:00","sameDayDays":[0,1,2,3,4,5,6]},"area":"Sharq","far":false,"acceptedAt":"2026-12-23T09:30:00.000000Z"}'::jsonb
   );
+
+  -- 8f. Explicit acceptance for sorted sameDayDays [0,6], empty sameDayDays [], and valid leap day 2024-02-29.
+  INSERT INTO public.orders (
+    order_number, customer_name, customer_email, customer_phone, payment_method,
+    country, governorate, city, area,
+    subtotal, discount_amount, total, delivery_fee, delivery_speed, shipping_policy_snapshot
+  ) VALUES
+    (
+      'CM-OK-DAYS-SORTED', 'Test', 't@example.test', '+96550000001', 'pay_by_link',
+      'Kuwait', 'Capital', 'Sharq', 'Sharq',
+      10.000, 0.000, 11.250, 1.250, 'next_day',
+      '{"version":1,"policy":{"mode":"paid","freeThresholdKwd":0,"sameDayEnabled":false,"sameDayCutoffTime":"13:00","sameDayDays":[0,6]},"area":"Sharq","far":false,"acceptedAt":"2026-12-23T09:30:00.000000Z"}'::jsonb
+    ),
+    (
+      'CM-OK-DAYS-EMPTY', 'Test', 't@example.test', '+96550000001', 'pay_by_link',
+      'Kuwait', 'Capital', 'Sharq', 'Sharq',
+      10.000, 0.000, 11.250, 1.250, 'next_day',
+      '{"version":1,"policy":{"mode":"paid","freeThresholdKwd":0,"sameDayEnabled":false,"sameDayCutoffTime":"13:00","sameDayDays":[]},"area":"Sharq","far":false,"acceptedAt":"2026-12-23T09:30:00.000000Z"}'::jsonb
+    ),
+    (
+      'CM-OK-LEAP-DAY', 'Test', 't@example.test', '+96550000001', 'pay_by_link',
+      'Kuwait', 'Capital', 'Sharq', 'Sharq',
+      10.000, 0.000, 11.250, 1.250, 'next_day',
+      '{"version":1,"policy":{"mode":"paid","freeThresholdKwd":0,"sameDayEnabled":false,"sameDayCutoffTime":"13:00","sameDayDays":[0,1,2,3,4,5,6]},"area":"Sharq","far":false,"acceptedAt":"2024-02-29T10:00:00Z"}'::jsonb
+    );
 
   RAISE NOTICE 'shipping_schema_checks_1_to_8_pass_%_ok', v_pass;
 END $$;

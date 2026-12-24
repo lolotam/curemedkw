@@ -463,6 +463,9 @@ describe("Checkout shipping choices & payable totals (T016, OBJ-02, OBJ-03, OBJ-
       paymentMethod: "online",
       paymentStatus: "pending_payment",
       deliverySpeed: "next_day",
+      currency: "KWD",
+      subtotalFils: 20000,
+      discountFils: 0,
       deliveryFeeFils: 0,
       shippingFar: false,
       totalFils: 20000,
@@ -629,6 +632,9 @@ describe("Checkout shipping choices & payable totals (T016, OBJ-02, OBJ-03, OBJ-
       orderStatus: "pending",
       paymentMethod: "online",
       paymentStatus: "pending_payment",
+      currency: "KWD",
+      subtotalFils: 20000,
+      discountFils: 0,
       deliverySpeed: "next_day",
       deliveryFeeFils: 1250,
       shippingFar: false,
@@ -686,6 +692,9 @@ describe("Checkout shipping choices & payable totals (T016, OBJ-02, OBJ-03, OBJ-
       orderStatus: "pending",
       paymentMethod: "online",
       paymentStatus: "pending_payment",
+      currency: "KWD",
+      subtotalFils: 20000,
+      discountFils: 0,
       deliverySpeed: "next_day",
       deliveryFeeFils: 1250,
       shippingFar: false,
@@ -720,6 +729,9 @@ describe("Checkout shipping choices & payable totals (T016, OBJ-02, OBJ-03, OBJ-
       orderStatus: "pending",
       paymentMethod: "online",
       paymentStatus: "pending_payment",
+      currency: "KWD",
+      subtotalFils: 20000,
+      discountFils: 20000,
       deliverySpeed: "next_day",
       deliveryFeeFils: 1250,
       shippingFar: false,
@@ -771,6 +783,33 @@ describe("Checkout shipping choices & payable totals (T016, OBJ-02, OBJ-03, OBJ-
     expect(cached?.shippingPolicy).toEqual(deltaPolicy);
     expect(cached).not.toHaveProperty("policy");
     expect(cached?.serverTime).toBe("2026-12-23T08:05:00.000Z");
+    expect(await screen.findByText(/more to unlock free shipping/i)).toBeInTheDocument();
+    expect(screen.getByText(/KD 50\.000/)).toBeInTheDocument();
+
+    // Older server read arrives (paid at 08:02Z) -> must NOT clear serverOfferOverride.
+    mocks.policy = {
+      mode: "paid",
+      freeThresholdKwd: 0,
+      sameDayEnabled: false,
+      sameDayCutoffTime: "13:00",
+      sameDayDays: [0, 1, 2, 3, 4, 5, 6],
+    };
+    mocks.nowIso = "2026-12-23T08:02:00.000Z";
+    view.rerender(
+      <QueryClientProvider client={view.queryClient}>
+        <I18nProvider>
+          <CartProvider>
+            <MemoryRouter initialEntries={["/checkout"]}>
+              <Routes>
+                <Route path="/checkout" element={<Checkout />} />
+              </Routes>
+            </MemoryRouter>
+          </CartProvider>
+        </I18nProvider>
+      </QueryClientProvider>,
+    );
+    expect(screen.getByText(/more to unlock free shipping/i)).toBeInTheDocument();
+    expect(screen.getByText(/KD 50\.000/)).toBeInTheDocument();
 
     // Newer server read arrives with free_all -> must override the quote_changed snapshot immediately.
     mocks.policy = {
@@ -1003,5 +1042,216 @@ describe("Checkout shipping choices & payable totals (T016, OBJ-02, OBJ-03, OBJ-
       expect(mocks.createMyFatoorahPayment).not.toHaveBeenCalled();
       view.unmount();
     }
+  });
+
+  it("preserves shippingExpectation when auto-retrying after checkout_key_expired and recovers key2 after offer flips to free_all (R3-03)", async () => {
+    const { CheckoutOrderError } = await import("@/lib/db");
+    const paidPolicy: ShippingPolicy = {
+      mode: "paid",
+      freeThresholdKwd: 0,
+      sameDayEnabled: false,
+      sameDayCutoffTime: "13:00",
+      sameDayDays: [0, 1, 2, 3, 4, 5, 6],
+    };
+    mocks.policy = paidPolicy;
+    mocks.createOrder
+      .mockRejectedValueOnce(new CheckoutOrderError("checkout_key_expired"))
+      .mockRejectedValueOnce(new Error("network lost"));
+
+    const view = renderCheckoutWithFullDiscount();
+    fireEvent.click(screen.getByRole("button", { name: "Pay Now" }));
+
+    await waitFor(() => expect(mocks.createOrder).toHaveBeenCalledTimes(2));
+    const key1 = mocks.createOrder.mock.calls[0][0].checkoutKey;
+    const key2 = mocks.createOrder.mock.calls[1][0].checkoutKey;
+    expect(key2).not.toBe(key1);
+
+    const saved = JSON.parse(window.sessionStorage.getItem("curemed.checkout.session.v1") ?? "{}");
+    expect(saved.checkoutKey).toBe(key2);
+    expect(saved.shippingExpectation).toEqual({
+      speed: "next_day",
+      feeFils: 1250,
+      policy: paidPolicy,
+      area: "Sharq",
+    });
+
+    // Live offer flips to free_all -> retry must still recover key2 with the original v2 quote.
+    mocks.policy = {
+      mode: "free_all",
+      freeThresholdKwd: 0,
+      sameDayEnabled: false,
+      sameDayCutoffTime: "13:00",
+      sameDayDays: [0, 1, 2, 3, 4, 5, 6],
+    };
+    view.rerender(
+      <QueryClientProvider client={view.queryClient}>
+        <I18nProvider>
+          <CartProvider>
+            <MemoryRouter initialEntries={["/checkout"]}>
+              <Routes>
+                <Route path="/checkout" element={<Checkout />} />
+              </Routes>
+            </MemoryRouter>
+          </CartProvider>
+        </I18nProvider>
+      </QueryClientProvider>,
+    );
+
+    const retryButton = screen.getByRole("button", { name: "Pay Now" });
+    expect(retryButton).toBeEnabled();
+    fireEvent.click(retryButton);
+
+    await waitFor(() => expect(mocks.createOrder).toHaveBeenCalledTimes(3));
+    expect(mocks.createOrder.mock.calls[2][0].checkoutKey).toBe(key2);
+    expect(mocks.createOrder.mock.calls[2][0].expectedQuote).toMatchObject({
+      deliverySpeed: "next_day",
+      deliveryFeeFils: 1250,
+      shippingPolicy: paidPolicy,
+    });
+  });
+
+  it.each([
+    {
+      label: "totalFils is 0 despite non-zero subtotal and deliveryFee",
+      confirmation: {
+        orderId: "33333333-3333-4333-8333-333333333333",
+        orderNumber: "CM-FROZEN-ZERO",
+        orderStatus: "pending",
+        paymentMethod: "online",
+        paymentStatus: "pending_payment",
+        currency: "KWD",
+        subtotalFils: 20000,
+        discountFils: 0,
+        deliverySpeed: "next_day",
+        deliveryFeeFils: 1250,
+        shippingFar: false,
+        totalFils: 0,
+        items: [{ productId: CART_ITEM.productId, quantity: 2, brand: "flexitol" }],
+      },
+    },
+    {
+      label: "subtotalFils and discountFils are missing",
+      confirmation: {
+        orderId: "33333333-3333-4333-8333-333333333333",
+        orderNumber: "CM-FROZEN-INCOMPLETE",
+        orderStatus: "pending",
+        paymentMethod: "online",
+        paymentStatus: "pending_payment",
+        deliverySpeed: "next_day",
+        deliveryFeeFils: 1250,
+        shippingFar: false,
+        totalFils: 21250,
+        items: [{ productId: CART_ITEM.productId, quantity: 2, brand: "flexitol" }],
+      },
+    },
+  ])("hides bogus KD 0.000 and blocks Resume payment when confirmation is malformed: $label (R3-04)", async ({ confirmation }) => {
+    window.sessionStorage.setItem(
+      "curemed.checkout.session.v1",
+      JSON.stringify({
+        checkoutKey: "44444444-4444-4444-8444-444444444444",
+        fingerprint: "f".repeat(64),
+        guestToken: "guest-token-1234567890",
+        customerId: null,
+        orderId: confirmation.orderId,
+        createdAt: Date.now(),
+      }),
+    );
+    mocks.confirmation = confirmation;
+    window.localStorage.setItem(CART_STORAGE_KEY, JSON.stringify([]));
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <QueryClientProvider client={queryClient}>
+        <I18nProvider>
+          <CartProvider>
+            <MemoryRouter initialEntries={["/checkout"]}>
+              <Routes>
+                <Route path="/checkout" element={<Checkout />} />
+              </Routes>
+            </MemoryRouter>
+          </CartProvider>
+        </I18nProvider>
+      </QueryClientProvider>,
+    );
+
+    expect(screen.queryByText(/KD 0\.000/)).not.toBeInTheDocument();
+    const resumeBtn = screen.queryByRole("button", { name: /resume/i });
+    if (resumeBtn) {
+      expect(resumeBtn).toBeDisabled();
+    }
+  });
+
+  it.each([
+    { label: "fresh confirmation returns null", fresh: null },
+    {
+      label: "fresh confirmation has different totalFils",
+      fresh: {
+        orderId: "33333333-3333-4333-8333-333333333333",
+        orderNumber: "CM-FROZEN-RESUME-CHECK",
+        orderStatus: "pending",
+        paymentMethod: "online",
+        paymentStatus: "pending_payment",
+        currency: "KWD",
+        subtotalFils: 20000,
+        discountFils: 0,
+        deliverySpeed: "next_day",
+        deliveryFeeFils: 1250,
+        shippingFar: false,
+        totalFils: 19000,
+        items: [{ productId: CART_ITEM.productId, quantity: 2, brand: "flexitol" }],
+      },
+    },
+  ])("refuses Resume payment without calling MyFatoorah when $label (R3-04)", async ({ fresh }) => {
+    const db = await import("@/lib/db");
+    const frozenOrderId = "33333333-3333-4333-8333-333333333333";
+    window.sessionStorage.setItem(
+      "curemed.checkout.session.v1",
+      JSON.stringify({
+        checkoutKey: "44444444-4444-4444-8444-444444444444",
+        fingerprint: "f".repeat(64),
+        guestToken: "guest-token-1234567890",
+        customerId: null,
+        orderId: frozenOrderId,
+        createdAt: Date.now(),
+      }),
+    );
+    mocks.confirmation = {
+      orderId: frozenOrderId,
+      orderNumber: "CM-FROZEN-RESUME-CHECK",
+      orderStatus: "pending",
+      paymentMethod: "online",
+      paymentStatus: "pending_payment",
+      currency: "KWD",
+      subtotalFils: 20000,
+      discountFils: 0,
+      deliverySpeed: "next_day",
+      deliveryFeeFils: 1250,
+      shippingFar: false,
+      totalFils: 21250,
+      items: [{ productId: CART_ITEM.productId, quantity: 2, brand: "flexitol" }],
+    };
+    vi.mocked(db.fetchCheckoutConfirmation).mockResolvedValueOnce(fresh as never);
+
+    window.localStorage.setItem(CART_STORAGE_KEY, JSON.stringify([]));
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <QueryClientProvider client={queryClient}>
+        <I18nProvider>
+          <CartProvider>
+            <MemoryRouter initialEntries={["/checkout"]}>
+              <Routes>
+                <Route path="/checkout" element={<Checkout />} />
+              </Routes>
+            </MemoryRouter>
+          </CartProvider>
+        </I18nProvider>
+      </QueryClientProvider>,
+    );
+
+    const resumeBtn = await screen.findByRole("button", { name: /resume/i });
+    expect(resumeBtn).toBeEnabled();
+    fireEvent.click(resumeBtn);
+
+    await waitFor(() => expect(db.fetchCheckoutConfirmation).toHaveBeenCalled());
+    expect(mocks.createMyFatoorahPayment).not.toHaveBeenCalled();
   });
 });
