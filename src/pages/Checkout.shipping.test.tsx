@@ -1098,7 +1098,7 @@ describe("Checkout shipping choices & payable totals (T016, OBJ-02, OBJ-03, OBJ-
     );
 
     const retryButton = screen.getByRole("button", { name: "Pay Now" });
-    expect(retryButton).toBeEnabled();
+    await waitFor(() => expect(retryButton).toBeEnabled());
     fireEvent.click(retryButton);
 
     await waitFor(() => expect(mocks.createOrder).toHaveBeenCalledTimes(3));
