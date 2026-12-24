@@ -235,6 +235,29 @@ interface OfferSnapshot {
   receivedPerfMs: number;
 }
 
+/**
+ * Compares two server instants by their full precision without importing the
+ * hook module — tests mock that module. Returns null when either instant
+ * cannot be parsed. Equal milliseconds are broken by fractional digits.
+ */
+function compareServerInstants(a: string, b: string): number | null {
+  const aMs = Date.parse(a);
+  const bMs = Date.parse(b);
+  if (!Number.isFinite(aMs) || !Number.isFinite(bMs)) return null;
+  if (aMs !== bMs) return aMs < bMs ? -1 : 1;
+  const fraction = (value: string): string => {
+    const match = /\.(\d+)(?:Z|[+-]\d{2}:?\d{2})$/.exec(value);
+    return match ? match[1] : "";
+  };
+  const fa = fraction(a);
+  const fb = fraction(b);
+  const len = Math.max(fa.length, fb.length);
+  const pa = fa.padEnd(len, "0");
+  const pb = fb.padEnd(len, "0");
+  if (pa === pb) return 0;
+  return pa < pb ? -1 : 1;
+}
+
 /** A stored request whose answer never arrived, matched to what is on screen. */
 interface LostResponseMatch {
   session: CheckoutSession;
@@ -717,10 +740,11 @@ export default function Checkout() {
     }
     const currentServerTime = offer?.serverTime ?? null;
     const currentPolicyKey = offer?.policy ? JSON.stringify(offer.policy) : null;
-    const currentServerMs = currentServerTime ? Date.parse(currentServerTime) : Number.NaN;
-    const isNewerThanOverride = Number.isFinite(currentServerMs) && currentServerMs > serverOfferOverride.serverMs;
-    const isSameInstantDifferentPolicy = Number.isFinite(currentServerMs)
-      && currentServerMs === serverOfferOverride.serverMs
+    const cmp = currentServerTime
+      ? compareServerInstants(currentServerTime, serverOfferOverride.serverTime)
+      : null;
+    const isNewerThanOverride = cmp !== null && cmp > 0;
+    const isSameInstantDifferentPolicy = cmp === 0
       && currentServerTime !== overrideBase.serverTime
       && currentPolicyKey !== overrideBase.policyKey;
     if (isNewerThanOverride || isSameInstantDifferentPolicy) {
@@ -806,8 +830,10 @@ export default function Checkout() {
       // The snapshot takes over only when it is not older than the offer on
       // the screen: a cached read that already carries a newer instant is
       // never regressed by the quote change.
-      const currentOfferMs = offer?.serverTime ? Date.parse(offer.serverTime) : Number.NaN;
-      if (!Number.isFinite(currentOfferMs) || currentOfferMs <= snapshot.serverMs) {
+      const cmpOffer = offer?.serverTime
+        ? compareServerInstants(result.serverTime, offer.serverTime)
+        : null;
+      if (cmpOffer === null || cmpOffer >= 0) {
         setServerOfferOverride(snapshot);
         setOverrideBase({
           serverTime: offer?.serverTime ?? null,
@@ -817,20 +843,32 @@ export default function Checkout() {
       // The cache write cancels the reads still in flight and is monotonic in
       // server time: an older answer that lands after this write is dropped
       // by the updater, so the cached offer only moves forward.
-      void queryClient?.cancelQueries?.({ queryKey: SHIPPING_OFFER_CACHE_KEY });
-      queryClient?.setQueryData(SHIPPING_OFFER_CACHE_KEY, (prev: unknown) => {
-        const prevMs =
-          typeof prev === "object" && prev !== null && typeof (prev as { serverTime?: unknown }).serverTime === "string"
-            ? Date.parse((prev as { serverTime: string }).serverTime)
-            : Number.NaN;
-        if (Number.isFinite(prevMs) && snapshot.serverMs < prevMs) return prev;
-        return {
-          shippingPolicy: result.shippingPolicy,
-          serverTime: result.serverTime,
-          serverMs: snapshot.serverMs,
-          receivedPerfMs: snapshot.receivedPerfMs,
-        };
-      });
+      const cachedRaw = queryClient?.getQueryData(SHIPPING_OFFER_CACHE_KEY);
+      const cachedTime =
+        typeof cachedRaw === "object" && cachedRaw !== null
+        && typeof (cachedRaw as { serverTime?: unknown }).serverTime === "string"
+          ? (cachedRaw as { serverTime: string }).serverTime
+          : null;
+      const cachedCmp = cachedTime ? compareServerInstants(result.serverTime, cachedTime) : null;
+      if (cachedCmp === null || cachedCmp >= 0) {
+        void queryClient?.cancelQueries?.({ queryKey: SHIPPING_OFFER_CACHE_KEY });
+        queryClient?.setQueryData(SHIPPING_OFFER_CACHE_KEY, (prev: unknown) => {
+          const prevTime =
+            typeof prev === "object" && prev !== null && typeof (prev as { serverTime?: unknown }).serverTime === "string"
+              ? (prev as { serverTime: string }).serverTime
+              : null;
+          if (prevTime) {
+            const cmp = compareServerInstants(result.serverTime, prevTime);
+            if (cmp !== null && cmp < 0) return prev;
+          }
+          return {
+            shippingPolicy: result.shippingPolicy,
+            serverTime: result.serverTime,
+            serverMs: snapshot.serverMs,
+            receivedPerfMs: snapshot.receivedPerfMs,
+          };
+        });
+      }
       setAwaitingOfferRefresh(false);
       if (result.deliverySpeed === "next_day") setSpeed("next_day");
     } else {

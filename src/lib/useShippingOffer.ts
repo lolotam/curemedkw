@@ -118,6 +118,31 @@ async function fetchAnchoredShippingOffer(): Promise<AnchoredShippingOffer> {
   };
 }
 
+/**
+ * Compares two server instants by their full precision. Returns null when
+ * either instant cannot be parsed, so a caller never treats an unreadable
+ * clock as an ordering. Equal milliseconds are broken by the fractional
+ * digits beyond the millisecond — a sub-millisecond later snapshot still
+ * wins.
+ */
+export function compareServerInstants(a: string, b: string): number | null {
+  const aMs = Date.parse(a);
+  const bMs = Date.parse(b);
+  if (!Number.isFinite(aMs) || !Number.isFinite(bMs)) return null;
+  if (aMs !== bMs) return aMs < bMs ? -1 : 1;
+  const fraction = (value: string): string => {
+    const match = /\.(\d+)(?:Z|[+-]\d{2}:?\d{2})$/.exec(value);
+    return match ? match[1] : "";
+  };
+  const fa = fraction(a);
+  const fb = fraction(b);
+  const len = Math.max(fa.length, fb.length);
+  const pa = fa.padEnd(len, "0");
+  const pb = fb.padEnd(len, "0");
+  if (pa === pb) return 0;
+  return pa < pb ? -1 : 1;
+}
+
 /** Milliseconds until the next Kuwait midnight. */
 function msToKuwaitMidnight(now: Date): number {
   const clock = kuwaitClock(now);
@@ -145,8 +170,9 @@ export function useShippingOffer(options: UseShippingOfferOptions = {}): Shippin
     queryFn: async () => {
       const fetched = await fetchAnchoredShippingOffer();
       const existing = anchorFromData(queryClient.getQueryData(SHIPPING_OFFER_QUERY_KEY), 0);
-      if (existing && fetched.serverMs < existing.serverMs) {
-        return existing;
+      if (existing) {
+        const cmp = compareServerInstants(fetched.serverTime, existing.serverTime);
+        if (cmp !== null && cmp < 0) return existing;
       }
       return fetched;
     },
@@ -283,10 +309,18 @@ export function applyShippingOfferSnapshot(
 ): boolean {
   const serverMs = Date.parse(serverTime);
   if (!Number.isFinite(serverMs)) return false;
+  const current = anchorFromData(queryClient.getQueryData(SHIPPING_OFFER_QUERY_KEY), 0);
+  if (current) {
+    const cmp = compareServerInstants(serverTime, current.serverTime);
+    if (cmp !== null && cmp < 0) return false;
+  }
   void queryClient.cancelQueries?.({ queryKey: SHIPPING_OFFER_QUERY_KEY });
   queryClient.setQueryData(SHIPPING_OFFER_QUERY_KEY, (prev: unknown) => {
     const existing = anchorFromData(prev, 0);
-    if (existing && serverMs < existing.serverMs) return existing;
+    if (existing) {
+      const cmp = compareServerInstants(serverTime, existing.serverTime);
+      if (cmp !== null && cmp < 0) return existing;
+    }
     return { shippingPolicy, serverTime, serverMs, receivedPerfMs: performance.now() };
   });
   return true;

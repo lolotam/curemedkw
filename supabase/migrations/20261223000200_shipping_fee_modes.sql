@@ -101,11 +101,14 @@ $do$;
 -- drift apart.
 DO $do$
 DECLARE
-  v_check_expr text := $chk$(
+  v_check_expr text := $chk$      (
         delivery_fee IS NOT NULL
         AND delivery_fee = 0
         AND delivery_speed IS NULL
         AND shipping_policy_snapshot IS NULL
+        AND (subtotal IS NULL OR subtotal::text NOT IN ('NaN','Infinity','-Infinity'))
+        AND (discount_amount IS NULL OR discount_amount::text NOT IN ('NaN','Infinity','-Infinity'))
+        AND (total IS NULL OR total::text NOT IN ('NaN','Infinity','-Infinity'))
       )
       OR
       (
@@ -169,7 +172,8 @@ DECLARE
            -- 1..12, the day exists in that month (leap years included) and the
            -- clock is a 0..23 / 0..59 / 0..59 one. 2026-02-31T10:00:00Z and
            -- 2026-13-01T00:00:00Z are refused here, at the insert.
-           substring(shipping_policy_snapshot->>'acceptedAt',6,2)::int BETWEEN 1 AND 12
+           substring(shipping_policy_snapshot->>'acceptedAt',1,4)::int >= 1
+           AND substring(shipping_policy_snapshot->>'acceptedAt',6,2)::int BETWEEN 1 AND 12
            AND substring(shipping_policy_snapshot->>'acceptedAt',9,2)::int BETWEEN 1 AND
              CASE substring(shipping_policy_snapshot->>'acceptedAt',6,2)::int
                WHEN 2 THEN CASE WHEN substring(shipping_policy_snapshot->>'acceptedAt',1,4)::int % 4 = 0
@@ -183,8 +187,12 @@ DECLARE
            AND substring(shipping_policy_snapshot->>'acceptedAt',18,2)::int BETWEEN 0 AND 59
           ELSE false END)
         AND subtotal IS NOT NULL
+        AND subtotal::text NOT IN ('NaN','Infinity','-Infinity')
+        AND subtotal >= 0
         AND discount_amount IS NOT NULL
+        AND discount_amount::text NOT IN ('NaN','Infinity','-Infinity')
         AND total IS NOT NULL
+        AND total::text NOT IN ('NaN','Infinity','-Infinity')
         AND discount_amount >= 0
         AND discount_amount <= subtotal
         AND total = round(subtotal - discount_amount + delivery_fee,3)
