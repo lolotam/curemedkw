@@ -1,4 +1,4 @@
-import { Children, useEffect, useMemo, useState, type ReactNode } from "react";
+import { Children, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { ArrowUpRight, ChevronLeft, ChevronRight, Pause, Play } from "lucide-react";
 import useEmblaCarousel from "embla-carousel-react";
 import { useI18n } from "@/lib/i18n";
@@ -82,7 +82,7 @@ function heroContent(item: LandingItem | undefined, section: LandingSection, pro
     || (!item && (ar ? "تصفّح منتجات وعلامات كيورميد في الكويت." : "Explore CureMed products and brands in Kuwait.")) || "";
   const href = safeLandingLink(item?.href || (product && landingProductPath(product)) || (!item ? "#categories" : ""));
   const label = localized(item?.label, lang) || (ar ? "تصفّح" : "Explore");
-  const media = item && (item.image || item.video || product?.mainImage);
+  const media = item && (item.image || item.video || product?.mainImage || item.mobile?.image);
   const imageOnly = media && !slideTitle && !description && !href;
   return { title, description, href, label, media, imageOnly, product };
 }
@@ -95,6 +95,22 @@ function Hero({ section, products, slides }: { section: LandingSection; products
   const reduced = useLandingReducedMotion();
   const index = slides.length ? active % slides.length : 0;
   const item = slides[index];
+  const heroRef = useRef<HTMLElement>(null);
+  const [mobile, setMobile] = useState<boolean>();
+  // The editor can show a phone-sized landing container inside a desktop window.
+  useEffect(() => {
+    const frame = heroRef.current?.closest(".lb-frame");
+    if (!frame || typeof ResizeObserver === "undefined") {
+      setMobile(false);
+      return;
+    }
+    const observer = new ResizeObserver(([entry]) => {
+      const rem = parseFloat(getComputedStyle(document.documentElement).fontSize);
+      setMobile(entry.contentRect.width <= 42 * rem);
+    });
+    observer.observe(frame);
+    return () => observer.disconnect();
+  }, []);
   const interval = section.settings.interval ?? 0;
   function move(delta: number) {
     setActive((current) => (current + delta + slides.length) % slides.length);
@@ -111,8 +127,23 @@ function Hero({ section, products, slides }: { section: LandingSection; products
     [slides, section, products, lang]);
   const { title, description, href, label, media, imageOnly, product } =
     content[index] ?? heroContent(undefined, section, products, lang);
+  const animateCopy = Boolean(media && !imageOnly && !reduced && !paused);
+  useLayoutEffect(() => {
+    // Remounting the copy to restart an animation would discard keyboard focus on the link.
+    if (!animateCopy || !heroRef.current) return;
+    const parts = heroRef.current.querySelectorAll(".lb-hero-copy > :is(h1, h2, .lb-button)");
+    const animations = Array.from(parts, (part, i) => part === document.activeElement ? undefined : part.animate?.(
+      { opacity: [0, 1], transform: ["translateY(.5rem)", "translateY(0)"] },
+      { duration: 420, delay: i * 120, easing: "ease-out", fill: "backwards" },
+    ));
+    return () => animations.forEach((animation) => animation?.cancel());
+  }, [item?.id, lang, animateCopy]);
+  const mobileArt = !item?.video ? item?.mobile?.image : undefined;
+  const desktopArt = item?.image || product?.mainImage || mobileArt;
+  // Wait for the first container measurement before requesting either variant.
+  const image = mobileArt && mobile === undefined ? undefined : (mobile && mobileArt) || desktopArt;
   return (
-    <section id="hero" className={`lb-hero ${media ? "lb-hero-with-media" : ""} ${imageOnly ? "lb-hero-media-only" : ""}`}
+    <section ref={heroRef} id="hero" className={`lb-hero ${media ? "lb-hero-with-media" : ""} ${imageOnly ? "lb-hero-media-only" : ""}`}
       onMouseEnter={() => setInteracting(true)} onMouseLeave={() => setInteracting(false)}
       onFocusCapture={() => setInteracting(true)} onBlurCapture={(event) => {
         if (!event.currentTarget.contains(event.relatedTarget)) setInteracting(false);
@@ -125,8 +156,7 @@ function Hero({ section, products, slides }: { section: LandingSection; products
       <div className="lb-hero-inner">
         <div className={imageOnly ? "sr-only" : "lb-hero-copy"}>
           <p className="lb-hero-kicker">CureMed Kuwait</p>
-          <HeroHeadings key={`${item?.id}-${lang}`} title={title} description={description}
-            interval={interval} animate={Boolean(media && !imageOnly && !reduced && !paused)} />
+          <HeroHeadings title={title} description={description} />
           <LandingAnchor href={href} className="lb-button">{label} <ArrowUpRight size={17} /></LandingAnchor>
           {/* Size mobile grid rows with localized text only. Inactive slides never mount links or media. */}
           {media && !imageOnly && content.map((other, i) => i !== index && other.media && !other.imageOnly && (
@@ -137,9 +167,9 @@ function Hero({ section, products, slides }: { section: LandingSection; products
             </div>
           ))}
         </div>
-        {media && <div className="lb-hero-media">
-          <Media key={item.id} item={{ ...item, image: item.image || product?.mainImage }}
-            className={!item.image && !item.video ? "lb-hero-catalog-photo" : undefined}
+        {media && <div className="lb-hero-media" data-paired={mobileArt ? true : undefined}>
+          <Media key={item.id} item={{ ...item, image }}
+            className={!item.image && !item.video && !mobileArt ? "lb-hero-catalog-photo" : undefined}
             allowVideo eager={index === 0} backdrop={!imageOnly} />
         </div>}
       </div>

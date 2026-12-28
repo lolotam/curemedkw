@@ -9,7 +9,6 @@ import { resolveLandingMedia } from "@/lib/landingStore";
 import { readLandingRecents, rememberLandingProduct } from "@/lib/landingRecents";
 import type { BrandKey, Product } from "@/lib/db";
 import { LandingPage } from "./LandingPage";
-import { HeroHeadings } from "./HeroHeadings";
 
 const SITE_LOGO = "https://cdn.example.com/curemed-landing-site.png";
 const LEGACY_HEADER_LOGO = "asset:00000000-0000-4000-8000-000000000001";
@@ -204,6 +203,32 @@ it.each([
   }
 });
 
+it("keeps focus on the active hero link through consecutive ArrowRight presses", () => {
+  const doc = createLandingDocument();
+  const hero = doc.sections.find(({ type }) => type === "hero")!;
+  doc.sections = [hero];
+  hero.items = [
+    { id: "first", image: "https://curemedkw.com/landing/hero/01-serums-desktop.webp",
+      title: copy("Daily care", ""), label: copy("Explore daily care", ""), href: "/flexitol" },
+    { id: "second", image: "https://example.com/second.webp",
+      title: copy("Skin routine", ""), label: copy("Explore the routine", ""), href: "/categories/skin-care" },
+  ];
+  render(mountLanding(doc, "en", false));
+  const first = screen.getByRole("link", { name: "Explore daily care" });
+  act(() => first.focus());
+  expect(first).toHaveFocus();
+  fireEvent.keyDown(first, { key: "ArrowRight" });
+
+  const second = screen.getByRole("link", { name: "Explore the routine" });
+  expect(second).toHaveAttribute("href", "/categories/skin-care");
+  expect(second).toHaveFocus();
+  fireEvent.keyDown(second, { key: "ArrowRight" });
+
+  const wrapped = screen.getByRole("link", { name: "Explore daily care" });
+  expect(wrapped).toHaveAttribute("href", "/flexitol");
+  expect(wrapped).toHaveFocus();
+});
+
 it("keeps the original artwork when switching hero direction and localizes both headings", () => {
   const document = createLandingDocument();
   const hero = document.sections.find(({ type }) => type === "hero")!;
@@ -223,6 +248,76 @@ it("keeps the original artwork when switching hero direction and localizes both 
   expect(screen.getByRole("heading", { level: 1, name: "Hydration" })).toBeInTheDocument();
   expect(screen.getByRole("heading", { level: 2, name: "Serum" })).toBeInTheDocument();
   expect(screen.getByRole("link", { name: "Explore" })).toHaveAttribute("href", "/flexitol");
+});
+
+it("switches only the active artwork and backdrop at the measured 42rem boundary", async () => {
+  const listeners = new Map<ResizeObserverCallback, Set<Element>>();
+  class Observer {
+    private targets = new Set<Element>();
+    constructor(callback: ResizeObserverCallback) { listeners.set(callback, this.targets); }
+    observe(target: Element) { this.targets.add(target); }
+    unobserve(target: Element) { this.targets.delete(target); }
+    disconnect() { this.targets.clear(); }
+  }
+  vi.stubGlobal("ResizeObserver", Observer);
+  vi.stubGlobal("innerWidth", 1200);
+  const root = document.documentElement;
+  const previousFontSize = root.style.fontSize;
+  root.style.fontSize = "20px";
+  function resizeHero(width: number) {
+    act(() => {
+      for (const [notify, targets] of listeners) {
+        if (!targets.size) continue;
+        const box = [{ inlineSize: width, blockSize: 400 }];
+        const bounds = { x: 0, y: 0, width, height: 400, top: 0, right: width, bottom: 400, left: 0 };
+        const contentRect: ResizeObserverEntry["contentRect"] = { ...bounds, toJSON: () => ({ ...bounds }) };
+        notify([...targets].map((target) => ({
+          target, contentRect,
+          contentBoxSize: box, borderBoxSize: box, devicePixelContentBoxSize: box,
+        })), {} as ResizeObserver);
+      }
+    });
+  }
+
+  const doc = createLandingDocument();
+  const hero = doc.sections.find(({ type }) => type === "hero")!;
+  doc.sections = [hero];
+  const desktop = "https://example.com/desktop.webp";
+  const legacy = "https://example.com/legacy.webp";
+  const mobile = "https://example.com/mobile.webp";
+  const asset = "asset:00000000-0000-4000-8000-000000000007";
+  const item = { id: "responsive", image: desktop, mobile: { image: asset }, href: "/flexitol",
+    title: copy("Daily care", "عناية يومية"), label: copy("Explore care", "تصفّح العناية") };
+  hero.items = [item, { id: "legacy", image: legacy, title: copy("Legacy", "شريحة سابقة") }];
+  const resolve = vi.mocked(resolveLandingMedia).mockResolvedValue(mobile);
+  try {
+    const view = render(mountLanding(doc, "en", false));
+    const section = view.container.querySelector("#hero")!;
+    function expectArtwork(url: string) {
+      expect([...section.querySelectorAll("img")].map((image) => image.getAttribute("src"))).toEqual([url, url]);
+      expect(section.querySelector('img[aria-hidden="true"]')).toHaveAttribute("src", url);
+    }
+
+    resizeHero(841);
+    expectArtwork(desktop);
+    expect(resolve).not.toHaveBeenCalled();
+    resizeHero(840);
+    await waitFor(() => expectArtwork(mobile));
+    expect(resolve).toHaveBeenCalledWith(asset);
+    expect(within(section as HTMLElement).getByRole("link", { name: "Explore care" })).toHaveAttribute("href", "/flexitol");
+
+    view.rerender(mountLanding(doc, "ar", false));
+    expectArtwork(mobile);
+    expect(screen.getByRole("heading", { level: 1, name: "عناية يومية" })).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "تصفّح العناية" })).toHaveAttribute("href", "/flexitol");
+    fireEvent.click(screen.getByRole("button", { name: "الشريحة التالية" }));
+    expectArtwork(legacy);
+    resizeHero(841);
+    fireEvent.click(screen.getByRole("button", { name: "الشريحة السابقة" }));
+    expectArtwork(desktop);
+  } finally {
+    root.style.fontSize = previousFontSize;
+  }
 });
 
 it("sizes the mobile hero with localized inactive copy without loading other media or duplicating controls", () => {
@@ -270,30 +365,48 @@ it("keeps uploaded media in the reserved media-only slot while the URL resolves"
   await waitFor(() => expect(slot?.querySelector("img")).toHaveAttribute("src", "https://example.com/upload.png"));
 });
 
-it("keeps emoji and Arabic marks intact in both headings without Intl.Segmenter", () => {
+it.each([
+  { lang: "en", reduced: false }, { lang: "ar", reduced: false },
+  { lang: "en", reduced: true }, { lang: "ar", reduced: true },
+] as const)("keeps whole localized copy and links available immediately ($lang, reduced=$reduced)", ({ lang, reduced }) => {
+  vi.stubGlobal("matchMedia", (media: string) => ({
+    matches: reduced && media === "(prefers-reduced-motion: reduce)", addEventListener: vi.fn(), removeEventListener: vi.fn(),
+  }));
+  const doc = createLandingDocument();
+  const hero = doc.sections.find(({ type }) => type === "hero")!;
+  doc.sections = [hero];
+  hero.settings.interval = 3;
+  const first = {
+    id: "first", image: "https://example.com/first.webp", href: "/flexitol",
+    title: copy("Daily 🇰🇼 care", "عِناية يومية 🇰🇼"),
+    description: copy("Your routine 👩🏽‍⚕️", "روتينك 👩🏽‍⚕️"), label: copy("Explore care", "تصفّح العناية"),
+  };
+  const second = { id: "second", title: copy("Next hero", "الشريحة التالية") };
+  hero.items = [first, second];
   vi.useFakeTimers();
   try {
-    vi.stubGlobal("Intl", Object.create(Intl, { Segmenter: { value: undefined } }));
-    const words = ["🇰🇼", "👩🏽‍⚕️", "👍🏽", "عِناية"];
-    const text = words.join(" ");
-    const { container } = render(<HeroHeadings title={text} description={text} animate interval={3} />);
-    const prefixes = new Set(["", ...words.map((_, i) => words.slice(0, i + 1).join(" "))]);
-    for (let frame = 0; frame < 60; frame++) {
-      act(() => vi.advanceTimersByTime(30));
-      for (const heading of container.querySelectorAll("h1, h2")) {
-        const hidden = heading.querySelector('[style*="visibility: hidden"]')?.textContent || "";
-        expect(heading.textContent).toBe(text);
-        expect(prefixes.has(text.slice(0, text.length - hidden.length).trimEnd())).toBe(true);
-      }
+    render(mountLanding(doc, lang, false));
+    const title = screen.getByRole("heading", { level: 1, name: first.title[lang] });
+    const subtitle = screen.getByRole("heading", { level: 2, name: first.description[lang] });
+    const cta = screen.getByRole("link", { name: first.label[lang] });
+    for (const [element, text] of [[title, first.title[lang]], [subtitle, first.description[lang]], [cta, first.label[lang]]] as const) {
+      expect(element).toHaveTextContent(text);
+      expect([...element.querySelectorAll('[aria-hidden="true"]')].some((node) => node.textContent?.trim())).toBe(false);
     }
-    expect(container.querySelector('[style*="visibility: hidden"]')).toBeNull();
+    expect(cta).toHaveAttribute("href", first.href);
+    if (reduced) {
+      expect(screen.queryByRole("button", { name: lang === "ar" ? "إيقاف" : "Pause" })).not.toBeInTheDocument();
+      act(() => vi.advanceTimersByTime(3000));
+      expect(title).toBeInTheDocument();
+      fireEvent.click(screen.getByRole("button", { name: lang === "ar" ? "الشريحة التالية" : "Next slide" }));
+      expect(screen.getByRole("heading", { level: 1, name: second.title[lang] })).toBeInTheDocument();
+    }
   } finally {
-    vi.unstubAllGlobals();
     vi.useRealTimers();
   }
 });
 
-it("types the headline before the subtitle and leaves reading time before advancing", () => {
+it("leaves reading time before advancing and can pause the hero carousel", () => {
   vi.useFakeTimers();
   try {
     const document = createLandingDocument();
@@ -303,19 +416,15 @@ it("types the headline before the subtitle and leaves reading time before advanc
     hero.items = ["First product", "Second product"].map((name) => ({
       id: name, image: "https://example.com/test.png", title: copy(name, "عناية"), description: copy("Description", "وصف"),
     }));
-    const view = render(mountLanding(document, "en", false));
-    const pending = (tag: string) => view.container.querySelector(`#hero ${tag} [style*="visibility: hidden"]`)?.textContent || "";
-    act(() => vi.advanceTimersByTime(350));
-    expect(pending("h1").length).toBeGreaterThan(0);
-    expect(pending("h1").length).toBeLessThan("First product".length);
-    expect(pending("h2")).toBe("Description");
-    act(() => vi.advanceTimersByTime(1850));
-    expect(pending("h1") + pending("h2")).toBe("");
+    render(mountLanding(document, "en", false));
+    act(() => vi.advanceTimersByTime(2200));
+    expect(screen.getByRole("heading", { name: "First product" })).toBeInTheDocument();
     act(() => vi.advanceTimersByTime(800));
     expect(screen.getByRole("heading", { name: "Second product" })).toBeInTheDocument();
-    expect(pending("h2")).toBe("Description");
     fireEvent.click(screen.getByRole("button", { name: "Pause" }));
-    expect(pending("h1") + pending("h2")).toBe("");
+    act(() => vi.advanceTimersByTime(3000));
+    expect(screen.getByRole("heading", { name: "Second product" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Play" })).toHaveAttribute("aria-pressed", "true");
   } finally {
     vi.useRealTimers();
   }

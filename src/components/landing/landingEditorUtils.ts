@@ -40,6 +40,7 @@ export function validateLandingDraft(document: LandingDocument, products: readon
     for (const item of section.items) {
       if (invalidText(item.title, item.description, item.label)) return automatic ? "manualText" : "text";
       if (invalidUrl(item.image, safeLandingMedia) || invalidUrl(item.video, safeLandingMedia) ||
+          (section.type === "hero" && invalidUrl(item.mobile?.image, safeLandingMedia)) ||
           invalidUrl(item.href, section.type === "reels" ? instagramReelLink : safeLandingLink)) {
         return automatic ? "manualLink" : "link";
       }

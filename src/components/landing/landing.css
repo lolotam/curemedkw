@@ -116,6 +116,10 @@
   object-position: 83% center;
   mask-image: linear-gradient(var(--fade-direction), transparent, black 8%);
 }
+.lb-hero-copy ~ .lb-hero-media[data-paired] > img:not(.lb-hero-backdrop) {
+  object-fit: contain;
+  object-position: center;
+}
 /* Keep native controls above the edge of the copy gradient. */
 .lb-hero-copy ~ .lb-hero-media > .lb-video { z-index: 2; }
 .lb-hero-controls { display: flex; align-items: center; flex-wrap: wrap; justify-content: center; gap: .65rem; margin-top: .7rem; }
@@ -273,6 +277,10 @@ video.lb-entry-media { object-fit: contain; }
     width: 80%;
     height: 47.75cqi;
     max-height: none;
+  }
+  .lb-hero-copy ~ .lb-hero-media[data-paired] > img:not(.lb-hero-backdrop) {
+    inset-inline: 10%;
+    mask-image: linear-gradient(to right, transparent, black 8%, black 92%, transparent);
   }
   .lb-hero-controls { gap: clamp(.15rem, 1cqi, .35rem); }
   .lb-product-grid, .lb-entry-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }

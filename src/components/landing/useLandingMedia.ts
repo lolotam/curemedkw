@@ -33,6 +33,7 @@ export function useLandingMedia(reference: string | undefined): string | undefin
     };
   }, [asset, key]);
 
-  if (!key) return safe;
+  // The document requires HTTPS, but the bundled banner art ships with each web build.
+  if (!key) return safe?.replace(/^https:\/\/curemedkw\.com(\/landing\/hero\/[\w-]+\.webp)$/, "$1");
   if (resolved?.key === key && requests.get(key) === resolved.request) return resolved.url || undefined;
 }

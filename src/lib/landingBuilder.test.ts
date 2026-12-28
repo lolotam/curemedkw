@@ -55,6 +55,31 @@ describe("landing document", () => {
     }));
   });
 
+  it("round-trips safe hero image pairs and discards invalid or non-hero mobile images", () => {
+    const draft = createLandingDocument();
+    const hero = draft.sections.find(({ type }) => type === "hero")!;
+    const films = draft.sections.find(({ type }) => type === "films")!;
+    const image = "https://example.com/desktop.webp";
+    const mobile = { image: "asset:01234567-89ab-cdef-0123-456789abcdef" };
+    const sections = [
+      { ...hero, items: [
+        { id: "responsive", image, mobile },
+        { id: "public", image, mobile: { image: "https://example.com/mobile.webp" } },
+        { id: "unsafe", image, mobile: { image: "https://example.com/mobile.webp?%74oken=placeholder" } },
+        { id: "malformed", image, mobile: { image: 42 } },
+        { id: "legacy", image },
+      ] },
+      { ...films, items: [{ id: "non-hero", image, mobile }] },
+    ];
+    const parsed = readLandingDocument(JSON.parse(JSON.stringify({ ...draft, sections })));
+    expect(parsed?.sections[0].items[0]).toMatchObject({ image, mobile });
+    expect(parsed?.sections[0].items[1]).toMatchObject({ image, mobile: { image: "https://example.com/mobile.webp" } });
+    for (const item of [...parsed!.sections[0].items.slice(2), ...parsed!.sections[1].items]) {
+      expect(item.image).toBe(image);
+      expect(item).not.toHaveProperty("mobile.image", expect.anything());
+    }
+  });
+
   it("accepts supported asset refs, HTTPS and site links without accepting credential or signed URLs", () => {
     expect(safeLandingMedia("asset:01234567-89ab-cdef-0123-456789abcdef")).toBeTruthy();
     expect(safeLandingMedia("https://example.com/test.webp")).toBeTruthy();
