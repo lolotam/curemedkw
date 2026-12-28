@@ -4,7 +4,7 @@ import { transferableAbortController } from "node:util";
 import { createMemoryRouter, Link, Outlet, RouterProvider } from "react-router-dom";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { I18nPreview } from "@/lib/i18n";
-import { copy, createLandingDocument, readLandingDocument } from "@/lib/landingBuilder";
+import { copy, createLandingDocument, readLandingDocument, safeLandingLink, safeLandingMedia } from "@/lib/landingBuilder";
 import { getDraft, getPublished, listRevisions, publish, restoreToDraft, saveDraft, unpublish } from "@/lib/landingStore";
 import AdminHomepageBuilder from "./AdminHomepageBuilder";
 
@@ -81,6 +81,104 @@ it.each(["Destination or product URL", "Image"])("blocks saving a whitespace-onl
   fireEvent.click(button("Save draft"));
   await screen.findByText("Draft saved.");
   expect(store.save).toHaveBeenCalledOnce();
+});
+
+it("blocks an unsafe mobile image and reopens the two independent image values after saving", async () => {
+  const draft = createLandingDocument();
+  const hero = draft.sections.find(({ type }) => type === "hero")!;
+  const image = "https://example.com/desktop.webp";
+  const asset = "asset:00000000-0000-4000-8000-000000000007";
+  hero.items = [{ id: "legacy-slide", image }];
+  store.draft.mockResolvedValue({ version: 3, document: draft });
+  renderEditor();
+
+  const mobile = await screen.findByLabelText("Mobile image");
+  expect(mobile).toHaveValue("");
+  fireEvent.change(mobile, { target: { value: "https://example.com/mobile.webp?token=placeholder" } });
+  expect(mobile).toHaveAttribute("aria-invalid", "true");
+  fireEvent.click(button("Save draft"));
+  expect(store.save).not.toHaveBeenCalled();
+  expect(screen.getByText("Check the highlighted media and links.")).toHaveAttribute("role", "alert");
+
+  fireEvent.change(mobile, { target: { value: asset } });
+  expect(mobile).toHaveAttribute("aria-invalid", "false");
+  fireEvent.click(button("Save draft"));
+  await screen.findByText("Draft saved.");
+  expect(store.save).toHaveBeenCalledOnce();
+  const [version, document] = store.save.mock.calls[0];
+  expect(version).toBe(3);
+  expect(readLandingDocument(document)?.sections.find(({ type }) => type === "hero")?.items).toEqual([
+    expect.objectContaining({ id: "legacy-slide", image, mobile: { image: asset } }),
+  ]);
+
+  cleanup();
+  store.draft.mockResolvedValue({ version: 4, document: readLandingDocument(JSON.parse(JSON.stringify(document))) });
+  renderEditor();
+  expect(await screen.findByLabelText("Mobile image")).toHaveValue(asset);
+  expect(screen.getByLabelText("Image")).toHaveValue(image);
+});
+
+it.each([false, true])("loads ten editable banners only on request (existing items: %s)", async (populated) => {
+  const draft = createLandingDocument();
+  const hero = draft.sections.find(({ type }) => type === "hero")!;
+  hero.items = populated ? [{ id: "existing", title: copy("Existing slide", "شريحة موجودة") }] : [];
+  store.draft.mockResolvedValue({ version: 3, document: draft });
+  store.save.mockResolvedValue(4);
+  const confirm = vi.spyOn(window, "confirm").mockReturnValue(false);
+  try {
+    renderEditor();
+    const load = await screen.findByRole("button", { name: "Load 10 banners" });
+    expect(confirm).not.toHaveBeenCalled();
+    if (populated) {
+      fireEvent.click(load);
+      expect(confirm).toHaveBeenCalledOnce();
+      expect(screen.getByLabelText("Title · English")).toHaveValue("Existing slide");
+      expect(within(screen.getByLabelText("Selected item")).getAllByRole("option")).toHaveLength(1);
+      confirm.mockReturnValue(true);
+    } else {
+      expect(screen.queryByLabelText("Selected item")).not.toBeInTheDocument();
+    }
+
+    fireEvent.click(load);
+    expect(confirm).toHaveBeenCalledTimes(populated ? 2 : 0);
+    const picker = screen.getByLabelText("Selected item");
+    const options = within(picker).getAllByRole("option").map((option) => (option as HTMLOptionElement).value);
+    expect(options).toHaveLength(10);
+    expect(options).not.toContain("existing");
+    fireEvent.change(picker, { target: { value: options[9] } });
+    fireEvent.change(screen.getByLabelText("Title · English"), { target: { value: "Edited tenth banner" } });
+    expect(store.save).not.toHaveBeenCalled();
+    expect(store.publish).not.toHaveBeenCalled();
+
+    fireEvent.click(button("Save draft"));
+    await screen.findByText("Draft saved.");
+    const [version, document] = store.save.mock.calls[0];
+    expect(version).toBe(3);
+    const saved = readLandingDocument(document)!;
+    const savedHero = saved.sections.find(({ type }) => type === "hero")!;
+    expect(savedHero.settings.limit).toBe(10);
+    expect(saved.sections.filter(({ type }) => type !== "hero")).toEqual(
+      readLandingDocument(draft)?.sections.filter(({ type }) => type !== "hero"),
+    );
+    expect(savedHero.items.map(({ id }) => id)).toEqual(options);
+    expect(savedHero.items[9].title?.en).toBe("Edited tenth banner");
+    for (const item of savedHero.items) {
+      for (const text of [item.title, item.description, item.label]) {
+        expect(text?.en?.trim()).toBeTruthy();
+        expect(text?.ar?.trim()).toBeTruthy();
+      }
+      expect(safeLandingLink(item.href)).toBeTruthy();
+      expect(safeLandingMedia(item.image)).toMatch(/^https:\/\/curemedkw\.com\/landing\/hero\//);
+      expect(item).toHaveProperty("mobile.image", expect.stringMatching(/^https:\/\/curemedkw\.com\/landing\/hero\//));
+    }
+    fireEvent.click(button("Publish homepage"));
+    expect(store.publish).not.toHaveBeenCalled();
+    fireEvent.click(button("Confirm publish"));
+    await screen.findByText("Homepage published.");
+    expect(store.publish).toHaveBeenCalledExactlyOnceWith(4);
+  } finally {
+    confirm.mockRestore();
+  }
 });
 
 it("starts with a draft only, saves explicit edits and confirms publication", async () => {

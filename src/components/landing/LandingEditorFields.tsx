@@ -12,6 +12,7 @@ import {
   safeLandingLink, safeLandingMedia, type LandingFooter, type LandingHeader, type LandingItem, type LandingLink,
   type LandingSection, type LandingText, type LandingTheme,
 } from "@/lib/landingBuilder";
+import { heroBanners } from "@/lib/heroBanners";
 import { uploadLandingMedia } from "@/lib/landingStore";
 import { LandingPreviewContext } from "@/components/landing/LandingPreviewContext";
 import { useLandingMedia } from "@/components/landing/useLandingMedia";
@@ -178,6 +179,8 @@ function SectionItemFields({ item, section, products, change }: {
       </Field>
       {!["faq", "recent"].includes(section.type) && <>
         <MediaField title={reel ? t("Poster", "صورة الغلاف") : t("Image", "الصورة")} value={item.image} change={(image) => change({ image })} />
+        {section.type === "hero" && <MediaField title={t("Mobile image", "صورة الموبايل")}
+          value={item.mobile?.image} change={(image) => change({ mobile: image ? { image } : undefined })} />}
         {["hero", "films", "reels"].includes(section.type) && <MediaField title={t("Owned video", "فيديو تملكه")} video
           value={item.video} change={(video) => change({ video })} />}
         <HiggsfieldBanner productId={product?.id} referenceUrl={product?.mainImage} onSelect={(image) => change({ image })} />
@@ -228,6 +231,15 @@ export function SectionFields({ section, products, change }: {
     {!automatic && <div className="lb-editor-items">
       <div className="lb-editor-row">
         <h3>{t("Items", "العناصر")}</h3>
+        {section.type === "hero" && <Button type="button" size="sm" variant="outline" onClick={() => {
+          if (section.items.length && !window.confirm(t(
+            "Replace all slides in this draft with the 10 banners? This will not save or publish the page.",
+            "تستبدل كل الشرائح في المسودة بالبنرات العشرة؟ لن تُحفظ الصفحة أو تُنشر تلقائيًا.",
+          ))) return;
+          const items = heroBanners.map((banner) => ({ ...banner, id: crypto.randomUUID() }));
+          change({ items, settings: { ...section.settings, limit: items.length } });
+          setActiveId(items[0].id);
+        }}>{t("Load 10 banners", "تحميل البنرات العشرة")}</Button>}
         <Button type="button" size="sm" variant="outline" disabled={section.items.length >= 60}
           onClick={() => {
             const item = { id: crypto.randomUUID() };

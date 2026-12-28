@@ -50,6 +50,7 @@ export interface LandingItem {
   visible?: boolean;
   productId?: string;
   image?: string;
+  mobile?: { image: string };
   video?: string;
   href?: string;
   title?: LandingText;
@@ -248,7 +249,10 @@ function readLink(value: unknown): LandingLink | undefined {
 function readItem(value: unknown, type: LandingSectionType): LandingItem | undefined {
   const object = record(value);
   if (!object || !id(object.id)) return;
+  // Uploaded assets must use an `image` leaf for the landing document validator.
+  const mobileImage = type === "hero" ? safeLandingMedia(record(object.mobile)?.image) : undefined;
   return {
+    ...(mobileImage && { mobile: { image: mobileImage } }),
     id: id(object.id),
     ...(typeof object.enabled === "boolean" ? { enabled: object.enabled } : {}),
     ...(typeof object.visible === "boolean" ? { visible: object.visible } : {}),

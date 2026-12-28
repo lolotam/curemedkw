@@ -85,6 +85,23 @@ describe("LandingEditorFields store logo controls", () => {
     expect(change).toHaveBeenCalledExactlyOnceWith({ showLogo: !showLogo });
   });
 
+  it("keeps the existing image field and exposes the nested image only for hero items", () => {
+    const doc = createLandingDocument();
+    const image = "https://example.com/desktop.webp";
+    const mobile = { image: "asset:00000000-0000-4000-8000-000000000007" };
+    const item = { id: "slide-1", image, mobile };
+    const hero = { ...doc.sections.find((s) => s.type === "hero")!, items: [item] };
+    wrap("en", <SectionFields section={hero} products={[]} change={vi.fn()} />);
+    expect(screen.getByLabelText("Image")).toHaveValue(image);
+    expect(screen.getByLabelText("Mobile image")).toHaveValue(mobile.image);
+
+    cleanup();
+    const film = { ...doc.sections.find((s) => s.type === "films")!, items: [item] };
+    wrap("en", <SectionFields section={film} products={[]} change={vi.fn()} />);
+    expect(screen.queryByLabelText("Mobile image")).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Load 10 banners" })).not.toBeInTheDocument();
+  });
+
   it("retains ordinary section media controls in SectionFields", () => {
     const doc = createLandingDocument();
     const hero = doc.sections.find((s) => s.type === "hero")!;
